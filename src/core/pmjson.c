@@ -129,7 +129,8 @@ pm_json_protect_big (const gchar * text)
       const gchar *start = p;
       gboolean plain = *p != '-';
 
-      while (g_ascii_isdigit (*p) || strchr ("-+.eE", *p) != NULL) {
+      /* strchr also finds the terminating '\0': checked first. */
+      while (*p != '\0' && (g_ascii_isdigit (*p) || strchr ("-+.eE", *p))) {
         if (!g_ascii_isdigit (*p))
           plain = FALSE;
         p++;

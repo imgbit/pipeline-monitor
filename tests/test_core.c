@@ -1377,6 +1377,13 @@ test_json_big (void)
   g_assert_cmpstr (pm_json_big_digits (json_object_get_string_member
           (json_node_get_object (root), "a")), ==, "18446744073709551615");
   g_assert_null (pm_json_big_digits ("x"));
+  /* A number at the very end (found by fuzzing: read past the end). */
+  g_free (safe);
+  safe = pm_json_protect_big ("18446744073709551615");
+  g_assert_cmpstr (safe, ==, "\"\\u0001u64:18446744073709551615\"");
+  g_free (safe);
+  safe = pm_json_protect_big ("[1,-");
+  g_assert_cmpstr (safe, ==, "[1,-");
   out = json_to_string (root, FALSE);
   back = pm_json_restore_big (out);
   g_assert_nonnull (strstr (back, "\"a\":18446744073709551615"));
