@@ -892,6 +892,84 @@ next_audio (WsClient * client, gint64 pad)
   }
 }
 
+/* The "warnings" count of a graph message's element, or -1. */
+static gint64
+graph_warnings (const gchar * message, const gchar * element)
+{
+  gchar *needle = g_strdup_printf ("\"name\":\"%s\"", element);
+  const gchar *at = strstr (message, needle);
+  gint64 n = -1;
+
+  if (at != NULL) {
+    const gchar *pads = strstr (at, "\"pads\":");
+    const gchar *w = strstr (at, "\"warnings\":");
+
+    n = (w != NULL && (pads == NULL || w < pads)) ? g_ascii_strtoll (w + 11,
+        NULL, 10) : 0;
+  }
+  g_free (needle);
+  return n;
+}
+
+/* A program that keeps warning: the last count arrives, and a change of
+ * the pipeline in the middle of the warnings still shows at once. */
+static void
+test_counts_burst (void)
+{
+  SoupSession *session = soup_session_new ();
+  gchar *url = server_url ("ws");
+  GstElement *pipeline = start_pipeline ("videotestsrc is-live=true ! "
+      "identity name=warner ! fakesink");
+  GstElement *warner = gst_bin_get_by_name (GST_BIN (pipeline), "warner");
+  WsClient client;
+  guint i;
+  gint64 last = -1;
+
+  ws_connect (&client, session, url, NULL);
+  g_assert_true (ws_next_graph_has (&client, "warner"));
+  count_messages (&client, "graph", 300);
+
+  for (i = 0; i < 30; i++) {
+    GST_ELEMENT_WARNING (warner, STREAM, FAILED, ("again"), (NULL));
+    g_usleep (100 * G_TIME_SPAN_MILLISECOND);
+    while (g_main_context_iteration (NULL, FALSE))
+      continue;
+  }
+  /* The last count arrives once the second is up. */
+  for (i = 0; i < 40 && last != 30; i++) {
+    gchar *message = ws_next (&client, "graph");
+
+    last = graph_warnings (message, "warner");
+    g_free (message);
+  }
+  g_assert_cmpint (last, ==, 30);
+
+  /* Warnings again, and a new element in the middle of them: it shows at
+   * once, not a second later. */
+  GST_ELEMENT_WARNING (warner, STREAM, FAILED, ("again"), (NULL));
+  while (g_main_context_iteration (NULL, FALSE))
+    continue;
+  {
+    GstElement *extra = gst_element_factory_make ("identity", "late-one");
+    gint64 start = g_get_monotonic_time ();
+
+    gboolean found = FALSE;
+
+    gst_bin_add (GST_BIN (pipeline), extra);
+    while (!found && g_get_monotonic_time () - start < 3 * G_USEC_PER_SEC)
+      found = ws_next_graph_has (&client, "late-one");
+    g_assert_true (found);
+    g_assert_cmpint (g_get_monotonic_time () - start, <,
+        600 * G_TIME_SPAN_MILLISECOND);
+  }
+
+  gst_object_unref (warner);
+  ws_disconnect (&client);
+  stop_pipeline (pipeline);
+  g_free (url);
+  g_object_unref (session);
+}
+
 /* The next "video" entry for a watched pad. */
 static JsonObject *
 next_video (WsClient * client, gint64 pad)
@@ -5043,6 +5121,7 @@ main (int argc, char **argv)
       test_properties_not_answering);
   g_test_add_func ("/server/watch-property", test_watch_property);
   g_test_add_func ("/server/audio-levels", test_audio_levels);
+  g_test_add_func ("/server/counts-burst", test_counts_burst);
   g_test_add_func ("/server/video-pictures", test_video_pictures);
   g_test_add_func ("/server/pages-latency", test_pages_latency);
   g_test_add_func ("/server/pages-all-stopped", test_pages_all_stopped);
