@@ -12,7 +12,7 @@
 #include <windows.h>
 
 /* "naïve × µs" in UTF-8, written so that any compiler reads it alike. */
-#define TEXT "na\xc3\xafve \xc3\x97 \xc2\xb5s"
+#define SAMPLE "na\xc3\xafve \xc3\x97 \xc2\xb5s"
 
 int
 main (int argc, char **argv)
@@ -42,15 +42,30 @@ main (int argc, char **argv)
           "\"hello\":{\"version\":\"0\",\"gstreamer\":\"1\","
           "\"program\":\"p\",\"pid\":1}}\n"
           "{\"type\":\"log\",\"protocol\":1,\"time\":2,\"entries\":[{\"id\":1,"
-          "\"level\":\"warning\",\"source\":\"message\",\"text\":\"" TEXT
+          "\"level\":\"warning\",\"source\":\"message\",\"text\":\"" SAMPLE
           "\",\"count\":1,\"first\":2,\"last\":2}]}\n", -1, NULL));
 
-  /* A console of our own, which the command shares. */
+  /* A console of our own, which the command writes to: its standard
+   * handles are the console's, not the test's (redirected by the test
+   * runner). */
   FreeConsole ();
   g_assert_true (AllocConsole ());
+  {
+    SECURITY_ATTRIBUTES sa = { sizeof (sa), NULL, TRUE };
+    HANDLE out = CreateFileW (L"CONOUT$", GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    HANDLE in = CreateFileW (L"CONIN$", GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+
+    g_assert_true (out != INVALID_HANDLE_VALUE);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = out;
+    si.hStdError = out;
+    si.hStdInput = in;
+  }
   command = g_strdup_printf ("\"%s\" status \"%s\" --log", argv[1], file);
   wide = g_utf8_to_utf16 (command, -1, NULL, NULL, NULL);
-  g_assert_true (CreateProcessW (NULL, wide, NULL, NULL, FALSE, 0, NULL,
+  g_assert_true (CreateProcessW (NULL, wide, NULL, NULL, TRUE, 0, NULL,
           NULL, &si, &pi));
   WaitForSingleObject (pi.hProcess, 20000);
   CloseHandle (pi.hProcess);
@@ -65,7 +80,7 @@ main (int argc, char **argv)
   g_assert_true (ReadConsoleOutputCharacterW (screen, chars, cells, origin,
           &read));
   shown = g_utf16_to_utf8 ((gunichar2 *) chars, read, NULL, NULL, NULL);
-  found = shown != NULL && strstr (shown, TEXT) != NULL;
+  found = shown != NULL && strstr (shown, SAMPLE) != NULL;
   FreeConsole ();
 
   if (!found) {
