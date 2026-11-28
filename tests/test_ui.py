@@ -744,13 +744,26 @@ def check_held_click(browser):
         "document.querySelector('#details h2')?.textContent === 't'",
         tries=5), "could not select t"
     close = "document.querySelector('#details .close')"
-    browser.eval(f"window.heldClose = {close}")
-    x, y = browser.eval(f"(r => [r.x + r.width / 2, r.y + r.height / 2])"
-                        f"({close}.getBoundingClientRect())")
+    # The button actually pressed: the panel may be redrawn between finding
+    # the button and the press, and then the press lands on the new one.
+    browser.eval("window.heldClose = null; document.addEventListener("
+                 "'pointerdown', e => { window.heldClose = e.target.closest("
+                 "'.close'); }, { capture: true, once: true })")
+    where = (f"(b => {{ const r = b.getBoundingClientRect(); const x = r.x + "
+             f"r.width / 2, y = r.y + r.height / 2; const top = document"
+             f".elementFromPoint(x, y); return [x, y, top === b || "
+             f"b.contains(top)]; }})({close})")
+    end = time.time() + 3
+    x, y, on_top = browser.eval(where)
+    while not on_top and time.time() < end:
+        time.sleep(0.05)
+        x, y, on_top = browser.eval(where)
     browser.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y,
                  button="left", clickCount=1)
+    assert browser.eval("!!window.heldClose"), "the press missed the button"
     time.sleep(4.5)
-    assert browser.eval(f"{close} === window.heldClose"), \
+    assert browser.eval(f"{close} === window.heldClose && "
+                        "window.heldClose.isConnected"), \
         "the panel was rebuilt under a pressed button"
     browser.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y,
                  button="left", clickCount=1)
