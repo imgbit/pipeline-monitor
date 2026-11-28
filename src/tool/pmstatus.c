@@ -18,6 +18,9 @@
 #ifdef G_OS_UNIX
 #include <unistd.h>
 #endif
+#ifdef G_OS_WIN32
+#include <windows.h>
+#endif
 
 #define FIRST_PORT 8765
 #define PORTS 10
@@ -1815,11 +1818,44 @@ show_programs (Options * o)
 }
 
 /* UTF-8 as it is: g_print would turn what a non-UTF-8 locale cannot show
- * into "?", and assistants' shells often run in the C locale. */
+ * into "?", and assistants' shells often run in the C locale. A Windows
+ * console shows its own code page, so it gets the text as UTF-16; a pipe or
+ * a file still gets UTF-8. */
+static void
+write_utf8 (FILE * stream, const gchar * text)
+{
+#ifdef G_OS_WIN32
+  HANDLE handle = GetStdHandle (stream == stderr ? STD_ERROR_HANDLE :
+      STD_OUTPUT_HANDLE);
+  DWORD mode;
+
+  if (handle != INVALID_HANDLE_VALUE && GetConsoleMode (handle, &mode)) {
+    glong n = 0;
+    gunichar2 *wide = g_utf8_to_utf16 (text, -1, NULL, &n, NULL);
+
+    if (wide != NULL) {
+      DWORD written;
+
+      fflush (stream);
+      WriteConsoleW (handle, wide, (DWORD) n, &written, NULL);
+      g_free (wide);
+      return;
+    }
+  }
+#endif
+  fputs (text, stream);
+}
+
 static void
 print_utf8 (const gchar * text)
 {
-  fputs (text, stdout);
+  write_utf8 (stdout, text);
+}
+
+static void
+printerr_utf8 (const gchar * text)
+{
+  write_utf8 (stderr, text);
 }
 
 static const gchar *usage =
@@ -1864,6 +1900,7 @@ pm_status_main (gint argc, gchar ** argv)
   gint code;
 
   g_set_print_handler (print_utf8);
+  g_set_printerr_handler (printerr_utf8);
   /* The name in --help. */
   g_set_prgname ("pipeline-monitor status");
   g_option_context_add_main_entries (context, entries, NULL);

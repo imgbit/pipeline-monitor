@@ -50,6 +50,13 @@ test_audio = executable('test_audio',
 
 test('audio', test_audio, timeout : 60)
 
+# What a Windows console shows of pipeline-monitor status.
+if host_machine.system() == 'windows'
+  test_console = executable('test_console', 'test_console.c',
+    dependencies : [gst_dep])
+  test('console', test_console, args : [pipeline_monitor_tool], timeout : 60)
+endif
+
 test_video = executable('test_video',
   'test_video.c', '../src/core/pmvideo.c',
   include_directories : include_directories('../src/core'),
