@@ -1353,6 +1353,41 @@ test_findings_flow (Fixture * f, gconstpointer data)
   pm_findings_free (findings);
 }
 
+
+/* Numbers above G_MAXINT64 pass json-glib exactly when protected. */
+static void
+test_json_big (void)
+{
+  const gchar *in = "{\"a\":18446744073709551615,\"b\":\"x "
+      "18446744073709551615\",\"c\":-5,\"d\":9223372036854775807,"
+      "\"e\":1.5e20,\"f\":[9223372036854775808],\"g\":\"q\\\"1\","
+      "\"h\":18446744073709551615}";
+  gchar *safe = pm_json_protect_big (in);
+  JsonNode *root;
+  gchar *out, *back;
+
+  /* Outside strings only, and only above G_MAXINT64. */
+  g_assert_cmpstr (safe, ==, "{\"a\":\"\\u0001u64:18446744073709551615\","
+      "\"b\":\"x 18446744073709551615\",\"c\":-5,"
+      "\"d\":9223372036854775807,\"e\":1.5e20,"
+      "\"f\":[\"\\u0001u64:9223372036854775808\"],\"g\":\"q\\\"1\","
+      "\"h\":\"\\u0001u64:18446744073709551615\"}");
+  root = json_from_string (safe, NULL);
+  g_assert_nonnull (root);
+  g_assert_cmpstr (pm_json_big_digits (json_object_get_string_member
+          (json_node_get_object (root), "a")), ==, "18446744073709551615");
+  g_assert_null (pm_json_big_digits ("x"));
+  out = json_to_string (root, FALSE);
+  back = pm_json_restore_big (out);
+  g_assert_nonnull (strstr (back, "\"a\":18446744073709551615"));
+  g_assert_nonnull (strstr (back, "[9223372036854775808]"));
+  g_assert_nonnull (strstr (back, "\"b\":\"x 18446744073709551615\""));
+  json_node_unref (root);
+  g_free (back);
+  g_free (out);
+  g_free (safe);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -1380,6 +1415,7 @@ main (int argc, char **argv)
   g_test_add_func ("/core/props-values", test_props_values);
   g_test_add_func ("/core/props-read", test_props_read);
   g_test_add_func ("/core/json-string", test_json_string);
+  g_test_add_func ("/core/json-big", test_json_big);
   g_test_add_func ("/core/pad-threads", test_pad_threads);
   g_test_add_func ("/core/forget-threads", test_forget_threads);
   g_test_add_func ("/core/main-thread", test_main_thread);

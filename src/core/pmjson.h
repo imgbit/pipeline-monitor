@@ -17,6 +17,12 @@ void pm_json_append_member_string (GString * json, const gchar * key,
     const gchar * value);
 void pm_json_close (GString * json, gchar end);
 
+/* For text read with json-glib: numbers above G_MAXINT64 as marked strings
+ * before, plain numbers again after; the digits of a marked string. */
+gchar *pm_json_protect_big (const gchar * text);
+gchar *pm_json_restore_big (const gchar * text);
+const gchar *pm_json_big_digits (const gchar * value);
+
 G_END_DECLS
 
 #endif

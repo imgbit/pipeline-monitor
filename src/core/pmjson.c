@@ -2,6 +2,8 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "pmjson.h"
 
+#include <string.h>
+
 /* A message: {"type","protocol","time"} followed by the members of body,
  * a JSON object (or NULL for none). time: µs since 1970. */
 gchar *
@@ -89,4 +91,79 @@ pm_json_close (GString * json, gchar end)
     json->str[json->len - 1] = end;
   else
     g_string_append_c (json, end);
+}
+
+/* json-glib keeps whole numbers as gint64: a number above G_MAXINT64 (as
+ * GST_CLOCK_TIME_NONE, 18446744073709551615) would come back clipped. Such
+ * numbers travel through it as marked strings instead. */
+#define BIG_MARK "\\u0001u64:"
+
+static gboolean
+too_big (const gchar * digits, gsize n)
+{
+  return n > 19 || (n == 19 && strncmp (digits, "9223372036854775807",
+          19) > 0);
+}
+
+gchar *
+pm_json_protect_big (const gchar * text)
+{
+  GString *out = g_string_sized_new (strlen (text) + 16);
+  gboolean in_string = FALSE;
+  const gchar *p = text;
+
+  while (*p != '\0') {
+    if (in_string) {
+      if (*p == '\\' && p[1] != '\0') {
+        g_string_append_len (out, p, 2);
+        p += 2;
+        continue;
+      }
+      if (*p == '"')
+        in_string = FALSE;
+      g_string_append_c (out, *p++);
+    } else if (*p == '"') {
+      in_string = TRUE;
+      g_string_append_c (out, *p++);
+    } else if (g_ascii_isdigit (*p) || *p == '-') {
+      const gchar *start = p;
+      gboolean plain = *p != '-';
+
+      while (g_ascii_isdigit (*p) || strchr ("-+.eE", *p) != NULL) {
+        if (!g_ascii_isdigit (*p))
+          plain = FALSE;
+        p++;
+      }
+      if (plain && too_big (start, p - start)) {
+        g_string_append (out, "\"" BIG_MARK);
+        g_string_append_len (out, start, p - start);
+        g_string_append_c (out, '"');
+      } else {
+        g_string_append_len (out, start, p - start);
+      }
+    } else {
+      g_string_append_c (out, *p++);
+    }
+  }
+  return g_string_free (out, FALSE);
+}
+
+gchar *
+pm_json_restore_big (const gchar * text)
+{
+  static GRegex *regex;
+
+  if (g_once_init_enter (&regex)) {
+    GRegex *r = g_regex_new ("\"\\\\u0001u64:([0-9]+)\"", 0, 0, NULL);
+
+    g_once_init_leave (&regex, r);
+  }
+  return g_regex_replace (regex, text, -1, 0, "\\1", 0, NULL);
+}
+
+const gchar *
+pm_json_big_digits (const gchar * value)
+{
+  return value != NULL && g_str_has_prefix (value, "\x01u64:") ?
+      value + 5 : NULL;
 }

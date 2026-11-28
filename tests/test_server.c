@@ -1226,6 +1226,14 @@ test_recorder_secrets (void)
   out = pm_recorder_hide_secrets ("{\"view\":{\"x\":1e999,\"y\":2}}");
   g_assert_cmpstr (out, ==, "{\"view\":{\"x\":null,\"y\":2}}");
   g_free (out);
+
+  /* A secret hidden next to GST_CLOCK_TIME_NONE: the number stays exact. */
+  out = pm_recorder_hide_secrets ("{\"properties\":["
+      "{\"name\":\"password\",\"value\":\"pw\"},"
+      "{\"name\":\"duration\",\"value\":18446744073709551615}]}");
+  g_assert_null (strstr (out, "\"pw\""));
+  g_assert_nonnull (strstr (out, "\"value\":18446744073709551615"));
+  g_free (out);
 }
 
 /* A recording: header, messages, end line; listed, downloadable by name,

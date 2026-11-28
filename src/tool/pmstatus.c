@@ -6,6 +6,7 @@
  * tracer's HTTP API) or from a recording. */
 
 #include "pmstatus.h"
+#include "pmjson.h"
 
 #include <gio/gio.h>
 #include <json-glib/json-glib.h>
@@ -71,6 +72,17 @@ status_new (const gchar * source)
   s->props = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free,
       (GDestroyNotify) json_node_unref);
   return s;
+}
+
+/* JSON text of a node, with numbers too big for json-glib as they were. */
+static gchar *
+node_text (JsonNode * node, gboolean pretty)
+{
+  gchar *text = json_to_string (node, pretty);
+  gchar *restored = pm_json_restore_big (text);
+
+  g_free (text);
+  return restored;
 }
 
 static JsonObject *
@@ -213,8 +225,10 @@ fetch (const gchar * base, const gchar * path)
     const gchar *data = g_bytes_get_data (body, &size);
 
     gchar *text = g_strndup (data, size);
+    gchar *safe = pm_json_protect_big (text);
 
-    node = json_from_string (text, NULL);
+    node = json_from_string (safe, NULL);
+    g_free (safe);
     g_free (text);
   }
   g_clear_pointer (&body, g_bytes_unref);
@@ -302,11 +316,14 @@ read_recording (const gchar * file, gdouble at_s, GError ** error)
     JsonObject *m;
     gint64 time;
 
-    if (!json_parser_load_from_data (parser, line, -1, NULL)) {
-      g_free (line);
+    gchar *safe = pm_json_protect_big (line);
+
+    g_free (line);
+    if (!json_parser_load_from_data (parser, safe, -1, NULL)) {
+      g_free (safe);
       continue;
     }
-    g_free (line);
+    g_free (safe);
     m = obj (json_parser_get_root (parser));
     if (first) {
       first = FALSE;
@@ -894,8 +911,10 @@ value_text (JsonNode * v)
     return g_strdup ("none");
   if (v && JSON_NODE_HOLDS_VALUE (v) && json_node_get_value_type (v) ==
       G_TYPE_STRING)
-    return g_strdup (json_node_get_string (v));
-  return v ? json_to_string (v, FALSE) : g_strdup ("?");
+    return g_strdup (pm_json_big_digits (json_node_get_string (v)) ?
+        pm_json_big_digits (json_node_get_string (v)) :
+        json_node_get_string (v));
+  return v ? node_text (v, FALSE) : g_strdup ("?");
 }
 
 static void
@@ -1240,10 +1259,12 @@ on_watch_message (SoupWebsocketConnection * conn, gint kind, GBytes * bytes,
   gsize size;
   const gchar *data = g_bytes_get_data (bytes, &size);
   gchar *text = g_strndup (data, size);
-  JsonNode *root = json_from_string (text, NULL);
+  gchar *safe = pm_json_protect_big (text);
+  JsonNode *root = json_from_string (safe, NULL);
   JsonObject *m = obj (root);
   JsonNode *e;
 
+  g_free (safe);
   g_free (text);
   if (m && g_strcmp0 (str (m, "type"), "pads") == 0 &&
       (e = entry_for (m, "pads", w->pad))) {
@@ -1580,7 +1601,7 @@ print_one_pad (Status * s, const gchar * name, gboolean json)
 
     if (json) {
       if (e) {
-        gchar *text = json_to_string (e, FALSE);
+        gchar *text = node_text (e, FALSE);
 
         g_print ("%s\n", text);
         g_free (text);
@@ -1617,17 +1638,17 @@ print_one_pad (Status * s, const gchar * name, gboolean json)
       gchar *text;
 
       if (w.pads) {
-        text = json_to_string (w.pads, FALSE);
+        text = node_text (w.pads, FALSE);
         g_print ("{\"type\":\"pads\",\"pads\":[%s]}\n", text);
         g_free (text);
       }
       if (merged) {
-        text = json_to_string (merged, FALSE);
+        text = node_text (merged, FALSE);
         g_print ("{\"type\":\"audio\",\"audio\":[%s]}\n", text);
         g_free (text);
       }
       if (w.video) {
-        text = json_to_string (w.video, FALSE);
+        text = node_text (w.video, FALSE);
         g_print ("{\"type\":\"video\",\"video\":[%s]}\n", text);
         g_free (text);
       }
@@ -1668,7 +1689,7 @@ print_json (Status * s)
   for (i = 0; i < G_N_ELEMENTS (nodes); i++) {
     if (nodes[i] == NULL)
       continue;
-    text = json_to_string (nodes[i], FALSE);
+    text = node_text (nodes[i], FALSE);
     g_print ("%s\n", text);
     g_free (text);
   }
@@ -1683,7 +1704,7 @@ print_json (Status * s)
   json_builder_end_array (b);
   json_builder_end_object (b);
   log = json_builder_get_root (b);
-  text = json_to_string (log, FALSE);
+  text = node_text (log, FALSE);
   g_print ("%s\n", text);
   g_free (text);
   json_node_unref (log);

@@ -188,20 +188,22 @@ hide_in (JsonNode * node)
 gchar *
 pm_recorder_hide_secrets (const gchar * message)
 {
-  JsonNode *root = json_from_string (message, NULL);
-  gchar *text;
+  gchar *safe = pm_json_protect_big (message);
+  JsonNode *root = json_from_string (safe, NULL);
+  gchar *text, *written;
 
+  g_free (safe);
   if (root == NULL)
     return g_strdup (message);
-  /* Nothing to hide: the message as it is. Written again, numbers above
-   * G_MAXINT64 (GST_CLOCK_TIME_NONE) would come out as G_MAXINT64, as
-   * json-glib keeps integers signed. */
+  /* Nothing to hide: the message as it is. */
   if (!hide_in (root)) {
     json_node_unref (root);
     return g_strdup (message);
   }
-  text = json_to_string (root, FALSE);
+  written = json_to_string (root, FALSE);
   json_node_unref (root);
+  text = pm_json_restore_big (written);
+  g_free (written);
   /* Some json-glib versions turn escapes like \777 into bytes that are not
    * UTF-8, and then refuse their own output. */
   if (!g_utf8_validate (text, -1, NULL)) {

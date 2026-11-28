@@ -348,7 +348,10 @@ def details(tool, folder):
         {"name": "block", "type": "gboolean", "changed": True,
          "value": True},
         {"name": "max-bytes", "type": "guint64", "changed": False,
-         "value": 200000}]}]}
+         "value": 200000},
+        # GST_CLOCK_TIME_NONE: above what json-glib keeps exactly.
+        {"name": "duration", "type": "guint64", "changed": True,
+         "value": 18446744073709551615}]}]}
     lines = [
         {"format": "pipeline-monitor-recording", "version": 1, "protocol": 1,
          "kind": "snapshot", "started": started,
@@ -375,7 +378,8 @@ def details(tool, folder):
                  "0:00:00.000 out", "the same buffers also went into another",
                  "Properties changed from their defaults", "format = time",
                  "caps = video/x-raw", "parent = display", "clock = none",
-                 "uri = none", "block = true"):
+                 "uri = none", "block = true",
+                 "duration = 18446744073709551615"):
         check(text in out, f"--element in has {text!r}", out)
     check("max-bytes" not in out, "unchanged properties left out", out)
 
