@@ -230,30 +230,37 @@ export function queueRows(queue, unit, padName) {
 }
 
 // A sink's timing against the pipeline clock, from "sinks" (since 0.15).
+// Rows are [label, value, tooltip].
 export function sinkRows(sink, unit) {
   const when = (ns) => `${formatSpan(Math.abs(ns), unit)} ${ns >= 0
-    ? "before" : "after"} its time`;
+    ? "early" : "late"}`;
+  const arrives = "When buffers reach the sink, against their time on the " +
+    "pipeline clock. Early: it waits. Late: shown late or dropped.";
   const rows = [];
   const m = sink.margin;
   if (sink.pulls)
-    rows.push(["arrives", "not timed: it pulls its data"]);
+    rows.push(["arrives", "not timed", "It pulls its data."]);
   else if (!sink.sync)
-    rows.push(["arrives", "not timed: sync is off, shown as they come"]);
+    rows.push(["arrives", "not timed", "sync is off: shown as they come."]);
   else if (!m)
-    rows.push(["arrives", "not measured yet (no clock or no buffers)"]);
+    rows.push(["arrives", "not measured yet", "No clock or no buffers."]);
   else {
-    rows.push(["arrives", `${when(m.avg)} (worst ${when(m.min)})`]);
-    rows.push(["late", `${m.late} of ${m.buffers} in the last second`]);
+    rows.push(["arrives", `${when(m.avg)} (worst ${when(m.min)})`,
+      arrives]);
+    rows.push(["late", `${m.late} of ${m.buffers}`, "In the last second."]);
   }
-  rows.push(["rendered", `${sink.rendered}, dropped ${sink.dropped}`]);
+  rows.push(["rendered", String(sink.rendered), "Shown so far."]);
+  rows.push(["dropped", String(sink.dropped),
+    "Too late to show (past max-lateness)."]);
   if (sink.ts_offset)
-    rows.push(["ts-offset", `${formatSpan(sink.ts_offset, unit)}: shown ` +
-      `that much ${sink.ts_offset > 0 ? "later" : "earlier"}`]);
+    rows.push(["ts-offset", formatSpan(sink.ts_offset, unit),
+      `Shown that much ${sink.ts_offset > 0 ? "later" : "earlier"}.`]);
   if (sink.render_delay)
-    rows.push(["render-delay", formatSpan(sink.render_delay, unit)]);
+    rows.push(["render-delay", formatSpan(sink.render_delay, unit),
+      "Taken off its time: rendering starts that much earlier."]);
   if (sink.max_lateness >= 0)
-    rows.push(["max-lateness", `${formatSpan(sink.max_lateness, unit)}: ` +
-      "drops buffers later than this"]);
+    rows.push(["max-lateness", formatSpan(sink.max_lateness, unit),
+      "Later than this, it drops them."]);
   return rows;
 }
 
@@ -261,8 +268,9 @@ export function sinkRows(sink, unit) {
 // on, as it says in its QoS messages.
 export function qosRows(qos) {
   const total = qos.processed === null ? null : qos.processed + qos.dropped;
-  return [["dropped", total === null ? `${qos.dropped} buffers`
-    : `${qos.dropped} of ${total} buffers`]];
+  return [["dropped", total === null ? String(qos.dropped)
+    : `${qos.dropped} of ${total}`,
+  "Buffers, in its QoS messages: dropped before the sink."]];
 }
 
 // H:MM:SS.mmm, short enough for the header.

@@ -68,8 +68,10 @@ export function updateSinkTiming(aside, rows, cls = "sink-timing") {
   if (!section)
     return;
   const dl = document.createElement("dl");
-  for (const [k, v] of rows || []) {
-    add(dl, "dt", k);
+  for (const [k, v, about] of rows || []) {
+    const dt = add(dl, "dt", k);
+    if (about)
+      tip(dt, about);
     add(dl, "dd", v);
   }
   section.replaceChildren(dl);
@@ -354,9 +356,7 @@ export function showDetails(aside, selection, index, onClose, log, queue,
   }
   if (timing) {
     add(aside, "h3", "Timing");
-    add(aside, "div", undefined, "sink-timing").title = "Against the " +
-      "pipeline clock: when buffers arrive compared with when they are due " +
-      "(base time + running time + latency + ts-offset)";
+    add(aside, "div", undefined, "sink-timing");
     updateSinkTiming(aside, timing);
   }
   if (qos) {

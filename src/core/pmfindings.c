@@ -704,12 +704,9 @@ add_sinks (PmFindings * self, GPtrArray * findings, GHashTable * seen)
           history_sum (s->drops), HISTORY) :
           g_strdup_printf ("%s gets its buffers %s after their time",
           ref->path, late);
-      f->hint = g_strdup ("For the last 5 s most of its buffers arrived "
-          "later than the pipeline clock says to show them (base time + "
-          "running time + latency + ts-offset), so it shows them late, or "
-          "drops those later than its max-lateness. They leave upstream "
-          "too late: an element there is slower than real time, or the "
-          "latency does not cover what it takes.");
+      f->hint = g_strdup ("Its buffers arrive after their time on the "
+          "pipeline clock; past max-lateness it drops them. Upstream is "
+          "slower than real time, or the latency is too low.");
       g_ptr_array_add (findings, f);
       g_free (late);
     } else if (history_sum (s->drops) > 0) {
@@ -765,9 +762,8 @@ add_qos (PmFindings * self, GPtrArray * findings, GHashTable * seen)
           history_sum (q->done), HISTORY) :
           g_strdup_printf ("%s dropped %" G_GUINT64_FORMAT " buffers in the "
           "last %d s", ref->path, history_sum (q->drops), HISTORY);
-      f->hint = g_strdup ("It said so in QoS messages: it dropped them "
-          "instead of passing them on, so they never reach the sink, and "
-          "the sink's own counts do not include them.");
+      f->hint = g_strdup ("Dropped before the sink: not in the sink's own "
+          "counts.");
       g_ptr_array_add (findings, f);
     }
   }
