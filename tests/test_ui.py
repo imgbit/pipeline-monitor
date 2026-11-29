@@ -2938,14 +2938,22 @@ def check_transport(browser, good):
                    "pushed": 5000, "lost": 52, "late": 3, "duplicates": 0,
                    "jitter": 1500000, "rtx_requests": 40,
                    "rtx_success": 37, "rtx_rtt": 20000000}]}
-    path = open_messages(browser, header, [graph, levels, {
-        "type": "end", "protocol": 1, "time": started + 2000000,
-        "reason": "stopped"}], "transport.jsonl")
+    # Recorded with jb selected: its section is there once the levels are,
+    # though the panel was built before them.
+    path = open_messages(browser, {**header, "view": {"selected": "p/jb"}},
+                         [graph, levels, {
+                             "type": "end", "protocol": 1,
+                             "time": started + 2000000,
+                             "reason": "stopped"}], "transport.jsonl")
     assert browser.wait(f"!!{element_selector('in')}")
     browser.eval("(s => { s.value = s.max; s.dispatchEvent(new Event("
                  "'input')); })(document.getElementById('seek'))")
     details = ("document.getElementById('details').innerText"
                ".replace(/\u00a0/g, ' ')")
+    assert browser.wait("!!document.querySelector('#details "
+                        ".element-transport')"), \
+        "no RTP section for the element selected in the recording: " + \
+        str(browser.eval(details))
     tips = ("Object.fromEntries([...document.querySelectorAll("
             "'#details .element-transport dt')].map(d => "
             "[d.textContent, d.dataset.tip ?? '']))")

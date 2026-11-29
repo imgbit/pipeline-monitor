@@ -1150,8 +1150,18 @@ function applyLevels(levels) {
   if (detailsFrozen())
     return;
   const index = buildIndex(state.graph);
-  updateQueueDetails($("details"), queueDetails(
-    index.elements.get(state.selected), index));
+  const selected = index.elements.get(state.selected);
+  // Sections the panel was built without (selected before the first
+  // levels) or with (no longer such values): built again.
+  const sections = [[".sink-timing", sinkDetails(selected)],
+    [".element-qos", qosDetails(selected)],
+    [".element-transport", transportDetails(selected)]];
+  if (selected && sections.some(([cls, rows]) =>
+    Boolean(rows) !== Boolean($("details").querySelector(cls)))) {
+    update();
+    return;
+  }
+  updateQueueDetails($("details"), queueDetails(selected, index));
   updateSinkTiming($("details"), sinkDetails(
     index.elements.get(state.selected)));
   updateSinkTiming($("details"), qosDetails(
