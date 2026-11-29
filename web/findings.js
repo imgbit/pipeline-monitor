@@ -6,6 +6,7 @@
 
 import { parseCaps } from "./caps.js";
 import { setCounter } from "./dock.js";
+import { keepUnits } from "./units.js";
 
 function add(parent, tag, content, cls) {
   const node = document.createElement(tag);
@@ -103,7 +104,7 @@ export class FindingsView {
       add(row, "span", f.severity, "finding-severity");
       const body = add(row, "div", undefined, "finding-body");
       const text = add(body, "div", undefined, "finding-text");
-      const place = add(text, "button", f.text, "finding-place");
+      const place = add(text, "button", keepUnits(f.text), "finding-place");
       place.title = "Show it in the graph";
       // On press: the list can be rebuilt between press and release.
       place.addEventListener("pointerdown", (e) => {
@@ -117,7 +118,7 @@ export class FindingsView {
           this.handlers.select(f.element);
       });
       if (f.hint)
-        add(body, "div", f.hint, "finding-hint");
+        add(body, "div", keepUnits(f.hint), "finding-hint");
       if (f.caps) {
         const caps = add(body, "div", undefined, "finding-caps");
         caps.append(capsColumn("upstream offers", f.caps.upstream,

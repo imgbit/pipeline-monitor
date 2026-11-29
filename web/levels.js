@@ -245,8 +245,9 @@ export function sinkRows(sink, unit) {
   else if (!m)
     rows.push(["arrives", "not measured yet", "No clock or no buffers."]);
   else {
-    rows.push(["arrives", `avg ${when(m.avg)} · worst ${when(m.min)}`,
-      arrives]);
+    // The worst one: the least early (min), or the latest (max).
+    rows.push(["arrives", `avg ${when(m.avg)} · ${m.min >= 0 ? "min" : "max"} ` +
+      `${when(m.min)}`, arrives]);
     rows.push(["late", `${m.late} of ${m.buffers}`, "In the last second."]);
   }
   rows.push(["rendered", String(sink.rendered), "Shown so far."]);
@@ -271,6 +272,49 @@ export function qosRows(qos) {
   return [["dropped", total === null ? String(qos.dropped)
     : `${qos.dropped} of ${total}`,
   "Buffers, in its QoS messages: dropped before the sink."]];
+}
+
+// An SRT element's or a jitter buffer's own counts (since 0.15): a
+// section title and its rows; an SRT listener, rows per caller.
+export function transportRows(t, unit) {
+  const n = (v) => (v === null || v === undefined ? "—" : String(v));
+  if (t.kind === "rtp") {
+    const rows = [
+      ["pushed", n(t.pushed), "Packets passed on so far."],
+      ["lost", n(t.lost), "Never arrived."],
+      ["late", n(t.late), "Arrived after their time: dropped."],
+      ["duplicates", n(t.duplicates), "Arrived more than once."],
+      ["jitter", formatSpan(t.jitter, unit), "Average variation in when " +
+        "packets arrive."],
+    ];
+    if (t.rtx_requests)
+      rows.push(["retransmission", `${t.rtx_success} of ${t.rtx_requests}` +
+        ` · RTT ${formatSpan(t.rtx_rtt, unit)}`,
+      "Packets asked for again, and how many came."]);
+    return { title: "RTP", rows };
+  }
+  const receive = t.kind === "srt-receive";
+  const rows = [];
+  t.links.forEach((l, i) => {
+    const p = t.links.length > 1 ? `caller ${i + 1} ` : "";
+    rows.push(
+      [`${p}packets`, n(l.packets), receive ? "Received so far."
+        : "Sent so far."],
+      [`${p}lost`, n(l.lost), receive ? "Missing on arrival; asked for " +
+        "again." : "Reported missing by the receiver."],
+      [`${p}retransmitted`, n(l.retransmitted), receive
+        ? "Arrived again after being asked for." : "Sent again."],
+      [`${p}dropped`, n(l.dropped), "Not through within the latency: gone."],
+      [`${p}RTT`, l.rtt_ms === null ? "—" : `${l.rtt_ms} ms`,
+        "Round trip time."],
+      [`${p}rate`, l.rate_mbps === null ? "—" : `${l.rate_mbps} Mbit/s`,
+        receive ? "Receiving now." : "Sending now."],
+      [`${p}latency`, l.latency_ms === null ? "—" : `${l.latency_ms} ms`,
+        "Agreed with the other side."]);
+  });
+  if (!t.links.length)
+    rows.push(["connection", "none yet", "No caller connected."]);
+  return { title: "SRT", rows };
 }
 
 // H:MM:SS.mmm, short enough for the header.

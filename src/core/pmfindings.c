@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "pmfindings.h"
 #include "pmsinks.h"
+#include "pmtransport.h"
 #include "pmjson.h"
 #include "pmlevels.h"
 #include "pmperf.h"
@@ -150,6 +151,16 @@ typedef struct
   guint64 ticks;
 } PmQosState;
 
+/* An SRT element's dropped packets, a jitter buffer's lost and late ones,
+ * per second over HISTORY seconds. */
+typedef struct
+{
+  PmTransportTotals last;
+  gboolean have_last;
+  guint64 dropped[HISTORY], lost[HISTORY], late[HISTORY];
+  guint64 ticks;
+} PmTransportState;
+
 struct _PmFindings
 {
   PmModel *model;
@@ -157,6 +168,8 @@ struct _PmFindings
   GHashTable *sinks;
   /* Elements that posted QoS: PmQosState by id. */
   GHashTable *qos;
+  /* SRT elements and jitter buffers: PmTransportState by id. */
+  GHashTable *transport;
   guint64 tick;
   PmPerf *perf;
   gint64 leftover_grace, leftover_window;
@@ -246,6 +259,8 @@ pm_findings_new (PmModel * model)
       g_free);
   f->qos = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free,
       g_free);
+  f->transport = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free,
+      g_free);
   f->leftovers = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free,
       g_free);
   f->leftover_grace = PM_LEFTOVER_GRACE_US;
@@ -273,6 +288,7 @@ pm_findings_free (PmFindings * f)
   g_hash_table_unref (f->queues);
   g_hash_table_unref (f->sinks);
   g_hash_table_unref (f->qos);
+  g_hash_table_unref (f->transport);
   g_hash_table_unref (f->leftovers);
   g_free (f);
 }
@@ -771,6 +787,78 @@ add_qos (PmFindings * self, GPtrArray * findings, GHashTable * seen)
 }
 
 static gboolean
+transport_filter (GstElement * element, gboolean top_level)
+{
+  return pm_transport_kind (element) != PM_TRANSPORT_NONE;
+}
+
+/* The increase of a total since the last second; 0 when it went down
+ * (a reconnection starts it again). */
+static guint64
+grown (guint64 now, guint64 before, gboolean have)
+{
+  return have && now > before ? now - before : 0;
+}
+
+/* SRT dropping packets (they missed their latency), jitter buffers losing
+ * packets or getting them late: as the elements count them. */
+static void
+add_transport (PmFindings * self, GPtrArray * findings, GHashTable * seen)
+{
+  GPtrArray *found = pm_model_find_elements (self->model, transport_filter);
+  guint i;
+
+  for (i = 0; i < found->len; i++) {
+    PmElementRef *ref = g_ptr_array_index (found, i);
+    PmTransportState *t = g_hash_table_lookup (self->transport, &ref->id);
+    PmTransportTotals now;
+    guint slot;
+
+    if (!pm_transport_totals (ref->element, &now))
+      continue;
+    if (t == NULL) {
+      t = g_new0 (PmTransportState, 1);
+      g_hash_table_insert (self->transport, key_new (ref->id), t);
+    }
+    g_hash_table_add (seen, key_new (ref->id));
+    slot = t->ticks++ % HISTORY;
+    t->dropped[slot] = grown (now.dropped, t->last.dropped, t->have_last);
+    t->lost[slot] = grown (now.lost, t->last.lost, t->have_last);
+    t->late[slot] = grown (now.late, t->last.late, t->have_last);
+    t->last = now;
+    t->have_last = TRUE;
+    if (now.kind != PM_TRANSPORT_RTP && history_sum (t->dropped) > 0) {
+      PmFinding *f = finding_new ("srt-dropped", PM_WARNING, ref->id,
+          ref->path, 0, NULL);
+
+      f->text = g_strdup_printf ("%s dropped %" G_GUINT64_FORMAT " packets "
+          "in the last %d s", ref->path, history_sum (t->dropped), HISTORY);
+      f->hint = now.latency_ms >= 0 ?
+          g_strdup_printf ("They did not get through within its %"
+          G_GINT64_FORMAT " ms latency.", now.latency_ms) :
+          g_strdup ("They did not get through within its latency.");
+      g_ptr_array_add (findings, f);
+    } else if (now.kind == PM_TRANSPORT_RTP &&
+        history_sum (t->lost) + history_sum (t->late) > 0) {
+      PmFinding *f = finding_new ("rtp-lost", PM_WARNING, ref->id,
+          ref->path, 0, NULL);
+
+      f->text = history_sum (t->late) == 0 ?
+          g_strdup_printf ("%s lost %" G_GUINT64_FORMAT " packets in the "
+          "last %d s", ref->path, history_sum (t->lost), HISTORY) :
+          g_strdup_printf ("%s lost %" G_GUINT64_FORMAT " packets and got %"
+          G_GUINT64_FORMAT " late in the last %d s", ref->path,
+          history_sum (t->lost), history_sum (t->late), HISTORY);
+      f->hint = g_strdup (history_sum (t->late) == 0 ? "They never arrived." :
+          "Lost: never arrived. Late: arrived after their time, and were "
+          "dropped.");
+      g_ptr_array_add (findings, f);
+    }
+  }
+  g_ptr_array_unref (found);
+}
+
+static gboolean
 app_filter (GstElement * element, gboolean top_level)
 {
   GType src = g_type_from_name ("GstAppSrc");
@@ -1234,12 +1322,14 @@ pm_findings_tick (PmFindings * self, gint64 stuck_after_us)
   add_queues (self, findings, seen);
   add_sinks (self, findings, seen);
   add_qos (self, findings, seen);
+  add_transport (self, findings, seen);
   add_apps (self, findings, seen);
   add_busy (self, findings);
   add_leftovers (self, findings);
   forget_others (self->queues, seen);
   forget_others (self->sinks, seen);
   forget_others (self->qos, seen);
+  forget_others (self->transport, seen);
   g_ptr_array_sort (findings, compare_findings);
 
   g_string_append (json, "{\"findings\":[");

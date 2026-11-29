@@ -5062,6 +5062,155 @@ test_qos (void)
   g_free (id);
 }
 
+/* The entry of /api/levels' "transport" whose path ends with name, polled
+ * until ready (it accepts it) or 10 s; NULL then. The levels text is
+ * logged. */
+static JsonNode *
+wait_transport (const gchar * name, gboolean (*ready) (JsonObject * t))
+{
+  gchar *text = NULL;
+  gint tries;
+
+  for (tries = 0; tries < 100; tries++) {
+    JsonNode *root;
+    JsonArray *list;
+    guint i;
+
+    g_free (text);
+    get_status ("api/levels", "GET", NULL, &text, NULL);
+    root = parse (text);
+    list = json_object_get_array_member (json_node_get_object (root),
+        "transport");
+    for (i = 0; i < json_array_get_length (list); i++) {
+      JsonObject *t = json_array_get_object_element (list, i);
+
+      if (g_str_has_suffix (json_object_get_string_member (t, "path"), name)
+          && ready (t)) {
+        JsonNode *found = json_node_copy (json_array_get_element (list, i));
+
+        json_node_unref (root);
+        g_free (text);
+        return found;
+      }
+    }
+    json_node_unref (root);
+    g_usleep (100 * G_TIME_SPAN_MILLISECOND);
+  }
+  g_test_message ("levels: %s", text);
+  g_free (text);
+  return NULL;
+}
+
+static gboolean
+some_lost (JsonObject * t)
+{
+  return json_object_get_int_member (t, "lost") > 0;
+}
+
+static gboolean
+some_packets (JsonObject * t)
+{
+  JsonArray *links = json_object_get_array_member (t, "links");
+
+  return json_array_get_length (links) > 0 &&
+      json_object_get_int_member (json_array_get_object_element (links, 0),
+      "packets") > 0;
+}
+
+static gboolean
+has_elements (const gchar * first, ...)
+{
+  va_list args;
+  const gchar *name;
+  gboolean all = TRUE;
+
+  va_start (args, first);
+  for (name = first; name; name = va_arg (args, const gchar *)) {
+    GstElementFactory *f = gst_element_factory_find (name);
+
+    all &= f != NULL;
+    gst_clear_object (&f);
+  }
+  va_end (args);
+  return all;
+}
+
+/* A jitter buffer missing packets (netsim drops 10 %): its own counts in
+ * "transport", and the problem. */
+static void
+test_rtp_lost (void)
+{
+  GstElement *pipeline;
+  JsonNode *node;
+  gchar *id;
+
+  if (!has_elements ("netsim", "rtpvrawpay", NULL)) {
+    g_test_skip ("netsim or rtpvrawpay not installed");
+    return;
+  }
+  pipeline = run_pipeline ("videotestsrc is-live=true ! "
+      "video/x-raw,width=64,height=48 ! rtpvrawpay ! "
+      "netsim drop-probability=0.1 ! rtpjitterbuffer name=tr-jb latency=50 ! "
+      "fakesink");
+  node = wait_transport ("/tr-jb", some_lost);
+  g_assert_nonnull (node);
+  g_assert_cmpstr (json_object_get_string_member (json_node_get_object (node),
+          "kind"), ==, "rtp");
+  g_assert_cmpint (json_object_get_int_member (json_node_get_object (node),
+          "pushed"), >, 0);
+  json_node_unref (node);
+  id = element_finding ("rtp-lost", "tr-jb");
+  expect_finding (id, 10, &node);
+  g_assert_nonnull (strstr (json_object_get_string_member
+          (json_node_get_object (node), "text"), " packets in the last 10 s"));
+  json_node_unref (node);
+  stop_pipeline (pipeline);
+  g_free (id);
+}
+
+/* A real SRT connection in this program: each side's counts, the sender
+ * (a listener) per caller. */
+static void
+test_srt (void)
+{
+  GstElement *sender, *receiver;
+  JsonNode *node;
+  JsonObject *link;
+  gchar *description;
+  guint port = 20000 + g_random_int_range (0, 20000);
+
+  if (!has_elements ("srtsrc", "srtsink", NULL)) {
+    g_test_skip ("SRT elements not installed");
+    return;
+  }
+  description = g_strdup_printf ("videotestsrc is-live=true ! "
+      "video/x-raw,width=64,height=48 ! rtpvrawpay ! "
+      "srtsink name=tr-out uri=srt://:%u", port);
+  sender = run_pipeline (description);
+  g_free (description);
+  description = g_strdup_printf ("srtsrc name=tr-in uri=srt://127.0.0.1:%u ! "
+      "fakesink", port);
+  receiver = run_pipeline (description);
+  g_free (description);
+
+  node = wait_transport ("/tr-in", some_packets);
+  g_assert_nonnull (node);
+  g_assert_cmpstr (json_object_get_string_member (json_node_get_object (node),
+          "kind"), ==, "srt-receive");
+  link = json_array_get_object_element (json_object_get_array_member
+      (json_node_get_object (node), "links"), 0);
+  g_assert_cmpint (json_object_get_int_member (link, "latency_ms"), >, 0);
+  g_assert_cmpint (json_object_get_int_member (link, "dropped"), ==, 0);
+  json_node_unref (node);
+  node = wait_transport ("/tr-out", some_packets);
+  g_assert_nonnull (node);
+  g_assert_cmpstr (json_object_get_string_member (json_node_get_object (node),
+          "kind"), ==, "srt-send");
+  json_node_unref (node);
+  stop_pipeline (receiver);
+  stop_pipeline (sender);
+}
+
 static void
 test_check_silent_source (void)
 {
@@ -5292,6 +5441,8 @@ main (int argc, char **argv)
   g_test_add_func ("/server/levels", test_levels);
   g_test_add_func ("/server/sinks", test_sinks);
   g_test_add_func ("/server/qos", test_qos);
+  g_test_add_func ("/server/rtp-lost", test_rtp_lost);
+  g_test_add_func ("/server/srt", test_srt);
   g_test_add_func ("/server/app-levels", test_app_levels);
   g_test_add_func ("/server/findings-apps", test_findings_apps);
   g_test_add_func ("/server/app-link", test_app_link);

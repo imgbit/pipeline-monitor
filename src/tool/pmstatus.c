@@ -50,8 +50,9 @@ typedef struct
   SoupWebsocketConnection *conn;
   /* Problem id -> its last version; queue element id -> Highest; sink
    * element id -> its worst margin (gint64 ns); QoS element id -> its
-   * dropped total when first seen. */
-  GHashTable *seen, *highest, *worst, *qos_from;
+   * dropped total when first seen; SRT and RTP element id -> its
+   * "transport" entry when first seen. */
+  GHashTable *seen, *highest, *worst, *qos_from, *transport_from;
   /* The pad's "audio" entries, and its newest "video" entry without its
    * pixels. */
   GPtrArray *audio;
@@ -83,6 +84,7 @@ status_free (Status * s)
   g_clear_pointer (&s->highest, g_hash_table_unref);
   g_clear_pointer (&s->worst, g_hash_table_unref);
   g_clear_pointer (&s->qos_from, g_hash_table_unref);
+  g_clear_pointer (&s->transport_from, g_hash_table_unref);
   g_clear_pointer (&s->audio, g_ptr_array_unref);
   g_clear_pointer (&s->video, json_node_unref);
   g_free (s);
@@ -259,6 +261,18 @@ keep (Status * s, JsonNode * node)
         *key = id;
         *from = inum (q, "dropped");
         g_hash_table_insert (s->qos_from, key, from);
+      }
+    }
+    queues = arr (m, "transport");
+    for (i = 0; queues && i < json_array_get_length (queues); i++) {
+      JsonNode *t = json_array_get_element (queues, i);
+      gint64 id = inum (obj (t), "element");
+
+      if (!g_hash_table_contains (s->transport_from, &id)) {
+        gint64 *key = g_new (gint64, 1);
+
+        *key = id;
+        g_hash_table_insert (s->transport_from, key, json_node_copy (t));
       }
     }
   } else if (s->pad > 0 && g_str_equal (type, "audio")) {
@@ -531,6 +545,8 @@ follow (GPtrArray * programs, gint64 window_ms, Tick tick, gpointer data)
         g_free);
     s->qos_from = g_hash_table_new_full (g_int64_hash, g_int64_equal,
         g_free, g_free);
+    s->transport_from = g_hash_table_new_full (g_int64_hash, g_int64_equal,
+        g_free, (GDestroyNotify) json_node_unref);
     s->audio = g_ptr_array_new_with_free_func ((GDestroyNotify)
         json_node_unref);
     if (msg == NULL)
@@ -1005,6 +1021,77 @@ print_qos (Status * s, gint64 id)
   }
 }
 
+/* A total of an SRT entry, summed over its links. */
+static gint64
+links_total (JsonObject * t, const gchar * key)
+{
+  JsonArray *links = arr (t, "links");
+  gint64 sum = 0;
+  guint i;
+
+  for (i = 0; links && i < json_array_get_length (links); i++)
+    sum += inum (json_array_get_object_element (links, i), key);
+  return sum;
+}
+
+/* An SRT element's or a jitter buffer's own counts (since 0.15). */
+static void
+print_transport (Status * s, gint64 id)
+{
+  JsonArray *list = arr (obj (s->levels), "transport");
+  guint i, j;
+
+  for (i = 0; list && i < json_array_get_length (list); i++) {
+    JsonObject *t = json_array_get_object_element (list, i);
+    JsonNode *first = s->transport_from ?
+        g_hash_table_lookup (s->transport_from, &id) : NULL;
+    gchar *during = during_text (s);
+
+    if (inum (t, "element") != id) {
+      g_free (during);
+      continue;
+    }
+    if (g_strcmp0 (str (t, "kind"), "rtp") == 0) {
+      gchar *jitter = span_text (num (t, "jitter"));
+
+      g_print ("RTP: pushed %" G_GINT64_FORMAT " · lost %" G_GINT64_FORMAT
+          " · late %" G_GINT64_FORMAT " · duplicates %" G_GINT64_FORMAT
+          " · jitter %s\n", inum (t, "pushed"), inum (t, "lost"),
+          inum (t, "late"), inum (t, "duplicates"), jitter);
+      if (inum (t, "rtx_requests"))
+        g_print ("  retransmission: %" G_GINT64_FORMAT " of %"
+            G_GINT64_FORMAT " came\n", inum (t, "rtx_success"),
+            inum (t, "rtx_requests"));
+      if (first)
+        g_print ("  lost %" G_GINT64_FORMAT ", late %" G_GINT64_FORMAT "%s\n",
+            MAX (inum (t, "lost") - inum (obj (first), "lost"), 0),
+            MAX (inum (t, "late") - inum (obj (first), "late"), 0), during);
+      g_free (jitter);
+    } else {
+      JsonArray *links = arr (t, "links");
+      gboolean receive = g_strcmp0 (str (t, "kind"), "srt-receive") == 0;
+
+      g_print ("SRT, %s:%s\n", receive ? "receiving" : "sending",
+          links && json_array_get_length (links) ? "" : " no connection yet");
+      for (j = 0; links && j < json_array_get_length (links); j++) {
+        JsonObject *l = json_array_get_object_element (links, j);
+
+        g_print ("  packets %" G_GINT64_FORMAT " · lost %" G_GINT64_FORMAT
+            " · retransmitted %" G_GINT64_FORMAT " · dropped %"
+            G_GINT64_FORMAT " · RTT %g ms · %g Mbit/s · latency %"
+            G_GINT64_FORMAT " ms\n", inum (l, "packets"), inum (l, "lost"),
+            inum (l, "retransmitted"), inum (l, "dropped"),
+            num (l, "rtt_ms"), num (l, "rate_mbps"), inum (l, "latency_ms"));
+      }
+      if (first)
+        g_print ("  dropped %" G_GINT64_FORMAT "%s\n",
+            MAX (links_total (t, "dropped") - links_total (obj (first),
+                    "dropped"), 0), during);
+    }
+    g_free (during);
+  }
+}
+
 /* One sink's timing, for --element. */
 static void
 print_sink (Status * s, gint64 id)
@@ -1029,8 +1116,9 @@ print_sink (Status * s, gint64 id)
       gchar *avg = early_late (inum (m, "avg")), *min =
           early_late (inum (m, "min"));
 
-      g_print ("  buffers arrive avg %s · worst %s; %" G_GINT64_FORMAT " of %"
-          G_GINT64_FORMAT " late in the last second\n", avg, min,
+      g_print ("  buffers arrive avg %s · %s %s; %" G_GINT64_FORMAT " of %"
+          G_GINT64_FORMAT " late in the last second\n", avg,
+          inum (m, "min") >= 0 ? "min" : "max", min,
           inum (m, "late"), inum (m, "buffers"));
       g_free (avg);
       g_free (min);
@@ -1040,7 +1128,7 @@ print_sink (Status * s, gint64 id)
     if (w) {
       gchar *during = during_text (s), *t = early_late (*w);
 
-      g_print ("  worst%s: %s\n", during, t);
+      g_print ("  %s%s: %s\n", *w >= 0 ? "min" : "max", during, t);
       g_free (during);
       g_free (t);
     }
@@ -1725,6 +1813,7 @@ print_element (Status * s, const gchar * name)
   print_queue (s, inum (e, "id"));
   print_sink (s, inum (e, "id"));
   print_qos (s, inum (e, "id"));
+  print_transport (s, inum (e, "id"));
   if (g_strcmp0 (str (e, "factory"), "appsrc") == 0 ||
       g_strcmp0 (str (e, "factory"), "appsink") == 0)
     print_links (s, inum (e, "id"), str (e, "factory"));

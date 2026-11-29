@@ -16,7 +16,8 @@ import { linkCaps } from "./caps.js";
 import { ElementPins, Pins } from "./pins.js";
 import { TIME_UNITS, formatBytes, formatSpan } from "./units.js";
 import { PerformanceView, cleanPerformance } from "./performance.js";
-import { pipelineTimes, qosRows, queueRows, sinkRows } from "./levels.js";
+import { pipelineTimes, qosRows, queueRows, sinkRows, transportRows }
+  from "./levels.js";
 import { cannotMeasure, latencyRows } from "./latency.js";
 import { Measuring } from "./measure.js";
 import { FindingsView } from "./findings.js";
@@ -65,6 +66,7 @@ const state = {
   queues: new Map(),
   sinks: new Map(),
   qos: new Map(),
+  transport: new Map(),
   pipelineTimes: new Map(),
   // Where parts of the current pipeline were, see keepPlaces.
   places: { tops: new Map() },
@@ -855,7 +857,7 @@ async function layoutAndRender() {
   } : null;
   showDetails($("details"), selection, index, () => view.handlers.select(null),
     details, queueDetails(selection, index), sinkDetails(selection),
-    qosDetails(selection));
+    qosDetails(selection), transportDetails(selection));
   updateLatencyDetails($("details"), latencyDetails(selection));
   if (selection) {
     updateProblemsDetails($("details"), problemsOf(selection.element));
@@ -982,6 +984,12 @@ function pinningFor(id) {
 function sinkDetails(selection) {
   const sink = selection && state.sinks.get(selection.element.id);
   return sink ? sinkRows(sink, pins.unit) : null;
+}
+
+// The selected SRT element's or jitter buffer's section, or null.
+function transportDetails(selection) {
+  const t = selection && state.transport.get(selection.element.id);
+  return t ? transportRows(t, pins.unit) : null;
 }
 
 // The selected element's QoS rows, or null.
@@ -1132,6 +1140,8 @@ function applyLevels(levels) {
   // Recordings before 0.15 have none.
   state.sinks = new Map((levels.sinks ?? []).map((s) => [s.element, s]));
   state.qos = new Map((levels.qos ?? []).map((q) => [q.element, q]));
+  state.transport = new Map((levels.transport ?? []).map((t) =>
+    [t.element, t]));
   state.pipelineTimes = new Map(levels.pipelines.map((p) =>
     [p.element, p]));
   view.setLevels(state.queues);
@@ -1146,6 +1156,8 @@ function applyLevels(levels) {
     index.elements.get(state.selected)));
   updateSinkTiming($("details"), qosDetails(
     index.elements.get(state.selected)), "element-qos");
+  updateSinkTiming($("details"), transportDetails(
+    index.elements.get(state.selected))?.rows, "element-transport");
   updateAppStream($("details"), state.queues.get(state.selected));
   updateAppLink($("details"), state.queues.get(state.selected), state.queues,
     levels.time, jumpTo, levels.pipelines);

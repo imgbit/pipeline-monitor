@@ -527,8 +527,14 @@ def follow(tool):
     def levels(buffers):
         ms = {5: (20, 10), 10: (-30, -50), 2: (25, 15)}[buffers]
         qos = {5: 3, 10: 10, 2: 12}[buffers]
+        lost = {5: 1, 10: 7, 2: 9}[buffers]
         return msg("levels", qos=[{"element": 2, "path": "p/q",
                                    "processed": 100, "dropped": qos}],
+                   transport=[{"element": 2, "path": "p/q", "kind": "rtp",
+                               "pushed": 500, "lost": lost, "late": 1,
+                               "duplicates": 0, "jitter": 2000000,
+                               "rtx_requests": 0, "rtx_success": 0,
+                               "rtx_rtt": 0}],
                    queues=[{
             "element": 2, "path": "p/q", "kind": "queue",
             "limits": {"buffers": 10, "bytes": 0, "time": 0},
@@ -585,15 +591,17 @@ def follow(tool):
         check("highest during the 1.0 s: 100 % (buffers)" in out,
               "--element --for has the highest fill", out)
         for text in ("QoS: dropped 9 buffers during the 1.0 s",
-                     "QoS: dropped 12 of 112 buffers"):
+                     "QoS: dropped 12 of 112 buffers",
+                     "RTP: pushed 500 · lost 9 · late 1 · duplicates 0 · "
+                     "jitter 2 ms", "lost 8, late 0 during the 1.0 s"):
             check(text in out, f"--element --for has {text!r}", out)
 
         code, out, _ = status(tool, "--url", url, "--element", "out",
                               "--for", "1")
         for text in ("Timing (against the pipeline clock)",
-                     "buffers arrive avg 25 ms early · worst 15 ms early; 0 of 30 "
+                     "buffers arrive avg 25 ms early · min 15 ms early; 0 of 30 "
                      "late in the last second",
-                     "worst during the 1.0 s: 50 ms late",
+                     "max during the 1.0 s: 50 ms late",
                      "rendered 900, dropped 0"):
             check(text in out, f"--element out --for has {text!r}", out)
     finally:

@@ -45,6 +45,13 @@ export function formatSpan(ns, unit) {
   return `${ns} ns`;
 }
 
+// A number and its unit kept on one line ("10 s", "125 ms", "40 %").
+export function keepUnits(text) {
+  return text.replace(
+    /(\d) (ns|µs|us|ms|s|%|B|KiB|MiB|GiB|kB|MB|GB|Hz|kHz|dB|dBFS|fps|Mbit\/s)(?![\w/])/g,
+    "$1\u00a0$2");
+}
+
 export function formatBytes(n) {
   if (n === null || n === undefined)
     return DASH;

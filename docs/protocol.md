@@ -219,7 +219,9 @@ the task has ended.
   buffers arrived after their time (see `sinks` in `levels`); its drops
   are then in its text, and `late` is not also shown. `qos`: an element
   dropped buffers in the last 10 s and said so in QoS messages (see `qos`
-  in `levels`).
+  in `levels`). `srt-dropped`: an SRT element dropped packets in the last
+  10 s. `rtp-lost`: a jitter buffer lost packets, or got them late, in the
+  last 10 s (see `transport` in `levels`).
 - `text` says what was found, `hint` what it means; both state only what
   was observed.
 - `count`, `first`, `last` when the problem repeats.
@@ -242,6 +244,9 @@ the task has ended.
    "rendered":1500,"dropped":0}],
  "qos":[{"element":14,"path":"pipeline0/videoconvert0","processed":1200,
    "dropped":37}],
+ "transport":[{"element":20,"path":"pipeline0/srtsrc0","kind":"srt-receive",
+   "links":[{"packets":8354,"lost":0,"retransmitted":0,"dropped":0,
+     "rtt_ms":0.4,"rate_mbps":2.56,"latency_ms":125}]}],
  "pipelines":[{"element":45,"path":"pipeline0","state":"PLAYING",
    "clock":"GstSystemClock","clock_type":"GstSystemClock",
    "clock_provider":null,"clock_time":…,"base_time":…,"running_time":…,
@@ -297,6 +302,16 @@ the task has ended.
   totals of their last one: buffers passed on (`processed`, `null` if the
   element does not count them) and dropped instead (`dropped`). The
   element resets them on a flush.
+- Since 0.15, `transport`: SRT elements and RTP jitter buffers, with the
+  totals they report in their `stats`. `kind` `srt-receive` or
+  `srt-send`: `links`, one per connection (a listener: one per caller,
+  none before one connects), each with `packets` (received or sent),
+  `lost` (missing on arrival, or reported missing to the sender),
+  `retransmitted`, `dropped` (not through within the latency),
+  `rtt_ms`, `rate_mbps`, `latency_ms` (agreed with the other side).
+  `kind` `rtp`: `pushed`, `lost`, `late`, `duplicates`, `jitter` (average,
+  ns), `rtx_requests`, `rtx_success`, `rtx_rtt` (ns). A value the element
+  does not give is `null`.
 
 ### pads
 

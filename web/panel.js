@@ -6,7 +6,7 @@
 import { countElements } from "./render.js";
 import { summarizeCaps } from "./caps.js";
 import { capsList, tip } from "./tooltip.js";
-import { formatSpan } from "./units.js";
+import { formatSpan, keepUnits } from "./units.js";
 import { appStreamRows, appsinkLinks, appsrcLinks, linkRows }
   from "./levels.js";
 
@@ -54,9 +54,9 @@ export function updateProblemsDetails(aside, list) {
   section.replaceChildren();
   for (const f of list) {
     const row = add(section, "div", undefined, `element-problem ${f.severity}`);
-    add(row, "div", f.text, "element-problem-text");
+    add(row, "div", keepUnits(f.text), "element-problem-text");
     if (f.hint)
-      add(row, "div", f.hint, "element-problem-hint");
+      add(row, "div", keepUnits(f.hint), "element-problem-hint");
   }
 }
 
@@ -72,7 +72,7 @@ export function updateSinkTiming(aside, rows, cls = "sink-timing") {
     const dt = add(dl, "dt", k);
     if (about)
       tip(dt, about);
-    add(dl, "dd", v);
+    add(dl, "dd", keepUnits(v));
   }
   section.replaceChildren(dl);
 }
@@ -306,7 +306,7 @@ export function updateLatencyDetails(aside, latency) {
 // log: { entries, muted, toggleMute } for the selected element, or null;
 // queue: rows of its levels if it is a queue, or null.
 export function showDetails(aside, selection, index, onClose, log, queue,
-    timing = null, qos = null) {
+    timing = null, qos = null, transport = null) {
   if (!selection) {
     aside.hidden = true;
     aside.replaceChildren();
@@ -363,6 +363,11 @@ export function showDetails(aside, selection, index, onClose, log, queue,
     add(aside, "h3", "QoS");
     add(aside, "div", undefined, "element-qos");
     updateSinkTiming(aside, qos, "element-qos");
+  }
+  if (transport) {
+    add(aside, "h3", transport.title);
+    add(aside, "div", undefined, "element-transport");
+    updateSinkTiming(aside, transport.rows, "element-transport");
   }
 
   if (element.pads.length > 0)

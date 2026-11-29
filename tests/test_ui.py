@@ -2485,6 +2485,7 @@ def check_viewer(browser, rows, url):
     check_unknown_cpu(browser, os.path.join(RECORDINGS, name))
     check_app_details(browser, os.path.join(RECORDINGS, name))
     check_sink_timing(browser, os.path.join(RECORDINGS, name))
+    check_transport(browser, os.path.join(RECORDINGS, name))
     check_app_compare(browser, os.path.join(RECORDINGS, name))
     check_dot_viewer(browser)
     check_snapshot(browser, os.path.join(RECORDINGS, name))
@@ -2855,7 +2856,9 @@ def check_sink_timing(browser, good):
     assert browser.wait(f"!!{element_selector('shown')}")
     browser.eval("(s => { s.value = s.max; s.dispatchEvent(new Event("
                  "'input')); })(document.getElementById('seek'))")
-    details = "document.getElementById('details').innerText"
+    # Units are kept with their numbers by no-break spaces.
+    details = ("document.getElementById('details').innerText"
+               ".replace(/\u00a0/g, ' ')")
     # Each label's tooltip: what the value means, not in the value.
     tips = ("Object.fromEntries([...document.querySelectorAll("
             "'#details .sink-timing dt, #details .element-qos dt')].map(d => "
@@ -2867,7 +2870,7 @@ def check_sink_timing(browser, good):
                    " s.removeAllRanges(); s.addRange(r); })"
                    "(document.querySelector('#details h2'))")
     for name, texts, tipped in (
-            ("shown", ("Timing", "avg 35.0 ms early · worst 4.0 ms late",
+            ("shown", ("Timing", "avg 35.0 ms early · max 4.0 ms late",
                        "1 of 30", "rendered\n1500", "dropped\n2",
                        "300.0 ms", "20.0 ms"),
              {"arrives": "against their time on the pipeline clock",
@@ -2898,6 +2901,74 @@ def check_sink_timing(browser, good):
     browser.click("#details .close")
     assert browser.wait("document.getElementById('details').hidden"), \
         "x does not close the panel with text selected"
+    browser.click("#viewing-close")
+    os.remove(path)
+
+
+# An SRT element's and a jitter buffer's own counts: a section each, short
+# values, what each means in its label's tooltip.
+def check_transport(browser, good):
+    with open(good) as f:
+        header = json.loads(f.readline())
+    started = header["started"]
+
+    def element(element_id, name, factory, kind):
+        return {"id": element_id, "name": name, "path": f"p/{name}",
+                "factory": factory, "type": kind, "bin": False,
+                "state": "PLAYING", "children": [], "pads": []}
+    graph = {"type": "graph", "protocol": 1, "time": started, "links": [],
+             "threads": [], "pipelines": [{
+                 "id": 1, "name": "p", "path": "p", "factory": "pipeline",
+                 "type": "GstPipeline", "bin": True, "state": "PLAYING",
+                 "pads": [], "children": [
+                     element(2, "in", "srtsrc", "GstSRTSrc"),
+                     element(3, "jb", "rtpjitterbuffer",
+                             "GstRtpJitterBuffer")]}]}
+
+    def link(packets):
+        return {"packets": packets, "lost": 4, "retransmitted": 4,
+                "dropped": 0, "rtt_ms": 12.5, "rate_mbps": 2.4,
+                "latency_ms": 125}
+    levels = {"type": "levels", "protocol": 1, "time": started + 1000000,
+              "queues": [], "pipelines": [], "sinks": [], "qos": [],
+              "transport": [
+                  {"element": 2, "path": "p/in", "kind": "srt-receive",
+                   "links": [link(9000), link(800)]},
+                  {"element": 3, "path": "p/jb", "kind": "rtp",
+                   "pushed": 5000, "lost": 52, "late": 3, "duplicates": 0,
+                   "jitter": 1500000, "rtx_requests": 40,
+                   "rtx_success": 37, "rtx_rtt": 20000000}]}
+    path = open_messages(browser, header, [graph, levels, {
+        "type": "end", "protocol": 1, "time": started + 2000000,
+        "reason": "stopped"}], "transport.jsonl")
+    assert browser.wait(f"!!{element_selector('in')}")
+    browser.eval("(s => { s.value = s.max; s.dispatchEvent(new Event("
+                 "'input')); })(document.getElementById('seek'))")
+    details = ("document.getElementById('details').innerText"
+               ".replace(/\u00a0/g, ' ')")
+    tips = ("Object.fromEntries([...document.querySelectorAll("
+            "'#details .element-transport dt')].map(d => "
+            "[d.textContent, d.dataset.tip ?? '']))")
+    for name, texts, tipped in (
+            ("in", ("SRT", "caller 1 packets\n9000", "caller 2 packets\n800",
+                    "caller 1 RTT\n12.5 ms", "caller 1 latency\n125 ms",
+                    "caller 1 rate\n2.4 Mbit/s"),
+             {"caller 1 lost": "asked for again",
+              "caller 1 dropped": "Not through within the latency"}),
+            ("jb", ("RTP", "lost\n52", "late\n3", "jitter\n1.5 ms",
+                    "37 of 40 · RTT 20.0 ms"),
+             {"lost": "Never arrived", "late": "Arrived after their time"})):
+        node = browser.eval(f"{element_selector(name)}?.dataset.id")
+        assert browser.click_until(
+            f'#graph .node[data-id="{node}"] > rect.box',
+            f"document.querySelector('#details h2')?.textContent === "
+            f"{json.dumps(name)}")
+        for text in texts:
+            assert browser.wait(f"{details}.includes({json.dumps(text)})"), \
+                f"no {text!r} in: {browser.eval(details)}"
+        got = browser.eval(tips)
+        for label, text in tipped.items():
+            assert text in got.get(label, ""), f"{name} {label}: {got}"
     browser.click("#viewing-close")
     os.remove(path)
 
