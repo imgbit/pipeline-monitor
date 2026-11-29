@@ -211,11 +211,17 @@ pm_pad_free (PmPad * pad)
   g_free (pad);
 }
 
+/* Pads' push records: made in pm_model_new, before any streaming thread
+ * reads it. */
+static GQuark timing_q;
+
 PmModel *
 pm_model_new (void)
 {
   PmModel *model = g_new0 (PmModel, 1);
 
+  if (timing_q == 0)
+    timing_q = g_quark_from_static_string ("pipeline-monitor-push");
   g_mutex_init (&model->lock);
   model->next_id = 1;
   model->elements = g_hash_table_new_full (NULL, NULL, NULL,
@@ -1658,11 +1664,7 @@ pm_model_missing_plugins (PmModel * model)
 static GQuark
 timing_quark (void)
 {
-  static GQuark quark;
-
-  if (quark == 0)
-    quark = g_quark_from_static_string ("pipeline-monitor-push");
-  return quark;
+  return timing_q;
 }
 
 static void

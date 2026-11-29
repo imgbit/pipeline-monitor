@@ -383,14 +383,12 @@ has_preroll (GstElement * element)
 /* Set on a pad when EOS is pushed into it, cleared when a new stream or
  * a flush starts: the pad's own EOS flag is set only after the sink has
  * handled the event, and it prerolls while handling it. */
+static GQuark eos_q;
+
 static GQuark
 eos_quark (void)
 {
-  static GQuark quark;
-
-  if (quark == 0)
-    quark = g_quark_from_static_string ("pm-eos");
-  return quark;
+  return eos_q;
 }
 
 /* appsink -> program -> appsrc, found from the data: about every 100 ms a
@@ -1144,6 +1142,7 @@ gst_pipeline_monitor_tracer_class_init (GstPipelineMonitorTracerClass * klass)
   gobject_class->constructed = gst_pipeline_monitor_tracer_constructed;
   gobject_class->finalize = gst_pipeline_monitor_tracer_finalize;
   mark_quark = g_quark_from_static_string ("pipeline-monitor-appsink-mark");
+  eos_q = g_quark_from_static_string ("pm-eos");
 
   g_object_class_install_property (gobject_class, PROP_URL,
       g_param_spec_string ("url", "URL",
