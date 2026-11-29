@@ -356,8 +356,9 @@ ws_next (WsClient * client, const gchar * type)
 {
   gchar *prefix = g_strdup_printf ("{\"type\":\"%s\",", type);
   gchar *message = NULL;
-  /* Other messages keep coming: give up after a while, do not hang. */
-  gint64 end = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
+  /* Other messages keep coming: give up after a while, do not hang (long
+   * enough for sanitizer builds on slow machines). */
+  gint64 end = g_get_monotonic_time () + 30 * G_USEC_PER_SEC;
 
   while (message == NULL) {
     if (g_get_monotonic_time () > end)
