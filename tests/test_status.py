@@ -7,6 +7,9 @@ with the tracer) and against a recording.
 Usage: test_status.py SERVE TOOL
 """
 
+import base64
+import hashlib
+import http.server
 import json
 import os
 import re
@@ -69,6 +72,11 @@ def live(serve, tool):
                      "Problems: none found", "Log: no errors or warnings"):
             check(text in out, f"summary has {text!r}", out)
 
+        code, out, _ = status(tool, "--url", url, "--for", "1")
+        check(code == 0 and "followed for 1.0 s" in out and
+              "Problems: none found during the 1.0 s" in out,
+              "--for on a quiet program", out)
+
         code, out, _ = status(tool, "--url", url, "--element", "q")
         check(code == 0, "--element exits 0", out)
         for text in ("(queue, GstQueue) PLAYING", "src -> ",
@@ -108,7 +116,8 @@ def pads(serve, tool):
     try:
         end = time.time() + 20
         while True:
-            code, out, err = status(tool, "--url", url, "--pad", "st:src")
+            code, out, err = status(tool, "--url", url, "--pad", "st:src",
+                                    "--for", "2.5")
             if "Audio:" in out or time.time() > end:
                 break
             time.sleep(0.25)
@@ -122,20 +131,22 @@ def pads(serve, tool):
             check(text in out, f"--pad has {text!r}", out)
 
         code, out, _ = status(tool, "--url", url, "--pad",
-                              "pipeline0/six:src")
+                              "pipeline0/six:src", "--for", "2.5")
         for text in ("Audio: F32LE, 44.1 kHz, 6 channels (FL FR measured)",
                      "  FL   no signal, clipped 0, silent for ",
                      "(digital silence: every sample 0)"):
             check(text in out, f"--pad of 5.1 has {text!r}", out)
 
-        code, out, _ = status(tool, "--url", url, "--pad", "vid:src")
+        code, out, _ = status(tool, "--url", url, "--pad", "vid:src",
+                              "--for", "2.5")
         check(code == 0 and "Flow: " in out and "Audio" not in out,
               "a video pad has flow and no audio", out)
         check(re.search(r"^Picture: 320x240 \S+; brightness avg \d+ %, max "
                         r"\d+ %; changing$", out, re.M),
               "a video pad has picture facts", out)
 
-        code, out, _ = status(tool, "--url", url, "--pad", "st:src", "--json")
+        code, out, _ = status(tool, "--url", url, "--pad", "st:src", "--json",
+                              "--for", "2.5")
         lines = [json.loads(line) for line in out.splitlines()]
         check([m["type"] for m in lines] == ["pads", "audio"],
               "--pad --json: pads and audio", out)
@@ -149,6 +160,16 @@ def pads(serve, tool):
         code, _, err = status(tool, "--url", url, "--pad", "st:src",
                               "--graph")
         check(code == 2, "--pad with --graph is wrong use", err)
+
+        # Without --for: the last second, each second, until stopped.
+        w = subprocess.Popen([tool, "status", "--url", url, "--pad",
+                              "st:src"], stdout=subprocess.PIPE)
+        time.sleep(3.5)
+        w.terminate()
+        out = w.communicate(timeout=10)[0].decode("utf-8")
+        check(out.count("pipeline0/st:src, the last second") >= 2 and
+              out.count("  FL   peak -6.0 dBFS") >= 2,
+              "--pad prints each second until stopped", out)
     finally:
         proc.terminate()
         proc.wait()
@@ -420,6 +441,143 @@ def details(tool, folder):
     check(code == 2, "a wrong option exits 2", err)
     code, _, err = status(tool, path, "--url", "http://127.0.0.1:1/")
     check(code == 2, "a file and --url together exit 2", err)
+    code, _, err = status(tool, path, "--for", "2")
+    check(code == 2, "a file and --for together exit 2", err)
+
+
+# A program that answers like the tracer, sending these messages over its
+# WebSocket ((seconds after connecting, message) pairs); over HTTP the first
+# of each type. Returns (server, url).
+def fake_program(script):
+    def handler_class():
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/ws":
+                    return self.websocket()
+                kind = self.path.removeprefix("/api/")
+                first = next((m for _, m in script if m["type"] == kind),
+                             None)
+                body = json.dumps(first).encode() if first else b""
+                self.send_response(200 if first else 404)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def websocket(self):
+                key = self.headers["Sec-WebSocket-Key"]
+                accept = base64.b64encode(hashlib.sha1(
+                    (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode())
+                    .digest()).decode()
+                self.wfile.write(
+                    ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: "
+                     "websocket\r\nConnection: Upgrade\r\n"
+                     f"Sec-WebSocket-Accept: {accept}\r\n\r\n").encode())
+                start = time.time()
+                for at, message in script:
+                    time.sleep(max(0, start + at - time.time()))
+                    data = json.dumps(message).encode()
+                    head = bytes([0x81, len(data)]) if len(data) < 126 \
+                        else bytes([0x81, 126]) + len(data).to_bytes(2, "big")
+                    try:
+                        self.wfile.write(head + data)
+                        self.wfile.flush()
+                    except OSError:
+                        return
+                # Open until the client goes.
+                self.connection.settimeout(30)
+                try:
+                    while self.connection.recv(1024):
+                        pass
+                except OSError:
+                    pass
+                self.close_connection = True
+        return Handler
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                             handler_class())
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_port}/"
+
+
+# --for: what happened while following, not only the end: a problem seen
+# and gone, the warnings logged meanwhile (not the older ones), the
+# highest queue fill; an error seen makes the exit code 1.
+def follow(tool):
+    now = int(time.time() * 1e6)
+
+    def msg(kind, **fields):
+        return {"type": kind, "protocol": 1, "time": now, **fields}
+
+    queue = {"id": 2, "name": "q", "path": "p/q", "factory": "queue",
+             "type": "GstQueue", "state": "PLAYING", "pads": [],
+             "children": []}
+    graph = msg("graph", pipelines=[{
+        "id": 1, "name": "p", "path": "p", "factory": None,
+        "type": "GstPipeline", "state": "PLAYING", "pads": [],
+        "children": [queue]}], links=[])
+
+    def levels(buffers):
+        return msg("levels", queues=[{
+            "element": 2, "path": "p/q", "kind": "queue",
+            "limits": {"buffers": 10, "bytes": 0, "time": 0},
+            "levels": [{"buffers": buffers}]}], pipelines=[])
+
+    def entry(id, level, text, last):
+        return {"id": id, "level": level, "source": "message", "element": 2,
+                "path": "p/q", "text": text, "count": 1, "first": last,
+                "last": last}
+
+    full = {"id": "full:p/q", "severity": "warning", "element": 2,
+            "path": "p/q", "text": "p/q is full", "hint": ""}
+    flow = {"id": "flow:p/q:src", "severity": "error", "element": 2,
+            "path": "p/q", "text": "Data stopped at p/q:src", "hint": ""}
+    script = [
+        (0, msg("hello", version="0.15.0", gstreamer="1.28.0",
+                program="fake", pid=7)),
+        (0, graph),
+        (0, msg("log", entries=[entry(1, "warning", "from before",
+                                      now - 60_000_000)])),
+        (0, levels(5)),
+        (0.3, {**levels(10), "time": now + 300_000}),
+        (0.3, msg("log", entries=[entry(2, "warning", "meanwhile",
+                                        now + 300_000)])),
+        (0.4, {**msg("findings", findings=[flow, full]),
+               "time": now + 400_000}),
+        (0.6, {**msg("findings", findings=[]), "time": now + 600_000}),
+        (0.6, {**levels(2), "time": now + 600_000}),
+    ]
+    server, url = fake_program(script)
+    try:
+        code, out, err = status(tool, "--url", url, "--for", "1.5")
+        check(code == 1, f"an error seen exits 1, not {code} ({err})", out)
+        for text in ("followed for 1.5 s",
+                     "q 20 % buffers (highest 100 % buffers)",
+                     "error    Data stopped at p/q:src (seen, gone by the "
+                     "end)",
+                     "warning  p/q is full (seen, gone by the end)",
+                     "Log during the 1.5 s: 0 errors, 1 warning",
+                     "p/q: meanwhile"):
+            check(text in out, f"--for has {text!r}", out)
+        check("from before" not in out, "older log entries left out", out)
+        check(out.index("Data stopped") < out.index("is full"),
+              "errors first", out)
+
+        code, out, _ = status(tool, "--url", url, "--element", "q", "--for",
+                              "1")
+        check("highest during the 1.0 s: 100 % (buffers)" in out,
+              "--element --for has the highest fill", out)
+    finally:
+        server.shutdown()
+
+    code, _, err = status(tool, "--for", "2", "--watch")
+    check(code == 2, "--for with --watch is wrong use", err)
+    code, _, err = status(tool, "--for", "0")
+    check(code == 2 and "--for takes a time" in err, "--for 0 exits 2", err)
 
 
 # --watch prints again every second until stopped.
@@ -443,6 +601,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         recording(tool, folder)
         details(tool, folder)
+    follow(tool)
     live(serve, tool)
     pads(serve, tool)
     watch(serve, tool)

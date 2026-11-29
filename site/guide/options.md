@@ -66,12 +66,15 @@ Hints explain what an observation means; none is a guess.
 | | |
 |---|---|
 | `--element NAME` | one element: its pads with their caps and links, its queue, the latency it reports, the properties changed from their defaults, its problems and log entries |
-| `--pad ELEMENT:PAD` | one pad, watched for 2.5 s: buffers per second, bytes, gaps, the last buffer; for raw audio the peak and RMS level of each channel in dBFS, clipped samples and silence; for raw video the picture's brightness, whether it is black, and how long it has not changed |
+| `--for 30` | follows the program for 30 s (or `1:30`), then prints what happened meanwhile: problems seen, also those gone by the end, the errors and warnings logged, each queue's highest fill. With any of the others but `--watch` |
+| `--pad ELEMENT:PAD` | one pad, each second until Ctrl+C, or once over `--for` seconds: buffers per second, bytes, gaps, the last buffer; for raw audio the peak and RMS level of each channel in dBFS, clipped samples and silence; for raw video the picture's brightness, whether it is black, and how long it has not changed |
 | `--graph` | every element, link and negotiated format |
 | `--log` (`--last N`) | errors and warnings with GStreamer's details |
 | `--watch` | again every second |
 | `FILE.jsonl` (`--at 12.5`) | a recording, or the moment 12.5 s in |
 | `--json` | the plugin's own messages, one per line ([format](https://github.com/imgbit/pipeline-monitor/blob/main/docs/protocol.md)) |
 
-It exits with 1 when it finds an error (warnings do not count), 3 when no
-program is running with the tracer, so scripts can use it as it is.
+It exits with 1 when it finds an error (warnings do not count; with
+`--for`, an error problem or logged error at any moment of that time), 3
+when no program is running with the tracer, so scripts can use it as it
+is: `pipeline-monitor status --for 30` checks a program in CI.

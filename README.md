@@ -209,13 +209,15 @@ CPU, problems with their hints, and errors and warnings.
 ```sh
 pipeline-monitor status                  # every program found
 pipeline-monitor status --element queue0 # one element: pads, caps, queue, properties
-pipeline-monitor status --pad mixer:src  # one pad for 2.5 s: flow, audio levels, picture
+pipeline-monitor status --for 30         # 30 s: problems seen, errors meanwhile, highest queue fill
+pipeline-monitor status --pad mixer:src  # one pad each second: flow, audio levels, picture
 pipeline-monitor status --graph          # every element, link and caps
 pipeline-monitor status --log            # the errors and warnings logged
 pipeline-monitor status rec.jsonl --at 12.5  # a recording, at 12.5 s
 ```
 
-It exits with 1 when it finds an error, so scripts can use it as it is.
+It exits with 1 when it finds an error (with `--for`, at any moment of
+that time), so scripts and CI can use it as it is.
 `--json` gives the plugin's own messages, and the same data is on HTTP,
 e.g. `curl -s http://127.0.0.1:8765/api/findings`; see
 [docs/protocol.md](docs/protocol.md).

@@ -24,9 +24,6 @@
 
 #define FIRST_PORT 8765
 #define PORTS 10
-/* How long --pad watches a pad of a running program. */
-#define PAD_WATCH_MS 2500
-
 /* One program's state: the latest message of each type. */
 typedef struct
 {
@@ -45,7 +42,25 @@ typedef struct
   gint64 started, at, length;
   gchar *end;
   gboolean recording;
+  /* Followed over the WebSocket: from and to in the program's time (µs),
+   * how long it was asked for (0: --pad until stopped, shown each second),
+   * the pad watched. */
+  gboolean followed;
+  gint64 from, to, window_ms, pad;
+  SoupWebsocketConnection *conn;
+  /* Problem id -> its last version; queue element id -> Highest. */
+  GHashTable *seen, *highest;
+  /* The pad's "audio" entries, and its newest "video" entry without its
+   * pixels. */
+  GPtrArray *audio;
+  JsonNode *video;
 } Status;
+
+typedef struct
+{
+  gdouble fill;
+  const gchar *limit;
+} Highest;
 
 static void
 status_free (Status * s)
@@ -61,6 +76,11 @@ status_free (Status * s)
   g_clear_pointer (&s->props, g_hash_table_unref);
   g_hash_table_unref (s->log);
   g_free (s->end);
+  g_clear_object (&s->conn);
+  g_clear_pointer (&s->seen, g_hash_table_unref);
+  g_clear_pointer (&s->highest, g_hash_table_unref);
+  g_clear_pointer (&s->audio, g_ptr_array_unref);
+  g_clear_pointer (&s->video, json_node_unref);
   g_free (s);
 }
 
@@ -139,7 +159,24 @@ child_obj (JsonObject * o, const gchar * key)
   return obj (o ? json_object_get_member (o, key) : NULL);
 }
 
-/* Keeps one message: the latest of its type; log entries merged by id. */
+/* The entry for the watched pad in a message's list, or NULL. */
+static JsonNode *
+entry_for (JsonObject * m, const gchar * list, gint64 pad)
+{
+  JsonArray *a = arr (m, list);
+  guint i;
+
+  for (i = 0; a && i < json_array_get_length (a); i++)
+    if (inum (json_array_get_object_element (a, i), "pad") == pad)
+      return json_array_get_element (a, i);
+  return NULL;
+}
+
+static gdouble queue_fill (JsonObject * q, const gchar ** limit);
+
+/* Keeps one message: the latest of its type; log entries merged by id.
+ * Followed (--for, --pad): also every problem seen, each queue's highest
+ * fill, and the watched pad's audio and picture. */
 static void
 keep (Status * s, JsonNode * node)
 {
@@ -149,6 +186,68 @@ keep (Status * s, JsonNode * node)
 
   if (type == NULL)
     return;
+  if (s->followed) {
+    if (s->from == 0)
+      s->from = inum (m, "time");
+    s->to = MAX (s->to, inum (m, "time"));
+  }
+  if (s->followed && g_str_equal (type, "findings")) {
+    JsonArray *list = arr (m, "findings");
+    guint i;
+
+    for (i = 0; list && i < json_array_get_length (list); i++) {
+      JsonNode *f = json_array_get_element (list, i);
+
+      if (str (obj (f), "id"))
+        g_hash_table_replace (s->seen, g_strdup (str (obj (f), "id")),
+            json_node_ref (f));
+    }
+  } else if (s->followed && g_str_equal (type, "levels")) {
+    JsonArray *queues = arr (m, "queues");
+    guint i;
+
+    for (i = 0; queues && i < json_array_get_length (queues); i++) {
+      JsonObject *q = json_array_get_object_element (queues, i);
+      gint64 id = inum (q, "element");
+      Highest *h = g_hash_table_lookup (s->highest, &id);
+      const gchar *limit;
+      gdouble fill = queue_fill (q, &limit);
+
+      if (h == NULL) {
+        gint64 *key = g_new (gint64, 1);
+
+        *key = id;
+        h = g_new0 (Highest, 1);
+        g_hash_table_insert (s->highest, key, h);
+      }
+      if (limit && fill >= h->fill) {
+        h->fill = fill;
+        h->limit = limit;
+      }
+    }
+  } else if (s->pad > 0 && g_str_equal (type, "audio")) {
+    JsonNode *e = entry_for (m, "audio", s->pad);
+
+    if (e)
+      g_ptr_array_add (s->audio, json_node_copy (e));
+    return;
+  } else if (s->pad > 0 && g_str_equal (type, "video")) {
+    JsonNode *e = entry_for (m, "video", s->pad);
+    JsonObject *picture;
+
+    if (e) {
+      g_clear_pointer (&s->video, json_node_unref);
+      s->video = json_node_copy (e);
+      picture = child_obj (obj (s->video), "picture");
+      if (picture)
+        json_object_remove_member (picture, "rgb");
+    }
+    return;
+  } else if (g_str_equal (type, "bye")) {
+    g_free (s->end);
+    s->end = g_strdup ("the program ended");
+    return;
+  }
   if (g_str_equal (type, "hello"))
     slot = &s->hello;
   else if (g_str_equal (type, "graph"))
@@ -269,6 +368,167 @@ read_program (const gchar * base)
     }
   }
   return s;
+}
+
+/* Following programs over their WebSockets: every message kept, for
+ * window_ms (0: until stopped, tick called each second), or until every
+ * program has ended. */
+
+typedef void (*Tick) (GPtrArray * programs, gpointer data);
+
+typedef struct
+{
+  GMainLoop *loop;
+  guint open, connecting, timer;
+  GCancellable *cancel;
+  Tick tick;
+  GPtrArray *programs;
+  gpointer data;
+} Follow;
+
+typedef struct
+{
+  Follow *f;
+  Status *s;
+} Connecting;
+
+static void
+follow_closed (Follow * f)
+{
+  if (f->open > 0 && --f->open == 0)
+    g_main_loop_quit (f->loop);
+}
+
+static void
+on_follow_message (SoupWebsocketConnection * conn, gint kind, GBytes * bytes,
+    Status * s)
+{
+  gsize size;
+  const gchar *data = g_bytes_get_data (bytes, &size);
+  gchar *text = g_strndup (data, size);
+  gchar *safe = pm_json_protect_big (text);
+  JsonNode *root = json_from_string (safe, NULL);
+
+  if (root)
+    keep (s, root);
+  g_clear_pointer (&root, json_node_unref);
+  g_free (safe);
+  g_free (text);
+}
+
+static void
+on_follow_closed (SoupWebsocketConnection * conn, Follow * f)
+{
+  follow_closed (f);
+}
+
+static void
+on_follow_connected (GObject * source, GAsyncResult * result, gpointer data)
+{
+  Connecting *c = data;
+  Follow *f = c->f;
+  Status *s = c->s;
+
+  g_free (c);
+  f->connecting--;
+  s->conn = soup_session_websocket_connect_finish (SOUP_SESSION (source),
+      result, NULL);
+  if (s->conn == NULL) {
+    g_free (s->end);
+    s->end = g_strdup ("could not connect");
+    follow_closed (f);
+    return;
+  }
+  g_signal_connect (s->conn, "message", G_CALLBACK (on_follow_message), s);
+  g_signal_connect (s->conn, "closed", G_CALLBACK (on_follow_closed), f);
+  if (s->pad > 0) {
+    gchar *command = g_strdup_printf ("{\"type\":\"watch-pad\",\"pad\":%"
+        G_GINT64_FORMAT "}", s->pad);
+
+    soup_websocket_connection_send_text (s->conn, command);
+    g_free (command);
+  }
+}
+
+static gboolean
+follow_tick (gpointer data)
+{
+  Follow *f = data;
+
+  f->tick (f->programs, f->data);
+  return G_SOURCE_CONTINUE;
+}
+
+static gboolean
+follow_done (gpointer data)
+{
+  Follow *f = data;
+
+  f->timer = 0;
+  g_main_loop_quit (f->loop);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+follow (GPtrArray * programs, gint64 window_ms, Tick tick, gpointer data)
+{
+  Follow f = { g_main_loop_new (NULL, FALSE), 0, 0, 0, g_cancellable_new (),
+    tick, programs, data
+  };
+  guint i;
+
+  for (i = 0; i < programs->len; i++) {
+    Status *s = g_ptr_array_index (programs, i);
+    gchar *url = g_strconcat (g_str_has_prefix (s->source, "https") ? "wss" :
+        "ws", strchr (s->source, ':'), "ws", NULL);
+    SoupMessage *msg = soup_message_new ("GET", url);
+    Connecting *c;
+
+    g_free (url);
+    s->followed = TRUE;
+    s->window_ms = window_ms;
+    s->seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
+        (GDestroyNotify) json_node_unref);
+    s->highest = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free,
+        g_free);
+    s->audio = g_ptr_array_new_with_free_func ((GDestroyNotify)
+        json_node_unref);
+    if (msg == NULL)
+      continue;
+    /* What it had before is replaced by what the connection sends. */
+    g_hash_table_remove_all (s->log);
+    c = g_new (Connecting, 1);
+    c->f = &f;
+    c->s = s;
+    f.open++;
+    f.connecting++;
+    soup_session_websocket_connect_async (session_get (), msg, NULL, NULL,
+        G_PRIORITY_DEFAULT, f.cancel, on_follow_connected, c);
+    g_object_unref (msg);
+  }
+  if (f.open > 0) {
+    f.timer = window_ms > 0 ? g_timeout_add (window_ms, follow_done, &f) :
+        g_timeout_add (1000, follow_tick, &f);
+    g_main_loop_run (f.loop);
+    if (f.timer)
+      g_source_remove (f.timer);
+  }
+  /* Connections still being made finish before f goes away. */
+  g_cancellable_cancel (f.cancel);
+  while (f.connecting > 0)
+    g_main_context_iteration (NULL, TRUE);
+  g_object_unref (f.cancel);
+  for (i = 0; i < programs->len; i++) {
+    Status *s = g_ptr_array_index (programs, i);
+
+    if (s->conn) {
+      g_signal_handlers_disconnect_by_data (s->conn, &f);
+      g_signal_handlers_disconnect_by_data (s->conn, s);
+      soup_websocket_connection_close (s->conn, SOUP_WEBSOCKET_CLOSE_NORMAL,
+          NULL);
+    }
+  }
+  g_main_loop_unref (f.loop);
 }
 
 /* Recordings */
@@ -498,6 +758,34 @@ print_header (Status * s)
   g_print ("  GStreamer %s, pipeline-monitor %s\n", str (h, "gstreamer") ?
       str (h, "gstreamer") : "?", str (h, "version") ? str (h, "version") :
       "?");
+  /* A pad says it in its own line. */
+  if (s->followed && s->window_ms > 0 && s->pad == 0) {
+    if (s->end)
+      g_print ("  followed for %.1f s, until %s\n", (s->to - s->from) /
+          1e6, s->end);
+    else
+      g_print ("  followed for %.1f s\n", s->window_ms / 1000.0);
+  }
+}
+
+/* " during the 2.0 s" when followed for a time; "" otherwise. */
+static gchar *
+during_text (Status * s)
+{
+  if (!s->followed || s->window_ms <= 0)
+    return g_strdup ("");
+  return g_strdup_printf (" during the %.1f s", (s->end ? s->to - s->from :
+          s->window_ms * 1000) / 1e6);
+}
+
+/* Followed: the highest fill a queue had, or NULL. */
+static Highest *
+highest_of (Status * s, gint64 id)
+{
+  Highest *h = s->followed && s->highest ? g_hash_table_lookup (s->highest,
+      &id) : NULL;
+
+  return h && h->limit ? h : NULL;
 }
 
 static void
@@ -576,9 +864,13 @@ print_pipelines (Status * s)
         const gchar *limit;
         gdouble fill = queue_fill (q, &limit);
 
+        Highest *h = highest_of (s, inum (q, "element"));
+
         g_print ("%s %s %.0f %%%s%s", j ? "," : "",
             short_name (str (q, "path")), fill * 100, limit ? " " : "",
             limit ? limit : "");
+        if (h && (gint) (h->fill * 100 + 0.5) != (gint) (fill * 100 + 0.5))
+          g_print (" (highest %.0f %% %s)", h->fill * 100, h->limit);
       }
       if (full->len > 3)
         g_print (" (%u more)", full->len - 3);
@@ -607,15 +899,64 @@ severity_rank (const gchar * severity)
       g_strcmp0 (severity, "warning") == 0 ? 1 : 2;
 }
 
+static gboolean
+in_list (JsonArray * list, const gchar * id)
+{
+  guint i;
+
+  for (i = 0; list && i < json_array_get_length (list); i++)
+    if (g_strcmp0 (str (json_array_get_object_element (list, i), "id"),
+            id) == 0)
+      return TRUE;
+  return FALSE;
+}
+
+static gint
+compare_severity (gconstpointer a, gconstpointer b)
+{
+  return severity_rank (str (obj (*(JsonNode **) a), "severity")) -
+      severity_rank (str (obj (*(JsonNode **) b), "severity"));
+}
+
+/* The problems there now, then (followed) those seen and gone by the end;
+ * each list most severe first. */
+static GPtrArray *
+problems (Status * s, guint * now)
+{
+  JsonArray *list = arr (obj (s->findings), "findings");
+  GPtrArray *all = g_ptr_array_new ();
+  GHashTableIter iter;
+  gpointer value;
+  guint i;
+
+  for (i = 0; list && i < json_array_get_length (list); i++)
+    g_ptr_array_add (all, json_array_get_element (list, i));
+  *now = all->len;
+  if (s->followed && s->seen) {
+    GPtrArray *gone = g_ptr_array_new ();
+
+    g_hash_table_iter_init (&iter, s->seen);
+    while (g_hash_table_iter_next (&iter, NULL, &value))
+      if (!in_list (list, str (obj (value), "id")))
+        g_ptr_array_add (gone, value);
+    g_ptr_array_sort (gone, compare_severity);
+    for (i = 0; i < gone->len; i++)
+      g_ptr_array_add (all, g_ptr_array_index (gone, i));
+    g_ptr_array_unref (gone);
+  }
+  return all;
+}
+
 /* Problems, at path_filter only if set; returns how many are errors. */
 static guint
 print_problems (Status * s, const gchar * path_filter, const gchar * indent)
 {
-  JsonArray *list = arr (obj (s->findings), "findings");
+  guint now;
+  GPtrArray *list = problems (s, &now);
   guint i, shown = 0, errors = 0;
 
-  for (i = 0; list && i < json_array_get_length (list); i++) {
-    JsonObject *f = json_array_get_object_element (list, i);
+  for (i = 0; i < list->len; i++) {
+    JsonObject *f = obj (g_ptr_array_index (list, i));
 
     if (path_filter && g_strcmp0 (str (f, "path"), path_filter) != 0)
       continue;
@@ -626,6 +967,8 @@ print_problems (Status * s, const gchar * path_filter, const gchar * indent)
     g_print ("%s  %-8s %s", indent, str (f, "severity"), str (f, "text"));
     if (inum (f, "count") > 1)
       g_print (" (%" G_GINT64_FORMAT " times)", inum (f, "count"));
+    if (i >= now)
+      g_print (" (seen, gone by the end)");
     g_print ("\n");
     if (str (f, "hint") && *str (f, "hint"))
       g_print ("%s           %s\n", indent, str (f, "hint"));
@@ -642,21 +985,40 @@ print_problems (Status * s, const gchar * path_filter, const gchar * indent)
             indent);
     }
   }
-  if (shown == 0 && path_filter == NULL)
-    g_print ("%sProblems: none found\n", indent);
+  if (shown == 0 && path_filter == NULL) {
+    gchar *during = during_text (s);
+
+    g_print ("%sProblems: none found%s\n", indent, during);
+    g_free (during);
+  }
+  g_ptr_array_unref (list);
   return errors;
 }
 
+static GPtrArray *log_entries (Status * s, const gchar * path_filter);
+
+/* Errors among the problems; followed, also those gone by the end and the
+ * errors logged meanwhile. */
 static guint
 count_errors (Status * s)
 {
-  JsonArray *list = arr (obj (s->findings), "findings");
+  guint now;
+  GPtrArray *list = problems (s, &now);
   guint i, errors = 0;
 
-  for (i = 0; list && i < json_array_get_length (list); i++)
-    if (severity_rank (str (json_array_get_object_element (list, i),
+  for (i = 0; i < list->len; i++)
+    if (severity_rank (str (obj (g_ptr_array_index (list, i)),
                 "severity")) == 0)
       errors++;
+  g_ptr_array_unref (list);
+  if (s->followed) {
+    list = log_entries (s, NULL);
+    for (i = 0; i < list->len; i++)
+      if (g_strcmp0 (str (obj (g_ptr_array_index (list, i)), "level"),
+              "error") == 0)
+        errors++;
+    g_ptr_array_unref (list);
+  }
   return errors;
 }
 
@@ -679,8 +1041,9 @@ log_entries (Status * s, const gchar * path_filter)
 
   g_hash_table_iter_init (&iter, s->log);
   while (g_hash_table_iter_next (&iter, NULL, &value))
-    if (!path_filter || g_strcmp0 (str (obj (value), "path"),
-            path_filter) == 0)
+    if ((!path_filter || g_strcmp0 (str (obj (value), "path"),
+                path_filter) == 0) && (!s->followed ||
+            inum (obj (value), "last") >= s->from))
       g_ptr_array_add (entries, value);
   g_ptr_array_sort (entries, compare_entries);
   return entries;
@@ -719,15 +1082,19 @@ print_log_summary (Status * s)
     else
       warnings++;
   }
+  gchar *during = during_text (s);
+
   if (entries->len == 0) {
-    g_print ("Log: no errors or warnings\n");
+    g_print ("Log: no errors or warnings%s\n", during);
   } else {
     JsonObject *last = obj (g_ptr_array_index (entries, entries->len - 1));
 
-    g_print ("Log: %u error%s, %u warning%s; the last (--log for all):\n",
-        errors, errors == 1 ? "" : "s", warnings, warnings == 1 ? "" : "s");
+    g_print ("Log%s: %u error%s, %u warning%s; the last (--log for all):\n",
+        during, errors, errors == 1 ? "" : "s", warnings, warnings == 1 ? "" :
+        "s");
     print_entry (last, "  ");
   }
+  g_free (during);
   g_ptr_array_unref (entries);
 }
 
@@ -736,9 +1103,11 @@ print_log (Status * s, gint n)
 {
   GPtrArray *entries = log_entries (s, NULL);
   guint i;
+  gchar *during = during_text (s);
 
   if (entries->len == 0)
-    g_print ("Log: no errors or warnings\n");
+    g_print ("Log: no errors or warnings%s\n", during);
+  g_free (during);
   for (i = n > 0 && entries->len > (guint) n ? entries->len - n : 0;
       i < entries->len; i++)
     print_entry (obj (g_ptr_array_index (entries, i)), "");
@@ -992,6 +1361,13 @@ print_queue (Status * s, gint64 id)
       }
       g_print ("\n");
     }
+    if (highest_of (s, id)) {
+      gchar *during = during_text (s);
+
+      g_print ("  highest%s: %.0f %% (%s)\n", during,
+          highest_of (s, id)->fill * 100, highest_of (s, id)->limit);
+      g_free (during);
+    }
     if (str (q, "at_limit")) {
       const gchar *a = str (q, "at_limit");
 
@@ -1231,128 +1607,6 @@ find_pads (JsonObject * e, const gchar * name, GPtrArray * found)
     find_pads (json_array_get_object_element (children, i), name, found);
 }
 
-typedef struct
-{
-  GMainLoop *loop;
-  SoupWebsocketConnection *conn;
-  gint64 pad;
-  JsonNode *pads;
-  GPtrArray *audio;
-  /* The newest "video" entry, without its pixels. */
-  JsonNode *video;
-} PadWatch;
-
-/* The entry for the watched pad in a message's list, or NULL. */
-static JsonNode *
-entry_for (JsonObject * m, const gchar * list, gint64 pad)
-{
-  JsonArray *a = arr (m, list);
-  guint i;
-
-  for (i = 0; a && i < json_array_get_length (a); i++)
-    if (inum (json_array_get_object_element (a, i), "pad") == pad)
-      return json_array_get_element (a, i);
-  return NULL;
-}
-
-static void
-on_watch_message (SoupWebsocketConnection * conn, gint kind, GBytes * bytes,
-    PadWatch * w)
-{
-  gsize size;
-  const gchar *data = g_bytes_get_data (bytes, &size);
-  gchar *text = g_strndup (data, size);
-  gchar *safe = pm_json_protect_big (text);
-  JsonNode *root = json_from_string (safe, NULL);
-  JsonObject *m = obj (root);
-  JsonNode *e;
-
-  g_free (safe);
-  g_free (text);
-  if (m && g_strcmp0 (str (m, "type"), "pads") == 0 &&
-      (e = entry_for (m, "pads", w->pad))) {
-    g_clear_pointer (&w->pads, json_node_unref);
-    w->pads = json_node_copy (e);
-  } else if (m && g_strcmp0 (str (m, "type"), "audio") == 0 &&
-      (e = entry_for (m, "audio", w->pad))) {
-    g_ptr_array_add (w->audio, json_node_copy (e));
-  } else if (m && g_strcmp0 (str (m, "type"), "video") == 0 &&
-      (e = entry_for (m, "video", w->pad))) {
-    JsonObject *picture;
-
-    g_clear_pointer (&w->video, json_node_unref);
-    w->video = json_node_copy (e);
-    picture = child_obj (obj (w->video), "picture");
-    if (picture)
-      json_object_remove_member (picture, "rgb");
-  }
-  g_clear_pointer (&root, json_node_unref);
-}
-
-static void
-on_watch_connected (GObject * source, GAsyncResult * result, gpointer data)
-{
-  PadWatch *w = data;
-
-  w->conn = soup_session_websocket_connect_finish (SOUP_SESSION (source),
-      result, NULL);
-  if (w->conn) {
-    gchar *command = g_strdup_printf ("{\"type\":\"watch-pad\",\"pad\":%"
-        G_GINT64_FORMAT "}", w->pad);
-
-    g_signal_connect (w->conn, "message", G_CALLBACK (on_watch_message), w);
-    soup_websocket_connection_send_text (w->conn, command);
-    g_free (command);
-  } else {
-    g_main_loop_quit (w->loop);
-  }
-}
-
-static gboolean
-watch_done (gpointer data)
-{
-  g_main_loop_quit (((PadWatch *) data)->loop);
-  return G_SOURCE_REMOVE;
-}
-
-/* Watches the pad for PAD_WATCH_MS over the program's WebSocket. */
-static gboolean
-watch_pad (const gchar * base, gint64 pad, PadWatch * w)
-{
-  gchar *url = g_strconcat (g_str_has_prefix (base, "https") ? "wss" : "ws",
-      strchr (base, ':'), "ws", NULL);
-  SoupMessage *msg = soup_message_new ("GET", url);
-
-  g_free (url);
-  w->loop = g_main_loop_new (NULL, FALSE);
-  w->pad = pad;
-  w->audio = g_ptr_array_new_with_free_func ((GDestroyNotify)
-      json_node_unref);
-  if (msg == NULL)
-    return FALSE;
-  soup_session_websocket_connect_async (session_get (), msg, NULL, NULL,
-      G_PRIORITY_DEFAULT, NULL, on_watch_connected, w);
-  g_timeout_add (PAD_WATCH_MS, watch_done, w);
-  g_main_loop_run (w->loop);
-  g_object_unref (msg);
-  if (w->conn) {
-    soup_websocket_connection_close (w->conn, SOUP_WEBSOCKET_CLOSE_NORMAL,
-        NULL);
-    g_clear_object (&w->conn);
-    return TRUE;
-  }
-  return FALSE;
-}
-
-static void
-pad_watch_clear (PadWatch * w)
-{
-  g_clear_pointer (&w->loop, g_main_loop_unref);
-  g_clear_pointer (&w->pads, json_node_unref);
-  g_clear_pointer (&w->audio, g_ptr_array_unref);
-  g_clear_pointer (&w->video, json_node_unref);
-}
-
 /* KiB, MiB…, with a plain space: GLib puts a no-break space there. */
 static gchar *
 size_text (guint64 bytes)
@@ -1565,15 +1819,14 @@ print_picture (JsonNode * video)
   g_print ("\n");
 }
 
-static gint
-print_one_pad (Status * s, const gchar * name, gboolean json)
+/* The pad called name (element:pad or its path), or NULL, said why. */
+static JsonObject *
+find_one_pad (Status * s, const gchar * name)
 {
   JsonArray *pipelines = arr (obj (s->graph), "pipelines");
   GPtrArray *found = g_ptr_array_new ();
   JsonObject *p;
-  gint64 id;
   guint i;
-  Index x;
 
   /* A recording that ended after its pipelines: as last seen. */
   if (s->recording && s->seen_graph && (pipelines == NULL ||
@@ -1593,10 +1846,22 @@ print_one_pad (Status * s, const gchar * name, gboolean json)
         g_printerr ("  %s\n", str (g_ptr_array_index (found, i), "path"));
     }
     g_ptr_array_unref (found);
-    return 2;
+    return NULL;
   }
   p = g_ptr_array_index (found, 0);
   g_ptr_array_unref (found);
+  return p;
+}
+
+static gint
+print_one_pad (Status * s, const gchar * name, gboolean json)
+{
+  JsonObject *p = find_one_pad (s, name);
+  gint64 id;
+  Index x;
+
+  if (p == NULL)
+    return 2;
   id = inum (p, "id");
 
   if (s->recording) {
@@ -1626,22 +1891,21 @@ print_one_pad (Status * s, const gchar * name, gboolean json)
       g_print ("Pictures: not kept in recordings\n");
     return 0;
   } else {
-    PadWatch w = { 0, };
+    JsonNode *e = s->pads ? entry_for (obj (s->pads), "pads", id) : NULL;
+    JsonNode *merged = merge_audio (s->audio);
     gint code = 0;
 
-    if (!watch_pad (s->source, id, &w)) {
+    if (s->conn == NULL) {
       g_printerr ("pipeline-monitor: could not watch %s at %s\n", name,
           s->source);
-      pad_watch_clear (&w);
+      g_clear_pointer (&merged, json_node_unref);
       return 3;
     }
-    JsonNode *merged = merge_audio (w.audio);
-
     if (json) {
       gchar *text;
 
-      if (w.pads) {
-        text = node_text (w.pads, FALSE);
+      if (e) {
+        text = node_text (e, FALSE);
         g_print ("{\"type\":\"pads\",\"pads\":[%s]}\n", text);
         g_free (text);
       }
@@ -1650,31 +1914,33 @@ print_one_pad (Status * s, const gchar * name, gboolean json)
         g_print ("{\"type\":\"audio\",\"audio\":[%s]}\n", text);
         g_free (text);
       }
-      if (w.video) {
-        text = node_text (w.video, FALSE);
+      if (s->video) {
+        text = node_text (s->video, FALSE);
         g_print ("{\"type\":\"video\",\"video\":[%s]}\n", text);
         g_free (text);
       }
     } else {
-      g_print ("%s, watched for %.1f s\n", str (p, "path"),
-          PAD_WATCH_MS / 1000.0);
+      if (s->window_ms > 0)
+        g_print ("%s, watched for %.1f s\n", str (p, "path"),
+            s->window_ms / 1000.0);
+      else
+        g_print ("%s, the last second (until Ctrl+C)\n", str (p, "path"));
       index_build (&x, s);
       print_pad (&x, p, "  ");
       index_clear (&x);
-      if (w.pads && json_object_get_boolean_member_with_default (obj
-              (w.pads), "gone", FALSE)) {
+      if (e && json_object_get_boolean_member_with_default (obj (e), "gone",
+              FALSE)) {
         g_print ("The pad is gone\n");
         code = 3;
-      } else if (w.pads) {
-        print_flow (obj (w.pads));
+      } else if (e) {
+        print_flow (obj (e));
       } else {
         g_print ("Flow: no values while watching\n");
       }
       print_audio (merged);
-      print_picture (w.video);
+      print_picture (s->video);
     }
     g_clear_pointer (&merged, json_node_unref);
-    pad_watch_clear (&w);
     return code;
   }
 }
@@ -1719,6 +1985,7 @@ typedef struct
 {
   gboolean graph, json, watch;
   gint log;
+  gint64 for_ms;
   gchar *element, *pad, *url, *at;
 } Options;
 
@@ -1787,6 +2054,28 @@ find_programs (const gchar * url)
   return found;
 }
 
+/* --pad until stopped: each program's pad, over the last second. */
+static void
+show_pads (GPtrArray * programs, gpointer data)
+{
+  Options *o = data;
+  guint i;
+
+#ifdef G_OS_UNIX
+  if (isatty (1) && !o->json)
+    g_print ("\033[H\033[2J");
+#endif
+  for (i = 0; i < programs->len; i++) {
+    Status *s = g_ptr_array_index (programs, i);
+
+    if (i > 0 && !o->json)
+      g_print ("\n");
+    show (s, o);
+    g_ptr_array_set_size (s->audio, 0);
+  }
+  fflush (stdout);
+}
+
 static gint
 show_programs (Options * o)
 {
@@ -1804,6 +2093,43 @@ show_programs (Options * o)
           "--url)\n", FIRST_PORT, FIRST_PORT + PORTS - 1);
     g_ptr_array_unref (programs);
     return 3;
+  }
+  if (o->pad || o->for_ms > 0) {
+    /* The pad's id from the graph read now, then followed. */
+    for (i = 0; o->pad && i < programs->len;) {
+      Status *s = g_ptr_array_index (programs, i);
+      JsonObject *p = find_one_pad (s, o->pad);
+
+      if (p) {
+        s->pad = inum (p, "id");
+        i++;
+      } else {
+        code = 2;
+        g_ptr_array_remove_index (programs, i);
+      }
+    }
+    if (programs->len == 0) {
+      g_ptr_array_unref (programs);
+      return code;
+    }
+    follow (programs, o->for_ms, show_pads, o);
+    if (o->for_ms == 0) {
+      g_printerr ("pipeline-monitor: the program ended\n");
+      g_ptr_array_unref (programs);
+      return 3;
+    }
+    for (i = 0; i < programs->len;) {
+      Status *s = g_ptr_array_index (programs, i);
+
+      if (s->conn) {
+        i++;
+        continue;
+      }
+      g_printerr ("pipeline-monitor: could not follow the program at %s\n",
+          s->source);
+      code = MAX (code, 3);
+      g_ptr_array_remove_index (programs, i);
+    }
   }
   for (i = 0; i < programs->len; i++) {
     gint c;
@@ -1869,7 +2195,7 @@ gint
 pm_status_main (gint argc, gchar ** argv)
 {
   Options o = { 0, };
-  gchar *log_text = NULL;
+  gchar *log_text = NULL, *for_text = NULL;
   gboolean log_flag = FALSE;
   GOptionEntry entries[] = {
     {"graph", 0, 0, G_OPTION_ARG_NONE, &o.graph,
@@ -1879,11 +2205,16 @@ pm_status_main (gint argc, gchar ** argv)
           "problems, log", "NAME"},
     {"pad", 0, 0, G_OPTION_ARG_STRING, &o.pad,
           "One pad (element:pad or its path): its flow, audio levels or "
-          "what the picture shows (watched for 2.5 s)", "PAD"},
+          "what the picture shows, each second until Ctrl+C (or --for)",
+        "PAD"},
     {"log", 0, 0, G_OPTION_ARG_NONE, &log_flag,
         "The errors and warnings logged", NULL},
     {"last", 0, 0, G_OPTION_ARG_STRING, &log_text,
         "With --log, only the last N entries", "N"},
+    {"for", 0, 0, G_OPTION_ARG_STRING, &for_text,
+          "Follow the program this long (5, 1:30), then print what happened "
+          "meanwhile: problems seen, errors and warnings, the highest queue "
+          "fill", "SECONDS"},
     {"watch", 0, 0, G_OPTION_ARG_NONE, &o.watch,
         "Again every second, until Ctrl+C", NULL},
     {"json", 0, 0, G_OPTION_ARG_NONE, &o.json,
@@ -1914,9 +2245,20 @@ pm_status_main (gint argc, gchar ** argv)
   o.log = -1;
   if (log_flag)
     o.log = log_text ? atoi (log_text) : 0;
-  if (argc > 2 || (argc == 2 && (o.url || o.watch)) || (o.at && argc != 2) ||
-      (log_text && !log_flag) || (log_text && atoi (log_text) <= 0) ||
-      (o.pad && (o.element || o.graph || log_flag || o.watch))) {
+  if (for_text) {
+    gdouble seconds = parse_time (for_text);
+
+    if (seconds <= 0) {
+      g_printerr ("pipeline-monitor: --for takes a time such as 5 or "
+          "1:30\n");
+      return 2;
+    }
+    o.for_ms = MAX ((gint64) (seconds * 1000), 1);
+  }
+  if (argc > 2 || (argc == 2 && (o.url || o.watch || for_text)) ||
+      (o.at && argc != 2) || (log_text && !log_flag) ||
+      (log_text && atoi (log_text) <= 0) || (for_text && o.watch) ||
+      (o.pad && (o.element || o.graph || log_flag))) {
     g_printerr ("pipeline-monitor: see pipeline-monitor status --help\n");
     return 2;
   }
@@ -1947,7 +2289,7 @@ pm_status_main (gint argc, gchar ** argv)
     return code;
   }
 
-  if (!o.watch)
+  if (!o.watch || o.pad)
     return show_programs (&o);
   /* Until Ctrl+C: no exit code to give. */
   for (;;) {
