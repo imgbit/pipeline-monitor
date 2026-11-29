@@ -4954,7 +4954,9 @@ test_sinks (void)
     root = parse (text);
     if (margin_of (root, "/sk-ok") && margin_of (root, "/sk-slow") &&
         json_object_get_int_member (margin_of (root, "/sk-slow"), "late") > 0
-        && json_object_get_int_member (margin_of (root, "/sk-ok"), "avg") > 0)
+        && json_object_get_int_member (margin_of (root, "/sk-ok"), "avg") > 0
+        /* A slow machine may be late once while starting. */
+        && json_object_get_int_member (margin_of (root, "/sk-ok"), "late") == 0)
       break;
     g_usleep (100 * G_TIME_SPAN_MILLISECOND);
   }
