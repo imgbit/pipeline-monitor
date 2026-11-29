@@ -147,6 +147,10 @@ function showTooltip(target, x, y) {
 const view = new GraphView($("graph"), {
   hover: showTooltip,
   select(id) {
+    // A click to select or close: text selected in the panel no longer
+    // holds it.
+    if (selectingInDetails())
+      document.getSelection().removeAllRanges();
     state.selected = id;
     state.selectedPath = id === null ? null
       : buildIndex(state.graph).elements.get(id)?.path ?? null;

@@ -700,6 +700,10 @@ main {
 .edge.problem-warning { stroke: var(--warning); stroke-width: 3; marker-end: url(#arrow-warning); }
 .node.problem-error > rect.box { stroke: var(--error); stroke-width: 2; }
 .node.problem-warning > rect.box { stroke: var(--warning); stroke-width: 2; }
+/* Selected with a problem: the problem's colour, the selection around it. */
+.node.selected[class*='problem-'] > rect.box {
+  filter: drop-shadow(0 0 2px var(--accent)) drop-shadow(0 0 2px var(--accent));
+}
 
 #details .element-problems { margin: 0 0 10px; }
 #details .element-problem { border-left: 3px solid var(--warning); padding: 2px 0 2px 8px; margin-bottom: 4px; }

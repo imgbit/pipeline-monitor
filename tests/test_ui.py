@@ -2856,24 +2856,48 @@ def check_sink_timing(browser, good):
     browser.eval("(s => { s.value = s.max; s.dispatchEvent(new Event("
                  "'input')); })(document.getElementById('seek'))")
     details = "document.getElementById('details').innerText"
-    for name, texts in (
-            ("shown", ("Timing", "35.0 ms before its time (worst 4.0 ms "
-                       "after its time)", "1 of 30 in the last second",
-                       "1500, dropped 2", "300.0 ms: shown that much later",
-                       "20.0 ms: drops buffers later than this")),
-            ("free", ("Timing", "not timed: sync is off")),
-            ("pulled", ("Timing", "not timed: it pulls its data")),
-            ("conv", ("QoS", "37 of 337 buffers"))):
+    # Each label's tooltip: what the value means, not in the value.
+    tips = ("Object.fromEntries([...document.querySelectorAll("
+            "'#details .sink-timing dt, #details .element-qos dt')].map(d => "
+            "[d.textContent, d.dataset.tip ?? '']))")
+    # Text selected in the panel: kept on updates, but a click on another
+    # element or on x still changes the panel.
+    select_text = ("(h => { if (!h) return; const r = document.createRange();"
+                   " r.selectNodeContents(h); const s = document.getSelection();"
+                   " s.removeAllRanges(); s.addRange(r); })"
+                   "(document.querySelector('#details h2'))")
+    for name, texts, tipped in (
+            ("shown", ("Timing", "35.0 ms early (worst 4.0 ms late)",
+                       "1 of 30", "rendered\n1500", "dropped\n2",
+                       "300.0 ms", "20.0 ms"),
+             {"arrives": "against their time on the pipeline clock",
+              "late": "In the last second", "dropped": "past max-lateness",
+              "ts-offset": "Shown that much later",
+              "max-lateness": "Later than this, it drops them"}),
+            ("free", ("Timing", "not timed"), {"arrives": "sync is off"}),
+            ("pulled", ("Timing", "not timed"),
+             {"arrives": "It pulls its data"}),
+            ("conv", ("QoS", "37 of 337"),
+             {"dropped": "dropped before the sink"})):
         node = browser.eval(f"{element_selector(name)}?.dataset.id")
+        browser.eval(select_text)
         assert browser.click_until(
             f'#graph .node[data-id="{node}"] > rect.box',
             f"document.querySelector('#details h2')?.textContent === "
-            f"{json.dumps(name)}")
+            f"{json.dumps(name)}"), \
+            f"{name} not shown with text selected in the panel"
         for text in texts:
             assert browser.wait(f"{details}.includes({json.dumps(text)})"), \
                 f"no {text!r} in: {browser.eval(details)}"
+        got = browser.eval(tips)
+        for label, text in tipped.items():
+            assert text in got.get(label, ""), f"{name} {label}: {got}"
     assert "max-lateness" not in browser.eval(details), \
         "no max-lateness row without a limit"
+    browser.eval(select_text)
+    browser.click("#details .close")
+    assert browser.wait("document.getElementById('details').hidden"), \
+        "x does not close the panel with text selected"
     browser.click("#viewing-close")
     os.remove(path)
 
