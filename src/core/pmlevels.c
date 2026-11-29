@@ -444,6 +444,24 @@ pm_levels_to_json (PmModel * model)
 
   pm_sinks_append_json (json, model);
 
+  found = pm_model_find_qos_elements (model);
+  g_ptr_array_sort (found, compare_refs);
+  g_string_append (json, "\"qos\":[");
+  for (i = 0; i < found->len; i++) {
+    PmElementRef *ref = g_ptr_array_index (found, i);
+
+    g_string_append_printf (json, "{\"element\":%" G_GUINT64_FORMAT ",",
+        ref->id);
+    pm_json_append_member_string (json, "path", ref->path);
+    pm_json_append_value (json, "processed", ref->qos_processed);
+    pm_json_append_value (json, "dropped", ref->qos_dropped);
+    pm_json_close (json, '}');
+    g_string_append_c (json, ',');
+  }
+  pm_json_close (json, ']');
+  g_string_append_c (json, ',');
+  g_ptr_array_unref (found);
+
   found = pm_model_find_elements (model, pipeline_filter);
   g_ptr_array_sort (found, compare_refs);
   g_string_append (json, "\"pipelines\":[");

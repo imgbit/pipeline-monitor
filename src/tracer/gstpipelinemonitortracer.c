@@ -1,6 +1,8 @@
 /* SPDX-FileCopyrightText: 2026 Łukasz Huńczak */
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "gstpipelinemonitortracer.h"
+#include <gst/base/gstbasesink.h>
+
 #include "pmlevels.h"
 #include "pmsinks.h"
 #include "pmmodel.h"
@@ -705,6 +707,21 @@ do_element_post_message_pre (GstTracer * tracer, GstClockTime ts,
         if (self->server != NULL) {
           pm_server_hold_findings (self->server);
           pm_server_flush (self->server, FALSE);
+        }
+      }
+      break;
+    case GST_MESSAGE_QOS:
+      /* Decoders, filters, encoders, mixers: the buffers they dropped so
+       * far. Sinks have their own counts. */
+      if (GST_MESSAGE_SRC (message) == GST_OBJECT_CAST (element) &&
+          !GST_IS_BASE_SINK (element)) {
+        GstFormat format;
+        guint64 processed, dropped;
+
+        gst_message_parse_qos_stats (message, &format, &processed, &dropped);
+        if (format == GST_FORMAT_BUFFERS) {
+          sync_element (self, element);
+          pm_model_set_qos (self->model, element, processed, dropped);
         }
       }
       break;

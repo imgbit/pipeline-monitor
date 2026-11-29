@@ -140,11 +140,23 @@ typedef struct
 
 #define BEHIND_S 5
 
+/* An element's QoS totals a second apart: dropped and processed per
+ * second, over HISTORY seconds. */
+typedef struct
+{
+  guint64 last_dropped, last_processed;
+  gboolean have_last;
+  guint64 drops[HISTORY], done[HISTORY];
+  guint64 ticks;
+} PmQosState;
+
 struct _PmFindings
 {
   PmModel *model;
   GHashTable *queues;
   GHashTable *sinks;
+  /* Elements that posted QoS: PmQosState by id. */
+  GHashTable *qos;
   guint64 tick;
   PmPerf *perf;
   gint64 leftover_grace, leftover_window;
@@ -232,6 +244,8 @@ pm_findings_new (PmModel * model)
       (GDestroyNotify) queue_state_free);
   f->sinks = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free,
       g_free);
+  f->qos = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free,
+      g_free);
   f->leftovers = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free,
       g_free);
   f->leftover_grace = PM_LEFTOVER_GRACE_US;
@@ -258,6 +272,7 @@ pm_findings_free (PmFindings * f)
 {
   g_hash_table_unref (f->queues);
   g_hash_table_unref (f->sinks);
+  g_hash_table_unref (f->qos);
   g_hash_table_unref (f->leftovers);
   g_free (f);
 }
@@ -709,6 +724,54 @@ add_sinks (PmFindings * self, GPtrArray * findings, GHashTable * seen)
     }
   }
   g_ptr_array_unref (sinks);
+}
+
+/* Elements that dropped buffers and said so in QoS messages (decoders,
+ * filters, encoders, mixers): those never reach a sink. Totals go down
+ * when the element resets them (a flush): no drops counted then. */
+static void
+add_qos (PmFindings * self, GPtrArray * findings, GHashTable * seen)
+{
+  GPtrArray *found = pm_model_find_qos_elements (self->model);
+  guint i;
+
+  for (i = 0; i < found->len; i++) {
+    PmElementRef *ref = g_ptr_array_index (found, i);
+    PmQosState *q = g_hash_table_lookup (self->qos, &ref->id);
+    guint slot;
+
+    if (q == NULL) {
+      q = g_new0 (PmQosState, 1);
+      g_hash_table_insert (self->qos, key_new (ref->id), q);
+    }
+    g_hash_table_add (seen, key_new (ref->id));
+    slot = q->ticks++ % HISTORY;
+    q->drops[slot] = q->have_last && ref->qos_dropped > q->last_dropped ?
+        ref->qos_dropped - q->last_dropped : 0;
+    q->done[slot] = q->have_last && ref->qos_processed != G_MAXUINT64 &&
+        ref->qos_processed > q->last_processed ?
+        ref->qos_processed - q->last_processed : 0;
+    q->last_dropped = ref->qos_dropped;
+    q->last_processed = ref->qos_processed;
+    q->have_last = TRUE;
+    if (history_sum (q->drops) > 0) {
+      PmFinding *f = finding_new ("qos", PM_WARNING, ref->id, ref->path, 0,
+          NULL);
+
+      f->text = history_sum (q->done) > 0 ?
+          g_strdup_printf ("%s dropped %" G_GUINT64_FORMAT " of %"
+          G_GUINT64_FORMAT " buffers in the last %d s", ref->path,
+          history_sum (q->drops), history_sum (q->drops) +
+          history_sum (q->done), HISTORY) :
+          g_strdup_printf ("%s dropped %" G_GUINT64_FORMAT " buffers in the "
+          "last %d s", ref->path, history_sum (q->drops), HISTORY);
+      f->hint = g_strdup ("It said so in QoS messages: it dropped them "
+          "instead of passing them on, so they never reach the sink, and "
+          "the sink's own counts do not include them.");
+      g_ptr_array_add (findings, f);
+    }
+  }
+  g_ptr_array_unref (found);
 }
 
 static gboolean
@@ -1174,11 +1237,13 @@ pm_findings_tick (PmFindings * self, gint64 stuck_after_us)
   add_structure (self, findings);
   add_queues (self, findings, seen);
   add_sinks (self, findings, seen);
+  add_qos (self, findings, seen);
   add_apps (self, findings, seen);
   add_busy (self, findings);
   add_leftovers (self, findings);
   forget_others (self->queues, seen);
   forget_others (self->sinks, seen);
+  forget_others (self->qos, seen);
   g_ptr_array_sort (findings, compare_findings);
 
   g_string_append (json, "{\"findings\":[");

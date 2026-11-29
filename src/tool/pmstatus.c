@@ -49,8 +49,9 @@ typedef struct
   gint64 from, to, window_ms, pad;
   SoupWebsocketConnection *conn;
   /* Problem id -> its last version; queue element id -> Highest; sink
-   * element id -> its worst margin (gint64 ns). */
-  GHashTable *seen, *highest, *worst;
+   * element id -> its worst margin (gint64 ns); QoS element id -> its
+   * dropped total when first seen. */
+  GHashTable *seen, *highest, *worst, *qos_from;
   /* The pad's "audio" entries, and its newest "video" entry without its
    * pixels. */
   GPtrArray *audio;
@@ -81,6 +82,7 @@ status_free (Status * s)
   g_clear_pointer (&s->seen, g_hash_table_unref);
   g_clear_pointer (&s->highest, g_hash_table_unref);
   g_clear_pointer (&s->worst, g_hash_table_unref);
+  g_clear_pointer (&s->qos_from, g_hash_table_unref);
   g_clear_pointer (&s->audio, g_ptr_array_unref);
   g_clear_pointer (&s->video, json_node_unref);
   g_free (s);
@@ -245,6 +247,19 @@ keep (Status * s, JsonNode * node)
         g_hash_table_insert (s->worst, key, w);
       }
       *w = MIN (*w, inum (margin, "min"));
+    }
+    queues = arr (m, "qos");
+    for (i = 0; queues && i < json_array_get_length (queues); i++) {
+      JsonObject *q = json_array_get_object_element (queues, i);
+      gint64 id = inum (q, "element");
+
+      if (!g_hash_table_contains (s->qos_from, &id)) {
+        gint64 *key = g_new (gint64, 1), *from = g_new (gint64, 1);
+
+        *key = id;
+        *from = inum (q, "dropped");
+        g_hash_table_insert (s->qos_from, key, from);
+      }
     }
   } else if (s->pad > 0 && g_str_equal (type, "audio")) {
     JsonNode *e = entry_for (m, "audio", s->pad);
@@ -514,6 +529,8 @@ follow (GPtrArray * programs, gint64 window_ms, Tick tick, gpointer data)
         g_free);
     s->worst = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free,
         g_free);
+    s->qos_from = g_hash_table_new_full (g_int64_hash, g_int64_equal,
+        g_free, g_free);
     s->audio = g_ptr_array_new_with_free_func ((GDestroyNotify)
         json_node_unref);
     if (msg == NULL)
@@ -953,6 +970,39 @@ print_sinks (Status * s)
   if (line->len)
     g_print ("Sinks, buffers against their time:%s\n", line->str);
   g_string_free (line, TRUE);
+}
+
+/* What an element dropped, from its QoS messages (since 0.15). */
+static void
+print_qos (Status * s, gint64 id)
+{
+  JsonArray *list = arr (obj (s->levels), "qos");
+  guint i;
+
+  for (i = 0; list && i < json_array_get_length (list); i++) {
+    JsonObject *q = json_array_get_object_element (list, i);
+
+    gint64 *from = s->qos_from ? g_hash_table_lookup (s->qos_from, &id) :
+        NULL;
+
+    if (inum (q, "element") != id)
+      continue;
+    if (from) {
+      gchar *during = during_text (s);
+
+      /* Totals that went down were reset (a flush): not counted. */
+      g_print ("QoS: dropped %" G_GINT64_FORMAT " buffers%s\n",
+          MAX (inum (q, "dropped") - *from, 0), during);
+      g_free (during);
+    }
+    if (has_number (q, "processed"))
+      g_print ("QoS: dropped %" G_GINT64_FORMAT " of %" G_GINT64_FORMAT
+          " buffers\n", inum (q, "dropped"), inum (q, "dropped") +
+          inum (q, "processed"));
+    else
+      g_print ("QoS: dropped %" G_GINT64_FORMAT " buffers\n",
+          inum (q, "dropped"));
+  }
 }
 
 /* One sink's timing, for --element. */
@@ -1674,6 +1724,7 @@ print_element (Status * s, const gchar * name)
   index_clear (&x);
   print_queue (s, inum (e, "id"));
   print_sink (s, inum (e, "id"));
+  print_qos (s, inum (e, "id"));
   if (g_strcmp0 (str (e, "factory"), "appsrc") == 0 ||
       g_strcmp0 (str (e, "factory"), "appsink") == 0)
     print_links (s, inum (e, "id"), str (e, "factory"));

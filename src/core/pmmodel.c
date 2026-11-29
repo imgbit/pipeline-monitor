@@ -30,6 +30,9 @@ struct _PmElement
   gint buffering;
   /* A sink that warned it has no room for its processing deadline. */
   gboolean no_room;
+  /* Its last QoS message's totals (buffers), once it posted one. */
+  gboolean has_qos;
+  guint64 qos_processed, qos_dropped;
   /* An appsrc: the appsinks its buffers were seen to come from
    * (PmFedBy), NULL until one is. */
   GPtrArray *fed_by;
@@ -934,8 +937,40 @@ pm_element_ref_free (PmElementRef * ref)
 
 /* The elements that exist and match filter, each with a new reference. The
  * filter runs with the model locked and must not call back into it. */
+static GPtrArray *find_elements (PmModel * model, PmElementFilter filter,
+    gboolean qos);
+
 GPtrArray *
 pm_model_find_elements (PmModel * model, PmElementFilter filter)
+{
+  return find_elements (model, filter, FALSE);
+}
+
+GPtrArray *
+pm_model_find_qos_elements (PmModel * model)
+{
+  return find_elements (model, NULL, TRUE);
+}
+
+void
+pm_model_set_qos (PmModel * model, gpointer object, guint64 processed,
+    guint64 dropped)
+{
+  PmElement *element;
+
+  g_mutex_lock (&model->lock);
+  element = g_hash_table_lookup (model->elements, object);
+  if (element != NULL) {
+    element->has_qos = TRUE;
+    element->qos_processed = processed;
+    element->qos_dropped = dropped;
+  }
+  g_mutex_unlock (&model->lock);
+}
+
+/* Elements filter accepts, or (qos) those that posted QoS messages. */
+static GPtrArray *
+find_elements (PmModel * model, PmElementFilter filter, gboolean qos)
 {
   GPtrArray *found = g_ptr_array_new_with_free_func ((GDestroyNotify)
       pm_element_ref_free);
@@ -951,7 +986,7 @@ pm_model_find_elements (PmModel * model, PmElementFilter filter)
 
     if (object == NULL)
       continue;
-    if (!filter (object, element->parent == NULL)) {
+    if (qos ? !element->has_qos : !filter (object, element->parent == NULL)) {
       gst_object_unref (object);
       continue;
     }
@@ -963,6 +998,8 @@ pm_model_find_elements (PmModel * model, PmElementFilter filter)
     ref->underruns = element->underruns;
     ref->buffering = element->buffering;
     ref->no_room = element->no_room;
+    ref->qos_processed = element->qos_processed;
+    ref->qos_dropped = element->qos_dropped;
     ref->live = top_level (element)->live;
     g_ptr_array_add (found, ref);
   }

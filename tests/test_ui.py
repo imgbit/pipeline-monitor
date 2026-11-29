@@ -2816,15 +2816,26 @@ def check_sink_timing(browser, good):
                     "id": element_id + 10, "name": "sink",
                     "path": f"p/{name}:sink", "direction": "sink",
                     "presence": "always", "ghost": False, "mode": "push"}]}
-    graph = {"type": "graph", "protocol": 1, "time": started, "links": [],
+    conv = {**sink(5, "conv"), "factory": "videoconvert",
+            "type": "GstVideoConvert", "pads": [{
+                "id": 16, "name": "src", "path": "p/conv:src",
+                "direction": "src", "presence": "always", "ghost": False,
+                "mode": "push"}]}
+    graph = {"type": "graph", "protocol": 1, "time": started,
+             "links": [{"src": 16, "sink": 12}],
              "threads": [], "pipelines": [{
                  "id": 1, "name": "p", "path": "p", "factory": "pipeline",
                  "type": "GstPipeline", "bin": True, "state": "PLAYING",
-                 "pads": [], "children": [sink(2, "shown"),
+                 # conv feeds shown: three rows, none under the
+                 # playback bar.
+                 "pads": [], "children": [conv, sink(2, "shown"),
                                           sink(3, "free"),
                                           sink(4, "pulled")]}]}
     levels = {"type": "levels", "protocol": 1, "time": started + 1000000,
-              "queues": [], "pipelines": [], "sinks": [
+              "queues": [], "pipelines": [],
+              "qos": [{"element": 5, "path": "p/conv", "processed": 300,
+                       "dropped": 37}],
+              "sinks": [
                   {"element": 2, "path": "p/shown", "sync": True,
                    "ts_offset": 300000000, "render_delay": 0,
                    "max_lateness": 20000000,
@@ -2851,7 +2862,8 @@ def check_sink_timing(browser, good):
                        "1500, dropped 2", "300.0 ms: shown that much later",
                        "20.0 ms: drops buffers later than this")),
             ("free", ("Timing", "not timed: sync is off")),
-            ("pulled", ("Timing", "not timed: it pulls its data"))):
+            ("pulled", ("Timing", "not timed: it pulls its data")),
+            ("conv", ("QoS", "37 of 337 buffers"))):
         node = browser.eval(f"{element_selector(name)}?.dataset.id")
         assert browser.click_until(
             f'#graph .node[data-id="{node}"] > rect.box',

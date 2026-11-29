@@ -5009,6 +5009,56 @@ test_sinks (void)
   g_free (id);
 }
 
+/* videoconvert skips frames the sink says are late (QoS): its totals in
+ * "qos" and the problem, though the sink itself drops nothing. */
+static void
+test_qos (void)
+{
+  GstElement *pipeline = run_pipeline ("videotestsrc is-live=true ! "
+      "videoconvert name=qs-conv ! identity sleep-time=50000 ! "
+      "fakesink name=qs-sink sync=true qos=true");
+  JsonObject *q = NULL;
+  JsonNode *root = NULL, *node;
+  gchar *id, *text = NULL;
+  gint tries;
+  guint i;
+
+  for (tries = 0; tries < 100 && q == NULL; tries++) {
+    JsonArray *list;
+
+    g_free (text);
+    get_status ("api/levels", "GET", NULL, &text, NULL);
+    g_clear_pointer (&root, json_node_unref);
+    root = parse (text);
+    list = json_object_get_array_member (json_node_get_object (root), "qos");
+    for (i = 0; i < json_array_get_length (list); i++) {
+      JsonObject *e = json_array_get_object_element (list, i);
+
+      if (g_str_has_suffix (json_object_get_string_member (e, "path"),
+              "/qs-conv") && json_object_get_int_member (e, "dropped") > 0)
+        q = e;
+      /* A sink's drops are its own counts, not here. */
+      g_assert_false (g_str_has_suffix (json_object_get_string_member (e,
+                  "path"), "/qs-sink"));
+    }
+    if (q == NULL)
+      g_usleep (100 * G_TIME_SPAN_MILLISECOND);
+  }
+  g_test_message ("levels: %s", text);
+  g_free (text);
+  g_assert_nonnull (q);
+  g_assert_cmpint (json_object_get_int_member (q, "processed"), >, 0);
+  json_node_unref (root);
+
+  id = element_finding ("qos", "qs-conv");
+  expect_finding (id, 10, &node);
+  g_assert_nonnull (strstr (json_object_get_string_member
+          (json_node_get_object (node), "text"), " buffers in the last 10 s"));
+  json_node_unref (node);
+  stop_pipeline (pipeline);
+  g_free (id);
+}
+
 static void
 test_check_silent_source (void)
 {
@@ -5238,6 +5288,7 @@ main (int argc, char **argv)
   g_test_add_func ("/server/monitor-pad-gone", test_monitor_pad_gone);
   g_test_add_func ("/server/levels", test_levels);
   g_test_add_func ("/server/sinks", test_sinks);
+  g_test_add_func ("/server/qos", test_qos);
   g_test_add_func ("/server/app-levels", test_app_levels);
   g_test_add_func ("/server/findings-apps", test_findings_apps);
   g_test_add_func ("/server/app-link", test_app_link);

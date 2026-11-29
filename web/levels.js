@@ -257,6 +257,14 @@ export function sinkRows(sink, unit) {
   return rows;
 }
 
+// An element's QoS totals (since 0.15): what it dropped instead of passing
+// on, as it says in its QoS messages.
+export function qosRows(qos) {
+  const total = qos.processed === null ? null : qos.processed + qos.dropped;
+  return [["dropped", total === null ? `${qos.dropped} buffers`
+    : `${qos.dropped} of ${total} buffers`]];
+}
+
 // H:MM:SS.mmm, short enough for the header.
 function clockTime(ns) {
   if (ns === null || ns === undefined)

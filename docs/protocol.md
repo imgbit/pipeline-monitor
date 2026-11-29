@@ -217,7 +217,9 @@ the task has ended.
   the last 5 s, leave the appsrc in a segment with another start than the
   one they arrived in). Since 0.15 `behind`: for 5 s most of a sink's
   buffers arrived after their time (see `sinks` in `levels`); its drops
-  are then in its text, and `late` is not also shown.
+  are then in its text, and `late` is not also shown. `qos`: an element
+  dropped buffers in the last 10 s and said so in QoS messages (see `qos`
+  in `levels`).
 - `text` says what was found, `hint` what it means; both state only what
   was observed.
 - `count`, `first`, `last` when the problem repeats.
@@ -238,6 +240,8 @@ the task has ended.
    "pulls":false,"ts_offset":0,"render_delay":0,"max_lateness":-1,
    "margin":{"avg":35000000,"min":4000000,"buffers":30,"late":0},
    "rendered":1500,"dropped":0}],
+ "qos":[{"element":14,"path":"pipeline0/videoconvert0","processed":1200,
+   "dropped":37}],
  "pipelines":[{"element":45,"path":"pipeline0","state":"PLAYING",
    "clock":"GstSystemClock","clock_type":"GstSystemClock",
    "clock_provider":null,"clock_time":…,"base_time":…,"running_time":…,
@@ -288,6 +292,11 @@ the task has ended.
   how many `buffers`, how many `late`. `null` when there is nothing to
   time: `sync` is off, no clock yet (not PLAYING), no buffers, or `pulls`
   is true (the sink pulls its data: not timed).
+- Since 0.15, `qos`: elements other than sinks that posted QoS messages
+  counted in buffers (decoders, filters, encoders, video mixers), with the
+  totals of their last one: buffers passed on (`processed`, `null` if the
+  element does not count them) and dropped instead (`dropped`). The
+  element resets them on a flush.
 
 ### pads
 

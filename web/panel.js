@@ -61,9 +61,10 @@ export function updateProblemsDetails(aside, list) {
 }
 
 // The queue section, refreshed with every "levels" message.
-// A sink's "Timing" section, refreshed with every "levels" message.
-export function updateSinkTiming(aside, rows) {
-  const section = aside.querySelector(".sink-timing");
+// A sink's "Timing" or an element's "QoS" section (cls), refreshed with
+// every "levels" message.
+export function updateSinkTiming(aside, rows, cls = "sink-timing") {
+  const section = aside.querySelector(`.${cls}`);
   if (!section)
     return;
   const dl = document.createElement("dl");
@@ -303,7 +304,7 @@ export function updateLatencyDetails(aside, latency) {
 // log: { entries, muted, toggleMute } for the selected element, or null;
 // queue: rows of its levels if it is a queue, or null.
 export function showDetails(aside, selection, index, onClose, log, queue,
-    timing = null) {
+    timing = null, qos = null) {
   if (!selection) {
     aside.hidden = true;
     aside.replaceChildren();
@@ -357,6 +358,11 @@ export function showDetails(aside, selection, index, onClose, log, queue,
       "pipeline clock: when buffers arrive compared with when they are due " +
       "(base time + running time + latency + ts-offset)";
     updateSinkTiming(aside, timing);
+  }
+  if (qos) {
+    add(aside, "h3", "QoS");
+    add(aside, "div", undefined, "element-qos");
+    updateSinkTiming(aside, qos, "element-qos");
   }
 
   if (element.pads.length > 0)

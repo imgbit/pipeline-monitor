@@ -52,6 +52,8 @@ typedef struct
   gboolean no_room;
   /* Its pipeline is live (its change to PAUSED returned NO_PREROLL). */
   gboolean live;
+  /* Its last QoS message's totals, in buffers (G_MAXUINT64: unknown). */
+  guint64 qos_processed, qos_dropped;
 } PmElementRef;
 
 typedef gboolean (*PmElementFilter) (GstElement * element, gboolean top_level);
@@ -61,6 +63,11 @@ void pm_model_count_queue_event (PmModel * model, gpointer element,
 void pm_model_set_buffering (PmModel * model, gpointer element, gint percent);
 void pm_model_set_live (PmModel * model, gpointer pipeline, gboolean live);
 void pm_model_note_no_room (PmModel * model, gpointer sink);
+/* An element (not a sink) posted a QoS message counted in buffers: its
+ * totals so far; the elements that did, each with a new reference. */
+void pm_model_set_qos (PmModel * model, gpointer element, guint64 processed,
+    guint64 dropped);
+GPtrArray *pm_model_find_qos_elements (PmModel * model);
 
 /* An appsink whose buffers were seen leaving an appsrc: the samples seen,
  * when the last was (real time, µs), and that one at either end. */

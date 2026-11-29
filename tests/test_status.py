@@ -526,7 +526,10 @@ def follow(tool):
     # The sink's margin moves with the queue: late while it is full.
     def levels(buffers):
         ms = {5: (20, 10), 10: (-30, -50), 2: (25, 15)}[buffers]
-        return msg("levels", queues=[{
+        qos = {5: 3, 10: 10, 2: 12}[buffers]
+        return msg("levels", qos=[{"element": 2, "path": "p/q",
+                                   "processed": 100, "dropped": qos}],
+                   queues=[{
             "element": 2, "path": "p/q", "kind": "queue",
             "limits": {"buffers": 10, "bytes": 0, "time": 0},
             "levels": [{"buffers": buffers}]}], pipelines=[], sinks=[{
@@ -581,6 +584,9 @@ def follow(tool):
                               "1")
         check("highest during the 1.0 s: 100 % (buffers)" in out,
               "--element --for has the highest fill", out)
+        for text in ("QoS: dropped 9 buffers during the 1.0 s",
+                     "QoS: dropped 12 of 112 buffers"):
+            check(text in out, f"--element --for has {text!r}", out)
 
         code, out, _ = status(tool, "--url", url, "--element", "out",
                               "--for", "1")
