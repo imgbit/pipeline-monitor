@@ -97,3 +97,11 @@ footer {
   color: var(--muted);
   font-size: 13px;
 }
+
+/* The line under a problem page: apart from the problem's text. */
+.help {
+  margin-top: 40px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+}

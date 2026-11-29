@@ -926,7 +926,10 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent);
 .welcome-demo h2 { margin: 0 0 4px; font-size: 15px; }
 .welcome-demo p { margin: 0 0 10px; color: var(--muted); flex: 1; }
 .welcome-demo button { align-self: flex-end; }
-.welcome-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 8px 0 12px; }
+.welcome-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 20px 0 16px; }
+/* Apart from the notes above it, in the text colour: seen, not loud. */
+.welcome > p.welcome-help { margin-top: 28px; }
+.welcome-help a { color: var(--accent); }
 a.button {
   display: inline-block;
   padding: 2px 8px;

@@ -100,6 +100,10 @@ PLAYLIST = "https://www.youtube.com/playlist?list=PLHYOr70akpmI"
 MOVED = {"assistant": "options.html#status"}
 # Common pipeline problems, one page each (site/guide/problems/NAME.md),
 # listed on the guide's "Problems" page.
+# Ends every problem page: where people with such a problem find help.
+HELP = ('\n\n<p class="help">Stuck with your own pipeline? I help teams '
+        "debug and build GStreamer media systems: "
+        '<a href="https://imaginarybit.com">imaginarybit.com</a></p>\n')
 PROBLEMS = [
     ("tee-without-queues", "Stuck in PAUSED: a tee without queues",
      "A GStreamer pipeline with a tee hangs in PAUSED with no error: why "
@@ -143,6 +147,8 @@ PAGE = """<!doctype html>
 </main>
 <footer>pipeline-monitor {version} &middot;
 <a href="https://github.com/imgbit/pipeline-monitor">source on GitHub</a>
+&middot; consulting, support and a commercial licence:
+<a href="https://imaginarybit.com">imaginarybit.com</a>
 </footer>
 </body>
 </html>
@@ -190,6 +196,8 @@ def build_guide(out, require):
         if os.path.exists(text):
             with open(text, encoding="utf-8") as f:
                 text = f.read()
+            if name in problem_names:
+                text = text.rstrip("\n") + HELP
         body = markdown.markdown(text, extensions=["tables", "fenced_code"])
         current = "problems" if name in problem_names else name
         nav = "\n".join(
