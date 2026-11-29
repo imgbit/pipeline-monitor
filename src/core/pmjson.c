@@ -153,13 +153,17 @@ gchar *
 pm_json_restore_big (const gchar * text)
 {
   static GRegex *regex;
+  gchar *restored;
 
+  /* Raw: json-glib may write bytes that are not UTF-8. */
   if (g_once_init_enter (&regex)) {
-    GRegex *r = g_regex_new ("\"\\\\u0001u64:([0-9]+)\"", 0, 0, NULL);
+    GRegex *r = g_regex_new ("\"\\\\u0001u64:([0-9]+)\"", G_REGEX_RAW, 0,
+        NULL);
 
     g_once_init_leave (&regex, r);
   }
-  return g_regex_replace (regex, text, -1, 0, "\\1", 0, NULL);
+  restored = g_regex_replace (regex, text, -1, 0, "\\1", 0, NULL);
+  return restored != NULL ? restored : g_strdup (text);
 }
 
 const gchar *

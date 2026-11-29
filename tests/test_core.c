@@ -1384,6 +1384,10 @@ test_json_big (void)
   g_free (safe);
   safe = pm_json_protect_big ("[1,-");
   g_assert_cmpstr (safe, ==, "[1,-");
+  /* Text that is not UTF-8 (found by fuzzing: NULL came back). */
+  g_free (safe);
+  safe = pm_json_restore_big ("[\"\xff\",\"\\u0001u64:18446744073709551615\"]");
+  g_assert_cmpstr (safe, ==, "[\"\xff\",18446744073709551615]");
   out = json_to_string (root, FALSE);
   back = pm_json_restore_big (out);
   g_assert_nonnull (strstr (back, "\"a\":18446744073709551615"));
