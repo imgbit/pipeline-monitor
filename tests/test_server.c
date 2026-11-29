@@ -4913,16 +4913,18 @@ margin_of (JsonNode * root, const gchar * name)
       json_object_get_object_member (s, "margin") : NULL;
 }
 
-/* Each sink against the pipeline clock: one on time (its buffers arrive
- * before their time), one fed too slowly (after, all late, and "behind",
- * its drops in that one problem), one not syncing (not timed, its settings
- * as they are), one pulling its data (not timed). */
+/* Each sink against the pipeline clock: one on time (through a queue its
+ * buffers arrive about a frame before their time: 200 ms at 5 fps, room
+ * also on slow machines), one
+ * fed too slowly (after, all late, and "behind", its drops in that one
+ * problem), one not syncing (not timed, its settings as they are), one
+ * pulling its data (not timed). */
 static void
 test_sinks (void)
 {
   gchar *dir = g_dir_make_tmp ("pm-sinks-XXXXXX", NULL);
   gchar *file = g_build_filename (dir, "data", NULL);
-  gchar *description;
+  gchar *description, *escaped, *text = NULL;
   GstElement *pipeline;
   JsonNode *root = NULL, *node;
   JsonObject *ok, *slow, *free_sink, *pulled;
@@ -4930,29 +4932,34 @@ test_sinks (void)
   gint tries;
 
   g_assert_true (g_file_set_contents (file, "0123456789", -1, NULL));
+  /* Windows paths have backslashes: escapes in a description. */
+  escaped = g_strescape (file, NULL);
   description = g_strdup_printf ("videotestsrc is-live=true ! "
-      "fakesink name=sk-ok sync=true "
+      "video/x-raw,framerate=5/1 ! queue ! fakesink name=sk-ok sync=true "
       "videotestsrc is-live=true ! identity sleep-time=60000 ! "
       "fakesink name=sk-slow sync=true max-lateness=1000000 "
       "videotestsrc num-buffers=50 ! fakesink name=sk-free sync=false "
       "ts-offset=300000000 "
       "filesrc location=\"%s\" ! fakesink name=sk-pull sync=true "
-      "can-activate-pull=true can-activate-push=false", file);
+      "can-activate-pull=true can-activate-push=false", escaped);
   pipeline = run_pipeline (description);
   g_free (description);
+  g_free (escaped);
 
-  for (tries = 0; tries < 50; tries++) {
-    gchar *text;
-
+  for (tries = 0; tries < 100; tries++) {
+    g_free (text);
     get_status ("api/levels", "GET", NULL, &text, NULL);
     g_clear_pointer (&root, json_node_unref);
     root = parse (text);
-    g_free (text);
     if (margin_of (root, "/sk-ok") && margin_of (root, "/sk-slow") &&
-        json_object_get_int_member (margin_of (root, "/sk-slow"), "late") > 0)
+        json_object_get_int_member (margin_of (root, "/sk-slow"), "late") > 0
+        && json_object_get_int_member (margin_of (root, "/sk-ok"), "avg") > 0)
       break;
     g_usleep (100 * G_TIME_SPAN_MILLISECOND);
   }
+  /* What was seen, when it fails. */
+  g_test_message ("levels: %s", text);
+  g_free (text);
   ok = margin_of (root, "/sk-ok");
   slow = margin_of (root, "/sk-slow");
   g_assert_nonnull (ok);
