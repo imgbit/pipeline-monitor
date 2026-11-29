@@ -1142,17 +1142,30 @@ function jumpTo(id) {
 
 // Recordings shown read-only: the program's state is set aside meanwhile.
 
-function clearState() {
+// Nothing of what was shown is left: the one place for opening and closing
+// a recording.
+function resetView() {
+  stopPlaying();
+  closeEdit();
+  stopPicking();
+  tooltip.hide();
   state.graph = { pipelines: [], links: [] };
   lastAlive.graph = null;
   lastAlive.findings = null;
   state.selected = null;
+  state.known = new Map();
+  state.places = { tops: new Map() };
+  pins.replaceAll([]);
+  elementPins.replaceAll([]);
   findings.apply({ findings: [] });
   showProblems();
   log.reset();
   measure.disconnected();
   applyLevels({ queues: [], pipelines: [] });
   showLatencyLabels();
+  $("ended").hidden = true;
+  $("lost").hidden = true;
+  recordings.showError(null);
 }
 
 // Properties of an element from a recording: the latest value of each.
@@ -1225,11 +1238,10 @@ function showRecording(text, name, title = null) {
   const start = times.length
     ? times.reduce((first, t) => Math.min(first, t)) : header.started;
   const end = times.reduce((latest, t) => Math.max(latest, t), start);
-  stopPlaying();
+  resetView();
   state.viewing = { name, header, properties: new Map(), byType, start, end,
     at: start, shownGraph: undefined, speed: 1, timer: null,
     steps: recordedSteps(byType), emptyKey: null, performance };
-  clearState();
   const recorded = header.view ?? {};
   state.collapsed = new Set(Array.isArray(recorded.collapsed)
     ? recorded.collapsed : []);
@@ -1243,7 +1255,6 @@ function showRecording(text, name, title = null) {
   state.selectedPath = typeof recorded.selected === "string"
     ? recorded.selected : null;
   state.reselect = state.selectedPath !== null;
-  state.places = { tops: new Map() };
   document.body.classList.add("viewing");
   const program = header.hello?.program ?? "a program";
   const when = new Date(header.started / 1000).toLocaleString();
@@ -1256,14 +1267,10 @@ function showRecording(text, name, title = null) {
   $("playback").hidden = header.kind === "snapshot";
   $("speed").textContent = "1×";
   $("viewing").hidden = false;
-  closeEdit();
   // A snapshot is one moment: all of it (its messages come a few ms apart).
   seekTo(header.kind === "snapshot" ? end : start);
   if (header.kind !== "snapshot")
     glowPlay();
-  $("ended").hidden = true;
-  $("lost").hidden = true;
-  recordings.showError(null);
   return true;
 }
 
@@ -1615,17 +1622,12 @@ function glowPlay() {
 function closeRecording() {
   if (!state.viewing)
     return;
-  stopPlaying();
-  closeEdit();
+  resetView();
   $("play").classList.remove("glow");
   state.viewing = null;
   document.body.classList.remove("viewing-dot");
   recordings.setShown(null);
-  pins.replaceAll([]);
-  elementPins.replaceAll([]);
   $("viewing").hidden = true;
-  clearState();
-  state.places = { tops: new Map() };
   history.replaceState(null, "", "#viewer");
   update();
   // On the site the welcome is back, and no panel is left showing the

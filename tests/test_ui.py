@@ -2489,6 +2489,7 @@ def check_viewer(browser, rows, url):
     check_snapshot(browser, os.path.join(RECORDINGS, name))
     check_finding_age(browser, os.path.join(RECORDINGS, name))
     check_performance_recording(browser, os.path.join(RECORDINGS, name))
+    check_switch_recordings(browser, os.path.join(RECORDINGS, name))
 
     # Back to the live page for the rest.
     browser.call("Page.navigate", url="about:blank")
@@ -3415,6 +3416,39 @@ def check_performance_recording(browser, good):
     close_panel(browser, "performance")
     browser.click("#viewing-close")
     os.remove(path)
+
+
+# Opening a second recording over the first starts afresh: nothing of the
+# first is left (its elements are not taken as the second's earlier ones),
+# and closing leaves the page empty.
+def check_switch_recordings(browser, good):
+    with open(good) as f:
+        lines = [json.loads(line) for line in f.read().splitlines()]
+    header = lines[0]
+    graph = next(m for m in lines if m.get("type") == "graph"
+                 and m["pipelines"])
+    first = graph["pipelines"][0]
+    # The same pipeline with one element more, at the same ids otherwise.
+    extra = {**first["children"][0], "id": 999999, "name": "extra",
+             "path": first["path"] + "/extra", "pads": [], "children": []}
+    more = {**graph, "pipelines": [{**first, "children": [
+        *first["children"], extra]}, *graph["pipelines"][1:]]}
+    end = {"type": "end", "protocol": 1, "time": graph["time"] + 100000,
+           "reason": "stopped"}
+    nodes = "document.querySelectorAll('#graph .node').length"
+    a = open_messages(browser, header, [graph, end], "first.jsonl")
+    assert browser.wait(f"{nodes} > 0"), "first recording not shown"
+    count = browser.eval(nodes)
+    b = open_messages(browser, header, [more, end], "second.jsonl")
+    assert browser.wait(f"{nodes} > {count}"), "second recording not shown"
+    appeared = browser.eval("[...document.querySelectorAll('.node.appeared')]"
+                            ".map(n => n.textContent)")
+    assert appeared == [], f"marked as new in the second: {appeared}"
+    browser.click("#viewing-close")
+    assert browser.wait(f"{nodes} === 0 && document.getElementById("
+                        "'viewing').hidden"), "the page is not empty"
+    os.remove(a)
+    os.remove(b)
 
 
 def element_path_id(graph, name):
