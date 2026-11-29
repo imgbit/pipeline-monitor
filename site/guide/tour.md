@@ -32,7 +32,8 @@
 
 - **Pinned pads:** click a pad to pin it: a card with buffers per second,
   gaps, the last buffer's age and timestamps, its delay against the
-  clock. Fold, move or close the card.
+  clock. Fold, move or close the card. **time** in the header switches how
+  times are shown (auto, ns, ms, s).
 
 ![A pinned video pad with its picture, and a pinned audio pad with its level meter](images/media.png)
 
@@ -44,6 +45,17 @@
   live only: recordings do not keep them.
 - **Pinned properties:** in the details, pin a property: a card with its
   value, live; counters show their rate.
+- **Sinks:** a sink's details have **Timing**: how early or late its
+  buffers arrive against the pipeline clock (the average, and the closest
+  or the latest one in the last second), how many were late, rendered and
+  dropped, and the settings that shift its time.
+- **QoS:** decoders, converters and encoders drop frames that would be
+  late, before the sink sees them, so the sink's own counts miss them.
+  Such an element's details have **QoS**: how many it dropped.
+- **SRT and RTP:** an SRT source or sink, or an RTP jitter buffer (also
+  inside rtpbin and webrtcbin), shows what it counts itself: packets lost,
+  recovered and dropped, late, RTT, rate and latency; an SRT listener, per
+  caller.
 - **Latency:** **Measure** in an element's details, or **latency** under
   the graph for every element: how long data takes through it, with the
   latency it reports.
@@ -57,9 +69,11 @@
 
 - **Problems:** what pipeline-monitor finds: data that stopped and where,
   pipelines not reaching their state, sinks with no data, full queues,
-  formats that do not match, late sinks, a thread that uses a whole core
-  where the pipeline must keep up, elements still alive after leaving
-  their pipeline. Each names its element.
+  formats that do not match, sinks behind their time or dropping late
+  buffers, frames dropped before the sink, SRT packets dropped, RTP
+  packets lost, a thread that uses a whole core where the pipeline must
+  keep up, elements still alive after leaving their pipeline. Each names
+  its element.
 - **Log:** the program's errors and warnings, per element; mute an
   element's.
 - **Recordings:** **Record** saves everything the page shows over time,

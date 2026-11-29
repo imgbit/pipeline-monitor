@@ -14,62 +14,28 @@ plays demo recordings in your browser, and the
 pipeline-monitor is a GStreamer tracer plugin. Enable it with one environment
 variable, without changing your application, and open http://127.0.0.1:8765/.
 
-- Elements, pads and links as a graph, including nested bins and ghost pads
-- Updates live as elements, pads, links and states change
-- Errors and warnings from the pipeline: a counter, a log panel and badges on
-  the elements that posted them; repeats are collapsed and noisy elements
-  can be muted
-- Negotiated caps on every pad and link: hover a pad or link, open the full
-  caps in the element details, or show labels on all links; each pad's
-  mode (push or pull)
-- Live values of any pad: click a pad to pin a card with buffers/s (≈ fps for
-  video), bytes/s, gaps between buffers, delay against the clock, timestamps,
-  flags and segment; cards follow their pad or can be dragged off and kept
-  on screen. Probes run only on pinned pads
-- Pictures and sound levels: a pinned pad of raw video shows a small
-  picture of its frames once a second, with their brightness, black frames
-  and how long the picture has stayed exactly the same (a frozen source or
-  a stuck decoder); a pinned pad of raw audio shows a level meter for its
-  first two channels: peak and RMS in dBFS, clipped samples and silence.
-  Live only, not recorded
-- Queue fill: on every queue and queue2, and on each stream of a
-  multiqueue, a bar and a number show how full it is and the limit it is
-  nearest (buffers, bytes or time); hover for all three against their
-  limits, overruns, underruns and buffering
-- Threads: one button colours every element and link by the thread that
-  runs it, so you see where a queue hands over to a new thread; CPU per
-  thread (the program's main thread marked), the program's CPU and memory
-  in the header, and a Performance panel with the last minute of each
-- appsrc and appsink: their own queue (level against each limit, what
-  reaching a limit does, buffers in, out and dropped), the segment each
-  sends or receives, and which appsink feeds which appsrc, found from the
-  data: the same buffer at both ends (PTS, segment, running time, each
-  pipeline's clock and base time, when each plays it); when the program
-  copies the data, compare by hand
-- Pipeline clock and times in the header: clock and its provider, running
-  time, position and duration, latency
-- Element properties in the details panel, with values changed from the
-  default marked; pin any of them (e.g. a sink's or jitterbuffer's `stats`)
-  to a live card next to the element, with rates for counters
-- Latency: how long data takes through each element (measured from running
-  times, nothing added to the stream) next to what the element reports;
-  one button measures every element, with a built-in load limit. Pinned
-  pads show the time from a pad upstream, and A/V sync between an audio and
-  a video sink
-- Pipeline issue detection: data stopped or blocked, failed format
-  negotiation and links, a pipeline stuck in a state (with sinks that have
-  not prerolled), missing decoders, full or dropping queues, sinks dropping
-  late buffers, sources sending nothing, a thread using a whole core where
-  the pipeline must keep up, elements still alive after leaving their
-  pipeline, and appsrc and appsink settings that cause trouble (a segment
-  in bytes, no latency room, a queue past its limit, a segment lost
-  between appsink and appsrc)
-- GStreamer's `.dot` files: save one of a running pipeline from the page,
-  or open the ones your program dumped (`GST_DEBUG_DUMP_DOT_DIR`) in the
-  viewer, drawn like a live pipeline, without Graphviz
-- Element details, collapsible bins, light and dark theme, a layout for
-  phones
+- The pipeline as a graph, live: elements, pads, links, nested bins, states
+- Problems found and named, with what they mean: data stopped or blocked,
+  formats that do not match, a pipeline stuck in a state, full queues,
+  sinks behind their time, frames dropped before the sink, SRT and RTP
+  losses, and more
+- Errors and warnings per element, collapsed when they repeat
+- Negotiated caps on every pad and link
+- Pinned pads: buffers per second, gaps, timestamps, delay; a picture of
+  raw video and a level meter of raw audio
+- Queue fill, latency per element, which thread runs each element and its
+  CPU
+- Sinks against the pipeline clock: how early or late buffers arrive, and
+  what they drop
+- SRT and RTP: packets lost, recovered and dropped, RTT, as the elements
+  count them
+- appsrc and appsink: their queues, and which appsink feeds which appsrc
+- Recordings you can play back or send, and GStreamer's `.dot` files,
+  without Graphviz
+- `pipeline-monitor status`: the same as text, for terminals, scripts and CI
 - Local only: listens on 127.0.0.1 and loads nothing from the internet
+
+Everything in the [tour](https://imaginarybit.com/pipeline-monitor/guide/tour.html).
 
 ## Install
 
@@ -80,7 +46,7 @@ On Ubuntu 24.04 or Debian 12 (amd64, arm64), download the `.deb` for your
 system, then:
 
 ```sh
-sudo apt install ./pipeline-monitor_0.14.1-1.ubuntu24.04_amd64.deb
+sudo apt install ./pipeline-monitor_*.deb
 ```
 
 It goes where the system's GStreamer finds it. To update, install a newer
@@ -175,27 +141,13 @@ Then open the address it prints, by default http://127.0.0.1:8765/.
 
 - In your own application, set `GST_TRACERS=pipeline-monitor` in the
   environment or with `setenv()` before `gst_init()`.
-- Choose the port with `GST_TRACERS="pipeline-monitor(port=9000)"`. If the
-  port is taken, the next free one is used.
-- Errors and warnings are recorded by default;
-  `GST_TRACERS="pipeline-monitor(log=false)"` turns that off (your application
-  still receives them as usual). Options can be combined, e.g.
-  `pipeline-monitor(port=9000,log=false)`.
-- Data flow tracking (where data stopped, which thread runs each element)
-  costs about 10 ns per push, on top of about 90 ns that GStreamer's
-  tracing adds once any tracer is on; `pipeline-monitor(flow=false)` turns
-  it off.
-- For a program that fails or ends at once, `pipeline-monitor(wait=true)`
-  holds it at start until the page is open. When the program ends, the page
-  keeps its last state (graph, problems, errors and warnings) and connects
-  again by itself when the program runs again.
-- Click a pad to pin it, click it again (or ×) to unpin. Pins are
-  remembered in the browser. The "time" button switches how times are shown
-  (auto, ns, ms, s); hover a value for the exact nanoseconds.
-- Try the example, with video, audio and subtitles and a branch added and
-  removed every two seconds: `./examples/run-example.sh --serve`; add
-  `--warnings` to also see warnings (on Windows, run
-  `build\examples\serve.exe` with `GST_PLUGIN_PATH` set as above)
+- Options go in brackets, e.g. `pipeline-monitor(port=9000,record=on)`:
+  the port, recording from the start, holding the program until the page
+  is open, and more; see [Options](https://imaginarybit.com/pipeline-monitor/guide/options.html).
+- Try the example, with video, audio, subtitles and a branch added and
+  removed every two seconds: `./examples/run-example.sh --serve` (on
+  Windows, run `build\examples\serve.exe` with `GST_PLUGIN_PATH` set as
+  above).
 
 The server has no authentication. It only accepts connections from the same
 machine and only from its own page.
@@ -224,54 +176,29 @@ e.g. `curl -s http://127.0.0.1:8765/api/findings`; see
 
 ### Recordings
 
-- Open **Recordings** in the page: **Record** saves what the page shows
-  over time, **Snapshot** one moment. Nothing is recorded unless you ask.
-  `pipeline-monitor(record=on)` records from the start, also without a
-  page; the recording ends with the program.
+- **Record** in the page saves what it shows over time, **Snapshot** one
+  moment; `pipeline-monitor(record=on)` records from the start, also
+  without a page. Nothing is recorded unless you ask.
+- A recording plays back read-only, with a slider and steps, in the page,
+  with `pipeline-monitor open FILE.jsonl`, or on
+  [imaginarybit.com/pipeline-monitor](https://imaginarybit.com/pipeline-monitor/)
+  (read in your browser, not uploaded). GStreamer `.dot` files open the
+  same way.
 - The files are JSON Lines in `~/.local/share/pipeline-monitor/recordings`
-  (Windows: `%LOCALAPPDATA%\pipeline-monitor\recordings`), readable only
-  by you on Linux and macOS. `recordings=PATH` sets the folder (on Windows
-  write it with `/`); a recording ends at `record-file-max=SIZE` (default
-  `100M`), and above `record-total-max=SIZE` (default `1G`) the oldest are
-  deleted. Sizes take `K`, `M` or `G`. The format is in
+  (Windows: `%LOCALAPPDATA%\pipeline-monitor\recordings`); the format is in
   [docs/protocol.md](docs/protocol.md#recording-files).
 - Passwords in addresses (`rtsp://user:password@host`) and properties named
   like secrets (`password`, `token`, `…-key`, …) are hidden in the files.
   Element names, caps, file paths and messages are kept: check a file
   before you share it.
-- A recording opens read-only in a viewer tab, with play and a slider to
-  go to any moment; ◂ and ▸ (or the arrow keys) step from one recorded
-  moment to the next, and you can type a time or a step. Recordings also
-  open on the web at
-  [imaginarybit.com/pipeline-monitor](https://imaginarybit.com/pipeline-monitor/),
-  read in your browser and not uploaded. To open one without a program,
-  for example one you were sent, run `pipeline-monitor` (lists the folder) or
-  `pipeline-monitor open FILE.jsonl` (options: `--recordings DIR`,
-  `--port PORT`, `--no-browser`).
-- GStreamer `.dot` files open the same way (Add file…, a drop on the page,
-  or `pipeline-monitor open FILE.dot`), one entry per file: the graph as
-  the program dumped it, with states, caps and properties, and where a link
-  failed, what each side accepts. A `.dot` is one moment without live data,
-  so Performance, Problems and Log are not shown; element factories are
-  looked up from the type, and say so.
 
-## Status
+## Tested on
 
-Version 0.14 shows the pipeline graph, errors and warnings, negotiated
-caps, live values of pinned pads with a picture of video and the levels
-of audio, queue fill, the pipeline's clock and
-times, element properties, live when pinned, latency per element and
-between pads, which thread runs each element and what each thread costs,
-what passes between appsink and appsrc, and detects pipeline issues. It
-records what it shows to files you can play back later or share, also
-without the program (the `pipeline-monitor` command) and on the web, with
-demo recordings and a guide. It opens GStreamer's `.dot` files, and
-`pipeline-monitor status` prints what it sees as text. Each open page is independent, and the
-interface it uses is documented for other tools
-([docs/protocol.md](docs/protocol.md), protocol 1).
-It is tested on macOS (Apple Silicon) with GStreamer 1.28.8, and in CI on
-Ubuntu 24.04 (GStreamer 1.24), Debian 12 (GStreamer 1.22), macOS (Homebrew)
-and Windows (official GStreamer 1.28.8, MSVC).
+macOS (Apple Silicon) with GStreamer 1.28.8, and in CI on Ubuntu 24.04
+(GStreamer 1.24), Debian 12 (GStreamer 1.22), macOS (Homebrew) and Windows
+(official GStreamer 1.28.8, MSVC). The interface the page uses is
+documented for other tools: [docs/protocol.md](docs/protocol.md),
+protocol 1.
 
 ## Feedback
 

@@ -36,7 +36,8 @@ Sizes take `K`, `M` or `G`.
 
 With your program running with the tracer, `pipeline-monitor status`
 prints what the page shows: each program, its pipelines and states, queue
-fill, CPU, the problems found with their hints, and errors and warnings.
+fill, its sinks against the clock, CPU, the problems found with their
+hints, and errors and warnings.
 
 ```
 appsrc-scenarios (pid 27033) at http://127.0.0.1:8765/
@@ -65,8 +66,8 @@ Hints explain what an observation means; none is a guess.
 
 | | |
 |---|---|
-| `--element NAME` | one element: its pads with their caps and links, its queue, the latency it reports, the properties changed from their defaults, its problems and log entries |
-| `--for 30` | follows the program for 30 s (or `1:30`), then prints what happened meanwhile: problems seen, also those gone by the end, the errors and warnings logged, each queue's highest fill. With any of the others but `--watch` |
+| `--element NAME` | one element: its pads with their caps and links, its queue, a sink's timing, what it dropped for QoS, an SRT element's or jitter buffer's counts, the latency it reports, the properties changed from their defaults, its problems and log entries |
+| `--for 30` | follows the program for 30 s (or `1:30`), then prints what happened meanwhile: problems seen, also those gone by the end, the errors and warnings logged, each queue's highest fill, a sink's latest buffer, what was dropped or lost. With any of the others but `--watch` |
 | `--pad ELEMENT:PAD` | one pad, each second until Ctrl+C, or once over `--for` seconds: buffers per second, bytes, gaps, the last buffer; for raw audio the peak and RMS level of each channel in dBFS, clipped samples and silence; for raw video the picture's brightness, whether it is black, and how long it has not changed |
 | `--graph` | every element, link and negotiated format |
 | `--log` (`--last N`) | errors and warnings with GStreamer's details |
