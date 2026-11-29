@@ -591,7 +591,7 @@ def follow(tool):
         code, out, _ = status(tool, "--url", url, "--element", "out",
                               "--for", "1")
         for text in ("Timing (against the pipeline clock)",
-                     "buffers arrive 25 ms early (worst 15 ms early); 0 of 30 "
+                     "buffers arrive avg 25 ms early · worst 15 ms early; 0 of 30 "
                      "late in the last second",
                      "worst during the 1.0 s: 50 ms late",
                      "rendered 900, dropped 0"):

@@ -1029,7 +1029,7 @@ print_sink (Status * s, gint64 id)
       gchar *avg = early_late (inum (m, "avg")), *min =
           early_late (inum (m, "min"));
 
-      g_print ("  buffers arrive %s (worst %s); %" G_GINT64_FORMAT " of %"
+      g_print ("  buffers arrive avg %s · worst %s; %" G_GINT64_FORMAT " of %"
           G_GINT64_FORMAT " late in the last second\n", avg, min,
           inum (m, "late"), inum (m, "buffers"));
       g_free (avg);

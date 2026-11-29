@@ -2867,7 +2867,7 @@ def check_sink_timing(browser, good):
                    " s.removeAllRanges(); s.addRange(r); })"
                    "(document.querySelector('#details h2'))")
     for name, texts, tipped in (
-            ("shown", ("Timing", "35.0 ms early (worst 4.0 ms late)",
+            ("shown", ("Timing", "avg 35.0 ms early · worst 4.0 ms late",
                        "1 of 30", "rendered\n1500", "dropped\n2",
                        "300.0 ms", "20.0 ms"),
              {"arrives": "against their time on the pipeline clock",

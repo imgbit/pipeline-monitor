@@ -245,7 +245,7 @@ export function sinkRows(sink, unit) {
   else if (!m)
     rows.push(["arrives", "not measured yet", "No clock or no buffers."]);
   else {
-    rows.push(["arrives", `${when(m.avg)} (worst ${when(m.min)})`,
+    rows.push(["arrives", `avg ${when(m.avg)} · worst ${when(m.min)}`,
       arrives]);
     rows.push(["late", `${m.late} of ${m.buffers}`, "In the last second."]);
   }
