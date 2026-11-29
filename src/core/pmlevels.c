@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "pmlevels.h"
 #include "pmjson.h"
+#include "pmsinks.h"
 
 /* Queue levels and pipeline times, read from the elements' properties and
  * queries by the server every 250 ms. */
@@ -417,7 +418,7 @@ compare_refs (gconstpointer a, gconstpointer b)
   return (ra->id > rb->id) - (ra->id < rb->id);
 }
 
-/* {"queues":[...],"pipelines":[...]} */
+/* {"queues":[...],"sinks":[...],"pipelines":[...]} */
 gchar *
 pm_levels_to_json (PmModel * model)
 {
@@ -440,6 +441,8 @@ pm_levels_to_json (PmModel * model)
   pm_json_close (json, ']');
   g_string_append_c (json, ',');
   g_ptr_array_unref (found);
+
+  pm_sinks_append_json (json, model);
 
   found = pm_model_find_elements (model, pipeline_filter);
   g_ptr_array_sort (found, compare_refs);

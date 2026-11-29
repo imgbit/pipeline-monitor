@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Łukasz Huńczak */
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "pmfindings.h"
+#include "pmsinks.h"
 #include "pmjson.h"
 #include "pmlevels.h"
 #include "pmperf.h"
@@ -126,14 +127,18 @@ typedef struct
   guint64 ticks;
 } PmQueueState;
 
-/* And of a sink: its "dropped" counter. */
+/* And of a sink: its "dropped" counter, and for how many seconds in a row
+ * most of its buffers arrived after their time. */
 typedef struct
 {
   guint64 last;
   gboolean have_last;
   guint64 drops[HISTORY];
   guint64 ticks;
+  guint behind;
 } PmSinkState;
+
+#define BEHIND_S 5
 
 struct _PmFindings
 {
@@ -649,6 +654,7 @@ add_sinks (PmFindings * self, GPtrArray * findings, GHashTable * seen)
     PmSinkState *s = g_hash_table_lookup (self->sinks, &ref->id);
     GstStructure *stats = NULL;
     guint64 dropped = 0;
+    PmMargin margin;
 
     if (s == NULL) {
       s = g_new0 (PmSinkState, 1);
@@ -664,7 +670,34 @@ add_sinks (PmFindings * self, GPtrArray * findings, GHashTable * seen)
         dropped - s->last : 0;
     s->last = dropped;
     s->have_last = TRUE;
-    if (history_sum (s->drops) > 0) {
+    if (pm_sinks_margin (ref->element, &margin) && margin.late * 2 >
+        margin.buffers)
+      s->behind++;
+    else
+      s->behind = 0;
+    /* Behind: one problem, its drops in it too. */
+    if (s->behind >= BEHIND_S) {
+      PmFinding *f = finding_new ("behind", PM_WARNING, ref->id, ref->path, 0,
+          NULL);
+      gdouble ms = -margin.avg / 1e6;
+      gchar *late = ms >= 1000 ? g_strdup_printf ("%.1f s", ms / 1000) :
+          g_strdup_printf ("%.0f ms", ms);
+
+      f->text = history_sum (s->drops) > 0 ?
+          g_strdup_printf ("%s gets its buffers %s after their time, and "
+          "dropped %" G_GUINT64_FORMAT " in the last %d s", ref->path, late,
+          history_sum (s->drops), HISTORY) :
+          g_strdup_printf ("%s gets its buffers %s after their time",
+          ref->path, late);
+      f->hint = g_strdup ("For the last 5 s most of its buffers arrived "
+          "later than the pipeline clock says to show them (base time + "
+          "running time + latency + ts-offset), so it shows them late, or "
+          "drops those later than its max-lateness. They leave upstream "
+          "too late: an element there is slower than real time, or the "
+          "latency does not cover what it takes.");
+      g_ptr_array_add (findings, f);
+      g_free (late);
+    } else if (history_sum (s->drops) > 0) {
       PmFinding *f = finding_new ("late", PM_WARNING, ref->id, ref->path, 0,
           NULL);
 

@@ -1,0 +1,35 @@
+/* SPDX-FileCopyrightText: 2026 Łukasz Huńczak */
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+#ifndef __PM_SINKS_H__
+#define __PM_SINKS_H__
+
+#include <gst/gst.h>
+
+#include "pmmodel.h"
+
+G_BEGIN_DECLS
+
+/* Sinks against the pipeline clock: when each buffer arrives, how long
+ * before it is due (base time + running time + latency + ts-offset -
+ * render-delay). Called on the streaming thread that pushes out of pad;
+ * nothing is done for pads that do not go into a GstBaseSink. */
+void pm_sinks_push_segment (GstPad * pad, PmPushTiming * t, GstEvent * event);
+void pm_sinks_push_buffer (GstPad * pad, PmPushTiming * t, GstBuffer * buffer);
+
+/* Over the last second, in ns: how long before they were due its buffers
+ * arrived (positive: early), on average and the worst; how many, how many
+ * late. FALSE when nothing was measured (sync off, no clock, no buffers). */
+typedef struct
+{
+  gint64 avg, min;
+  guint buffers, late;
+} PmMargin;
+
+gboolean pm_sinks_margin (GstElement * sink, PmMargin * m);
+
+/* "sinks":[...] for the levels message, with a comma after. */
+void pm_sinks_append_json (GString * json, PmModel * model);
+
+G_END_DECLS
+
+#endif

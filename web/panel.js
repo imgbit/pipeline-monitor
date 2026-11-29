@@ -61,6 +61,19 @@ export function updateProblemsDetails(aside, list) {
 }
 
 // The queue section, refreshed with every "levels" message.
+// A sink's "Timing" section, refreshed with every "levels" message.
+export function updateSinkTiming(aside, rows) {
+  const section = aside.querySelector(".sink-timing");
+  if (!section)
+    return;
+  const dl = document.createElement("dl");
+  for (const [k, v] of rows || []) {
+    add(dl, "dt", k);
+    add(dl, "dd", v);
+  }
+  section.replaceChildren(dl);
+}
+
 export function updateQueueDetails(aside, rows) {
   const section = aside.querySelector(".queue-levels");
   if (!section)
@@ -289,7 +302,8 @@ export function updateLatencyDetails(aside, latency) {
 
 // log: { entries, muted, toggleMute } for the selected element, or null;
 // queue: rows of its levels if it is a queue, or null.
-export function showDetails(aside, selection, index, onClose, log, queue) {
+export function showDetails(aside, selection, index, onClose, log, queue,
+    timing = null) {
   if (!selection) {
     aside.hidden = true;
     aside.replaceChildren();
@@ -336,6 +350,13 @@ export function showDetails(aside, selection, index, onClose, log, queue) {
       ? `${element.factory} queue` : "Queue");
     add(aside, "div", undefined, "queue-levels");
     updateQueueDetails(aside, queue);
+  }
+  if (timing) {
+    add(aside, "h3", "Timing");
+    add(aside, "div", undefined, "sink-timing").title = "Against the " +
+      "pipeline clock: when buffers arrive compared with when they are due " +
+      "(base time + running time + latency + ts-offset)";
+    updateSinkTiming(aside, timing);
   }
 
   if (element.pads.length > 0)

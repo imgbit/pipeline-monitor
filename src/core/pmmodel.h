@@ -177,6 +177,12 @@ typedef struct
   /* An appsrc's src pad: the last buffer's PTS + 1 (0: none), atomic; on
    * 64-bit systems only (a pointer holds it). */
   gpointer last_pts;
+  /* The peer last found not to be a sink's pad (only compared). */
+  gpointer not_sink;
+  /* A sink's pad: its timing (pmsinks.c), set once, atomic; freed with
+   * sink_free. */
+  gpointer sink;
+  GDestroyNotify sink_free;
 } PmPushTiming;
 
 typedef struct
@@ -190,6 +196,8 @@ typedef struct
 } PmBlocked;
 
 PmPushTiming *pm_push_timing (GstPad * pad);
+/* The pad's record if it has one; never makes one. */
+PmPushTiming *pm_push_timing_peek (GstPad * pad);
 
 /* Threads that moved data or ran a task, numbered from 1 by the model.
  * pm_model_current_thread is called on every push: the calling thread's id,

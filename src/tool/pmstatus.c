@@ -48,8 +48,9 @@ typedef struct
   gboolean followed;
   gint64 from, to, window_ms, pad;
   SoupWebsocketConnection *conn;
-  /* Problem id -> its last version; queue element id -> Highest. */
-  GHashTable *seen, *highest;
+  /* Problem id -> its last version; queue element id -> Highest; sink
+   * element id -> its worst margin (gint64 ns). */
+  GHashTable *seen, *highest, *worst;
   /* The pad's "audio" entries, and its newest "video" entry without its
    * pixels. */
   GPtrArray *audio;
@@ -79,6 +80,7 @@ status_free (Status * s)
   g_clear_object (&s->conn);
   g_clear_pointer (&s->seen, g_hash_table_unref);
   g_clear_pointer (&s->highest, g_hash_table_unref);
+  g_clear_pointer (&s->worst, g_hash_table_unref);
   g_clear_pointer (&s->audio, g_ptr_array_unref);
   g_clear_pointer (&s->video, json_node_unref);
   g_free (s);
@@ -224,6 +226,25 @@ keep (Status * s, JsonNode * node)
         h->fill = fill;
         h->limit = limit;
       }
+    }
+    queues = arr (m, "sinks");
+    for (i = 0; queues && i < json_array_get_length (queues); i++) {
+      JsonObject *sink = json_array_get_object_element (queues, i);
+      JsonObject *margin = child_obj (sink, "margin");
+      gint64 id = inum (sink, "element");
+      gint64 *w = g_hash_table_lookup (s->worst, &id);
+
+      if (margin == NULL)
+        continue;
+      if (w == NULL) {
+        gint64 *key = g_new (gint64, 1);
+
+        *key = id;
+        w = g_new (gint64, 1);
+        *w = inum (margin, "min");
+        g_hash_table_insert (s->worst, key, w);
+      }
+      *w = MIN (*w, inum (margin, "min"));
     }
   } else if (s->pad > 0 && g_str_equal (type, "audio")) {
     JsonNode *e = entry_for (m, "audio", s->pad);
@@ -490,6 +511,8 @@ follow (GPtrArray * programs, gint64 window_ms, Tick tick, gpointer data)
     s->seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
         (GDestroyNotify) json_node_unref);
     s->highest = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free,
+        g_free);
+    s->worst = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free,
         g_free);
     s->audio = g_ptr_array_new_with_free_func ((GDestroyNotify)
         json_node_unref);
@@ -877,6 +900,122 @@ print_pipelines (Status * s)
     }
     g_print ("\n");
     g_ptr_array_unref (full);
+  }
+}
+
+/* "28.6 ms early" / "1.2 s late": a margin (positive: before its time). */
+static gchar *
+early_late (gint64 margin)
+{
+  gchar *span = span_text (ABS ((gdouble) margin));
+  gchar *text = g_strdup_printf ("%s %s", span, margin >= 0 ? "early" :
+      "late");
+
+  g_free (span);
+  return text;
+}
+
+/* Each sink: when its buffers arrive against their time on the pipeline
+ * clock (since 0.15). */
+static void
+print_sinks (Status * s)
+{
+  JsonArray *sinks = arr (obj (s->levels), "sinks");
+  GString *line = g_string_new (NULL);
+  guint i;
+
+  for (i = 0; sinks && i < json_array_get_length (sinks); i++) {
+    JsonObject *sink = json_array_get_object_element (sinks, i);
+    JsonObject *m = child_obj (sink, "margin");
+
+    g_string_append_printf (line, "%s %s", line->len ? "," : "",
+        short_name (str (sink, "path")));
+    if (json_object_get_boolean_member_with_default (sink, "pulls", FALSE)) {
+      g_string_append (line, " not timed (pulls its data)");
+    } else if (!json_object_get_boolean_member_with_default (sink, "sync",
+            TRUE)) {
+      g_string_append (line, " not timed (sync off)");
+    } else if (m) {
+      gchar *t = early_late (inum (m, "avg"));
+
+      g_string_append_printf (line, " %s", t);
+      if (inum (m, "late"))
+        g_string_append_printf (line, " (%" G_GINT64_FORMAT " of %"
+            G_GINT64_FORMAT " late)", inum (m, "late"), inum (m, "buffers"));
+      g_free (t);
+    } else {
+      g_string_append (line, " not measured");
+    }
+    if (inum (sink, "dropped"))
+      g_string_append_printf (line, ", dropped %" G_GINT64_FORMAT,
+          inum (sink, "dropped"));
+  }
+  if (line->len)
+    g_print ("Sinks, buffers against their time:%s\n", line->str);
+  g_string_free (line, TRUE);
+}
+
+/* One sink's timing, for --element. */
+static void
+print_sink (Status * s, gint64 id)
+{
+  JsonArray *sinks = arr (obj (s->levels), "sinks");
+  guint i;
+
+  for (i = 0; sinks && i < json_array_get_length (sinks); i++) {
+    JsonObject *sink = json_array_get_object_element (sinks, i);
+    JsonObject *m = child_obj (sink, "margin");
+    gint64 *w = s->worst ? g_hash_table_lookup (s->worst, &id) : NULL;
+
+    if (inum (sink, "element") != id)
+      continue;
+    g_print ("Timing (against the pipeline clock)\n");
+    if (json_object_get_boolean_member_with_default (sink, "pulls", FALSE)) {
+      g_print ("  not timed: it pulls its data\n");
+    } else if (!json_object_get_boolean_member_with_default (sink, "sync",
+            TRUE)) {
+      g_print ("  not timed: sync is off, shown as they come\n");
+    } else if (m) {
+      gchar *avg = early_late (inum (m, "avg")), *min =
+          early_late (inum (m, "min"));
+
+      g_print ("  buffers arrive %s (worst %s); %" G_GINT64_FORMAT " of %"
+          G_GINT64_FORMAT " late in the last second\n", avg, min,
+          inum (m, "late"), inum (m, "buffers"));
+      g_free (avg);
+      g_free (min);
+    } else {
+      g_print ("  not measured yet (no clock or no buffers)\n");
+    }
+    if (w) {
+      gchar *during = during_text (s), *t = early_late (*w);
+
+      g_print ("  worst%s: %s\n", during, t);
+      g_free (during);
+      g_free (t);
+    }
+    g_print ("  rendered %" G_GINT64_FORMAT ", dropped %" G_GINT64_FORMAT
+        "\n", inum (sink, "rendered"), inum (sink, "dropped"));
+    if (inum (sink, "ts_offset")) {
+      gchar *t = span_text (ABS ((gdouble) inum (sink, "ts_offset")));
+
+      g_print ("  ts-offset %s%s: shown that much %s\n",
+          inum (sink, "ts_offset") < 0 ? "-" : "", t,
+          inum (sink, "ts_offset") > 0 ? "later" : "earlier");
+      g_free (t);
+    }
+    if (inum (sink, "render_delay")) {
+      gchar *t = span_text (num (sink, "render_delay"));
+
+      g_print ("  render-delay %s\n", t);
+      g_free (t);
+    }
+    if (inum (sink, "max_lateness") >= 0) {
+      gchar *t = span_text (num (sink, "max_lateness"));
+
+      g_print ("  max-lateness %s: drops buffers later than this\n", t);
+      g_free (t);
+    }
   }
 }
 
@@ -1534,6 +1673,7 @@ print_element (Status * s, const gchar * name)
   }
   index_clear (&x);
   print_queue (s, inum (e, "id"));
+  print_sink (s, inum (e, "id"));
   if (g_strcmp0 (str (e, "factory"), "appsrc") == 0 ||
       g_strcmp0 (str (e, "factory"), "appsink") == 0)
     print_links (s, inum (e, "id"), str (e, "factory"));
@@ -2019,6 +2159,7 @@ show (Status * s, Options * o)
     return errors ? 1 : 0;
   }
   print_pipelines (s);
+  print_sinks (s);
   print_performance (s);
   print_problems (s, NULL, "");
   print_log_summary (s);

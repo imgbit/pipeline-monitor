@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "gstpipelinemonitortracer.h"
 #include "pmlevels.h"
+#include "pmsinks.h"
 #include "pmmodel.h"
 #include "pmserver.h"
 
@@ -646,9 +647,11 @@ do_pad_push_event_pre (GstTracer * tracer, GstClockTime ts, GstPad * pad,
   GstEventType type = GST_EVENT_TYPE (event);
   GstPad *peer;
 
-  if (type == GST_EVENT_SEGMENT && g_atomic_int_get
-      (&GST_PIPELINE_MONITOR_TRACER (tracer)->pairing))
-    pair_segment (pad, event);
+  if (type == GST_EVENT_SEGMENT) {
+    pm_sinks_push_segment (pad, pm_push_timing (pad), event);
+    if (g_atomic_int_get (&GST_PIPELINE_MONITOR_TRACER (tracer)->pairing))
+      pair_segment (pad, event);
+  }
   if (type != GST_EVENT_EOS && type != GST_EVENT_STREAM_START &&
       type != GST_EVENT_FLUSH_STOP)
     return;
@@ -866,6 +869,10 @@ do_pad_push_pre (GstTracer * tracer, GstClockTime ts, GstPad * pad,
   if (G_UNLIKELY (!g_atomic_int_get (&t->moved)))
     g_atomic_int_set (&t->moved, 1);
   pm_model_note_pad_thread (model, t, thread);
+  if (GST_IS_BUFFER (data))
+    pm_sinks_push_buffer (pad, t, data);
+  else if (GST_IS_BUFFER_LIST (data) && gst_buffer_list_length (data) > 0)
+    pm_sinks_push_buffer (pad, t, gst_buffer_list_get (data, 0));
   if (G_UNLIKELY (g_atomic_int_get (&GST_PIPELINE_MONITOR_TRACER
               (tracer)->pairing))) {
     GstPipelineMonitorTracer *self = GST_PIPELINE_MONITOR_TRACER (tracer);

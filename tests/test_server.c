@@ -4887,6 +4887,121 @@ test_check_late_sink (void)
   g_free (id);
 }
 
+/* The entry of /api/levels' "sinks" whose path ends with name, or NULL. */
+static JsonObject *
+find_sink (JsonNode * root, const gchar * name)
+{
+  JsonArray *sinks = json_object_get_array_member (json_node_get_object
+      (root), "sinks");
+  guint i;
+
+  for (i = 0; i < json_array_get_length (sinks); i++) {
+    JsonObject *s = json_array_get_object_element (sinks, i);
+
+    if (g_str_has_suffix (json_object_get_string_member (s, "path"), name))
+      return s;
+  }
+  return NULL;
+}
+
+static JsonObject *
+margin_of (JsonNode * root, const gchar * name)
+{
+  JsonObject *s = find_sink (root, name);
+
+  return s && JSON_NODE_HOLDS_OBJECT (json_object_get_member (s, "margin")) ?
+      json_object_get_object_member (s, "margin") : NULL;
+}
+
+/* Each sink against the pipeline clock: one on time (its buffers arrive
+ * before their time), one fed too slowly (after, all late, and "behind",
+ * its drops in that one problem), one not syncing (not timed, its settings
+ * as they are), one pulling its data (not timed). */
+static void
+test_sinks (void)
+{
+  gchar *dir = g_dir_make_tmp ("pm-sinks-XXXXXX", NULL);
+  gchar *file = g_build_filename (dir, "data", NULL);
+  gchar *description;
+  GstElement *pipeline;
+  JsonNode *root = NULL, *node;
+  JsonObject *ok, *slow, *free_sink, *pulled;
+  gchar *id, *ok_id, *late_id;
+  gint tries;
+
+  g_assert_true (g_file_set_contents (file, "0123456789", -1, NULL));
+  description = g_strdup_printf ("videotestsrc is-live=true ! "
+      "fakesink name=sk-ok sync=true "
+      "videotestsrc is-live=true ! identity sleep-time=60000 ! "
+      "fakesink name=sk-slow sync=true max-lateness=1000000 "
+      "videotestsrc num-buffers=50 ! fakesink name=sk-free sync=false "
+      "ts-offset=300000000 "
+      "filesrc location=\"%s\" ! fakesink name=sk-pull sync=true "
+      "can-activate-pull=true can-activate-push=false", file);
+  pipeline = run_pipeline (description);
+  g_free (description);
+
+  for (tries = 0; tries < 50; tries++) {
+    gchar *text;
+
+    get_status ("api/levels", "GET", NULL, &text, NULL);
+    g_clear_pointer (&root, json_node_unref);
+    root = parse (text);
+    g_free (text);
+    if (margin_of (root, "/sk-ok") && margin_of (root, "/sk-slow") &&
+        json_object_get_int_member (margin_of (root, "/sk-slow"), "late") > 0)
+      break;
+    g_usleep (100 * G_TIME_SPAN_MILLISECOND);
+  }
+  ok = margin_of (root, "/sk-ok");
+  slow = margin_of (root, "/sk-slow");
+  g_assert_nonnull (ok);
+  g_assert_nonnull (slow);
+  g_assert_cmpint (json_object_get_int_member (ok, "avg"), >, 0);
+  g_assert_cmpint (json_object_get_int_member (ok, "late"), ==, 0);
+  g_assert_cmpint (json_object_get_int_member (ok, "buffers"), >, 0);
+  g_assert_cmpint (json_object_get_int_member (slow, "avg"), <, 0);
+  g_assert_cmpint (json_object_get_int_member (slow, "late"), ==,
+      json_object_get_int_member (slow, "buffers"));
+
+  free_sink = find_sink (root, "/sk-free");
+  g_assert_nonnull (free_sink);
+  g_assert_false (json_object_get_boolean_member (free_sink, "sync"));
+  g_assert_true (JSON_NODE_HOLDS_NULL (json_object_get_member (free_sink,
+              "margin")));
+  g_assert_cmpint (json_object_get_int_member (free_sink, "ts_offset"), ==,
+      300000000);
+  g_assert_cmpint (json_object_get_int_member (free_sink, "max_lateness"),
+      ==, -1);
+  g_assert_false (json_object_get_boolean_member (free_sink, "pulls"));
+  pulled = find_sink (root, "/sk-pull");
+  g_assert_nonnull (pulled);
+  g_assert_true (json_object_get_boolean_member (pulled, "pulls"));
+  g_assert_true (JSON_NODE_HOLDS_NULL (json_object_get_member (pulled,
+              "margin")));
+  json_node_unref (root);
+
+  id = element_finding ("behind", "sk-slow");
+  expect_finding (id, 10, &node);
+  g_assert_nonnull (strstr (json_object_get_string_member
+          (json_node_get_object (node), "text"), "after their time, and "
+          "dropped "));
+  json_node_unref (node);
+  /* Its drops are in "behind", not a second problem. */
+  late_id = element_finding ("late", "sk-slow");
+  g_assert_null (wait_finding (late_id, 1));
+  ok_id = element_finding ("behind", "sk-ok");
+  g_assert_null (wait_finding (ok_id, 1));
+  stop_pipeline (pipeline);
+  g_unlink (file);
+  g_rmdir (dir);
+  g_free (file);
+  g_free (dir);
+  g_free (late_id);
+  g_free (ok_id);
+  g_free (id);
+}
+
 static void
 test_check_silent_source (void)
 {
@@ -5115,6 +5230,7 @@ main (int argc, char **argv)
   g_test_add_func ("/server/invalid-utf8", test_invalid_utf8);
   g_test_add_func ("/server/monitor-pad-gone", test_monitor_pad_gone);
   g_test_add_func ("/server/levels", test_levels);
+  g_test_add_func ("/server/sinks", test_sinks);
   g_test_add_func ("/server/app-levels", test_app_levels);
   g_test_add_func ("/server/findings-apps", test_findings_apps);
   g_test_add_func ("/server/app-link", test_app_link);

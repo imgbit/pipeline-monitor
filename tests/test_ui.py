@@ -2484,6 +2484,7 @@ def check_viewer(browser, rows, url):
     check_stream_levels(browser, os.path.join(RECORDINGS, name))
     check_unknown_cpu(browser, os.path.join(RECORDINGS, name))
     check_app_details(browser, os.path.join(RECORDINGS, name))
+    check_sink_timing(browser, os.path.join(RECORDINGS, name))
     check_app_compare(browser, os.path.join(RECORDINGS, name))
     check_dot_viewer(browser)
     check_snapshot(browser, os.path.join(RECORDINGS, name))
@@ -2800,6 +2801,71 @@ def check_unknown_cpu(browser, good):
 # appsrc and appsink: their settings with what each does, and their own
 # queue (an appsrc far past max-bytes that only signals; an appsink from a
 # GStreamer that cannot say its level).
+# A sink's details: when its buffers arrive against their time, its
+# counts and the settings that shift its timing; a sink that does not sync
+# is said to be not timed.
+def check_sink_timing(browser, good):
+    with open(good) as f:
+        header = json.loads(f.readline())
+    started = header["started"]
+
+    def sink(element_id, name):
+        return {"id": element_id, "name": name, "path": f"p/{name}",
+                "factory": "fakesink", "type": "GstFakeSink", "bin": False,
+                "state": "PLAYING", "children": [], "pads": [{
+                    "id": element_id + 10, "name": "sink",
+                    "path": f"p/{name}:sink", "direction": "sink",
+                    "presence": "always", "ghost": False, "mode": "push"}]}
+    graph = {"type": "graph", "protocol": 1, "time": started, "links": [],
+             "threads": [], "pipelines": [{
+                 "id": 1, "name": "p", "path": "p", "factory": "pipeline",
+                 "type": "GstPipeline", "bin": True, "state": "PLAYING",
+                 "pads": [], "children": [sink(2, "shown"),
+                                          sink(3, "free"),
+                                          sink(4, "pulled")]}]}
+    levels = {"type": "levels", "protocol": 1, "time": started + 1000000,
+              "queues": [], "pipelines": [], "sinks": [
+                  {"element": 2, "path": "p/shown", "sync": True,
+                   "ts_offset": 300000000, "render_delay": 0,
+                   "max_lateness": 20000000,
+                   "margin": {"avg": 35000000, "min": -4000000,
+                              "buffers": 30, "late": 1},
+                   "rendered": 1500, "dropped": 2},
+                  {"element": 3, "path": "p/free", "sync": False,
+                   "ts_offset": 0, "render_delay": 0, "max_lateness": -1,
+                   "margin": None, "rendered": 90, "dropped": 0},
+                  {"element": 4, "path": "p/pulled", "pulls": True,
+                   "sync": True, "ts_offset": 0, "render_delay": 0,
+                   "max_lateness": -1, "margin": None, "rendered": 5,
+                   "dropped": 0}]}
+    path = open_messages(browser, header, [graph, levels, {
+        "type": "end", "protocol": 1, "time": started + 2000000,
+        "reason": "stopped"}], "sink-timing.jsonl")
+    assert browser.wait(f"!!{element_selector('shown')}")
+    browser.eval("(s => { s.value = s.max; s.dispatchEvent(new Event("
+                 "'input')); })(document.getElementById('seek'))")
+    details = "document.getElementById('details').innerText"
+    for name, texts in (
+            ("shown", ("Timing", "35.0 ms before its time (worst 4.0 ms "
+                       "after its time)", "1 of 30 in the last second",
+                       "1500, dropped 2", "300.0 ms: shown that much later",
+                       "20.0 ms: drops buffers later than this")),
+            ("free", ("Timing", "not timed: sync is off")),
+            ("pulled", ("Timing", "not timed: it pulls its data"))):
+        node = browser.eval(f"{element_selector(name)}?.dataset.id")
+        assert browser.click_until(
+            f'#graph .node[data-id="{node}"] > rect.box',
+            f"document.querySelector('#details h2')?.textContent === "
+            f"{json.dumps(name)}")
+        for text in texts:
+            assert browser.wait(f"{details}.includes({json.dumps(text)})"), \
+                f"no {text!r} in: {browser.eval(details)}"
+    assert "max-lateness" not in browser.eval(details), \
+        "no max-lateness row without a limit"
+    browser.click("#viewing-close")
+    os.remove(path)
+
+
 def check_app_details(browser, good):
     with open(good) as f:
         header = json.loads(f.readline())

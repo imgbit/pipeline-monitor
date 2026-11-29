@@ -516,16 +516,25 @@ def follow(tool):
     queue = {"id": 2, "name": "q", "path": "p/q", "factory": "queue",
              "type": "GstQueue", "state": "PLAYING", "pads": [],
              "children": []}
+    out = {**queue, "id": 3, "name": "out", "path": "p/out",
+           "factory": "fakesink", "type": "GstFakeSink"}
     graph = msg("graph", pipelines=[{
         "id": 1, "name": "p", "path": "p", "factory": None,
         "type": "GstPipeline", "state": "PLAYING", "pads": [],
-        "children": [queue]}], links=[])
+        "children": [queue, out]}], links=[])
 
+    # The sink's margin moves with the queue: late while it is full.
     def levels(buffers):
+        ms = {5: (20, 10), 10: (-30, -50), 2: (25, 15)}[buffers]
         return msg("levels", queues=[{
             "element": 2, "path": "p/q", "kind": "queue",
             "limits": {"buffers": 10, "bytes": 0, "time": 0},
-            "levels": [{"buffers": buffers}]}], pipelines=[])
+            "levels": [{"buffers": buffers}]}], pipelines=[], sinks=[{
+                "element": 3, "path": "p/out", "sync": True,
+                "ts_offset": 0, "render_delay": 0, "max_lateness": -1,
+                "margin": {"avg": ms[0] * 1000000, "min": ms[1] * 1000000,
+                           "buffers": 30, "late": 30 if ms[0] < 0 else 0},
+                "rendered": 900, "dropped": 0}])
 
     def entry(id, level, text, last):
         return {"id": id, "level": level, "source": "message", "element": 2,
@@ -561,6 +570,7 @@ def follow(tool):
                      "end)",
                      "warning  p/q is full (seen, gone by the end)",
                      "Log during the 1.5 s: 0 errors, 1 warning",
+                     "Sinks, buffers against their time: out 25 ms early",
                      "p/q: meanwhile"):
             check(text in out, f"--for has {text!r}", out)
         check("from before" not in out, "older log entries left out", out)
@@ -571,6 +581,15 @@ def follow(tool):
                               "1")
         check("highest during the 1.0 s: 100 % (buffers)" in out,
               "--element --for has the highest fill", out)
+
+        code, out, _ = status(tool, "--url", url, "--element", "out",
+                              "--for", "1")
+        for text in ("Timing (against the pipeline clock)",
+                     "buffers arrive 25 ms early (worst 15 ms early); 0 of 30 "
+                     "late in the last second",
+                     "worst during the 1.0 s: 50 ms late",
+                     "rendered 900, dropped 0"):
+            check(text in out, f"--element out --for has {text!r}", out)
     finally:
         server.shutdown()
 

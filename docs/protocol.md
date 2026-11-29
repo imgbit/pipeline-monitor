@@ -215,7 +215,9 @@ the task has ended.
   for 5 s in a live pipeline, without `drop` or `leaky-type`; its level is
   read since GStreamer 1.28), `app-segment` (an appsink's buffers, seen in
   the last 5 s, leave the appsrc in a segment with another start than the
-  one they arrived in).
+  one they arrived in). Since 0.15 `behind`: for 5 s most of a sink's
+  buffers arrived after their time (see `sinks` in `levels`); its drops
+  are then in its text, and `late` is not also shown.
 - `text` says what was found, `hint` what it means; both state only what
   was observed.
 - `count`, `first`, `last` when the problem repeats.
@@ -232,6 +234,10 @@ the task has ended.
    "overruns":0,"underruns":81,
    "levels":[{"pad":69,"pad_path":"pipeline0/decodebin3-0/multiqueue0:sink_0",
      "buffers":0,"bytes":0,"time":0}]}],
+ "sinks":[{"element":31,"path":"pipeline0/fakesink0","sync":true,
+   "pulls":false,"ts_offset":0,"render_delay":0,"max_lateness":-1,
+   "margin":{"avg":35000000,"min":4000000,"buffers":30,"late":0},
+   "rendered":1500,"dropped":0}],
  "pipelines":[{"element":45,"path":"pipeline0","state":"PLAYING",
    "clock":"GstSystemClock","clock_type":"GstSystemClock",
    "clock_provider":null,"clock_time":…,"base_time":…,"running_time":…,
@@ -272,6 +278,16 @@ the task has ended.
   on 32-bit systems), for comparing with an appsink by hand.
 - `clock_provider`: the path of the element that gives the clock, or
   `null`.
+- Since 0.15, `sinks`: every sink (GstBaseSink, also inside bins), timed
+  against the pipeline clock. `sync`, `ts_offset`, `render_delay`,
+  `max_lateness` (`-1`: no limit) are the sink's settings (ns); `rendered`
+  and `dropped` its own counts. `margin`, over about the last second: how
+  long before its time each buffer arrived, where its time is base time +
+  running time + latency + `ts_offset` - `render_delay` (positive: early,
+  the sink waits; negative: late): the average `avg`, the smallest `min`,
+  how many `buffers`, how many `late`. `null` when there is nothing to
+  time: `sync` is off, no clock yet (not PLAYING), no buffers, or `pulls`
+  is true (the sink pulls its data: not timed).
 
 ### pads
 

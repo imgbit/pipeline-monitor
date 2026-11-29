@@ -229,6 +229,34 @@ export function queueRows(queue, unit, padName) {
   return rows;
 }
 
+// A sink's timing against the pipeline clock, from "sinks" (since 0.15).
+export function sinkRows(sink, unit) {
+  const when = (ns) => `${formatSpan(Math.abs(ns), unit)} ${ns >= 0
+    ? "before" : "after"} its time`;
+  const rows = [];
+  const m = sink.margin;
+  if (sink.pulls)
+    rows.push(["arrives", "not timed: it pulls its data"]);
+  else if (!sink.sync)
+    rows.push(["arrives", "not timed: sync is off, shown as they come"]);
+  else if (!m)
+    rows.push(["arrives", "not measured yet (no clock or no buffers)"]);
+  else {
+    rows.push(["arrives", `${when(m.avg)} (worst ${when(m.min)})`]);
+    rows.push(["late", `${m.late} of ${m.buffers} in the last second`]);
+  }
+  rows.push(["rendered", `${sink.rendered}, dropped ${sink.dropped}`]);
+  if (sink.ts_offset)
+    rows.push(["ts-offset", `${formatSpan(sink.ts_offset, unit)}: shown ` +
+      `that much ${sink.ts_offset > 0 ? "later" : "earlier"}`]);
+  if (sink.render_delay)
+    rows.push(["render-delay", formatSpan(sink.render_delay, unit)]);
+  if (sink.max_lateness >= 0)
+    rows.push(["max-lateness", `${formatSpan(sink.max_lateness, unit)}: ` +
+      "drops buffers later than this"]);
+  return rows;
+}
+
 // H:MM:SS.mmm, short enough for the header.
 function clockTime(ns) {
   if (ns === null || ns === undefined)

@@ -6,7 +6,8 @@ import { GraphView, countElements, threadColours, threadText }
   from "./render.js";
 import { isTimeProperty, propertyText, setPropertyUnit, showDetails,
   updateLatencyDetails,
-  updateProblemsDetails, updateProperties, updateQueueDetails, valueText,
+  updateProblemsDetails, updateProperties, updateQueueDetails,
+  updateSinkTiming, valueText,
   updateAppStream, updateAppLink }
   from "./panel.js";
 import { LogView } from "./log.js";
@@ -15,7 +16,7 @@ import { linkCaps } from "./caps.js";
 import { ElementPins, Pins } from "./pins.js";
 import { TIME_UNITS, formatBytes, formatSpan } from "./units.js";
 import { PerformanceView, cleanPerformance } from "./performance.js";
-import { pipelineTimes, queueRows } from "./levels.js";
+import { pipelineTimes, queueRows, sinkRows } from "./levels.js";
 import { cannotMeasure, latencyRows } from "./latency.js";
 import { Measuring } from "./measure.js";
 import { FindingsView } from "./findings.js";
@@ -62,6 +63,7 @@ const state = {
   picking: null,
   // From the "levels" message: queues and pipelines by element id.
   queues: new Map(),
+  sinks: new Map(),
   pipelineTimes: new Map(),
   // Where parts of the current pipeline were, see keepPlaces.
   places: { tops: new Map() },
@@ -847,7 +849,7 @@ async function layoutAndRender() {
       !log.isMuted(selection.path)),
   } : null;
   showDetails($("details"), selection, index, () => view.handlers.select(null),
-    details, queueDetails(selection, index));
+    details, queueDetails(selection, index), sinkDetails(selection));
   updateLatencyDetails($("details"), latencyDetails(selection));
   if (selection) {
     updateProblemsDetails($("details"), problemsOf(selection.element));
@@ -968,6 +970,12 @@ function pinningFor(id) {
     has: (name) => elementPins.hasProperty(path, name),
     toggle: (name) => elementPins.toggleProperty(path, name),
   } : null;
+}
+
+// The selected sink's timing rows for the details panel, or null.
+function sinkDetails(selection) {
+  const sink = selection && state.sinks.get(selection.element.id);
+  return sink ? sinkRows(sink, pins.unit) : null;
 }
 
 // The selected element's queue rows for the details panel, or null.
@@ -1109,6 +1117,8 @@ function applyLatency(latency) {
 
 function applyLevels(levels) {
   state.queues = new Map(levels.queues.map((q) => [q.element, q]));
+  // Recordings before 0.15 have none.
+  state.sinks = new Map((levels.sinks ?? []).map((s) => [s.element, s]));
   state.pipelineTimes = new Map(levels.pipelines.map((p) =>
     [p.element, p]));
   view.setLevels(state.queues);
@@ -1119,6 +1129,8 @@ function applyLevels(levels) {
   const index = buildIndex(state.graph);
   updateQueueDetails($("details"), queueDetails(
     index.elements.get(state.selected), index));
+  updateSinkTiming($("details"), sinkDetails(
+    index.elements.get(state.selected)));
   updateAppStream($("details"), state.queues.get(state.selected));
   updateAppLink($("details"), state.queues.get(state.selected), state.queues,
     levels.time, jumpTo, levels.pipelines);

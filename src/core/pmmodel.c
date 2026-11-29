@@ -1670,8 +1670,18 @@ timing_quark (void)
 static void
 push_timing_free (gpointer data)
 {
-  g_free (((PmPushTiming *) data)->pairing);
-  g_free (data);
+  PmPushTiming *t = data;
+
+  if (t->sink)
+    t->sink_free (t->sink);
+  g_free (t->pairing);
+  g_free (t);
+}
+
+PmPushTiming *
+pm_push_timing_peek (GstPad * pad)
+{
+  return timing_q ? g_object_get_qdata (G_OBJECT (pad), timing_q) : NULL;
 }
 
 PmPushTiming *
