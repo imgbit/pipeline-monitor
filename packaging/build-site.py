@@ -114,6 +114,11 @@ PROBLEMS = [
      "A live GStreamer pipeline with x264enc shows its picture about two "
      "seconds late: x264's lookahead, how to measure it per element, and "
      "the fix, tune=zerolatency."),
+    ("video-stutters-frames-dropped",
+     "Video stutters: frames dropped before the sink",
+     "A GStreamer video stutters while the sink reports few dropped frames: "
+     "QoS makes videoconvert and videoscale drop frames first, how to see "
+     "them, and the fix, n-threads=0."),
 ]
 
 PAGE = """<!doctype html>
