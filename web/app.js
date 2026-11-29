@@ -1722,7 +1722,31 @@ function openInViewer(name) {
 }
 
 // A demo recording of the site, read when it is opened.
+// The website counts which of its own recordings are opened (GoatCounter,
+// no cookies; its script is only on the website): "open/NAME" for
+// demos/NAME.jsonl or episodes/NAME.jsonl. Other files are never counted.
+function countOpened(url, tries = 20) {
+  let where;
+  try {
+    where = new URL(url, location.href);
+  } catch {
+    return;
+  }
+  const name = where.origin === location.origin
+    ? /\/(?:demos|episodes)\/([\w.-]+)\.jsonl$/.exec(where.pathname)?.[1]
+    : null;
+  if (!name || !document.querySelector("script[data-goatcounter]"))
+    return;
+  // Its script loads after the page: a link opened at once waits for it.
+  if (window.goatcounter?.count)
+    window.goatcounter.count({ path: `open/${name}`, title: name,
+      event: true });
+  else if (tries > 0)
+    setTimeout(() => countOpened(url, tries - 1), 250);
+}
+
 async function openDemo(demo) {
+  countOpened(demo.url);
   try {
     const r = await fetch(demo.url);
     if (!r.ok)
@@ -1737,6 +1761,7 @@ async function openDemo(demo) {
 // this computer (marked as from the link), then shown. Only hosts that allow other sites to read
 // their files (e.g. GitHub raw files, gists) can be opened this way.
 async function openLink(url) {
+  countOpened(url);
   dock.open("recordings");
   let text;
   try {

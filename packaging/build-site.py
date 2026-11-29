@@ -41,9 +41,9 @@ SITE_DESCRIPTION = (
 # The note about it is on the main page only.
 COUNTER = ('<script data-goatcounter="https://imaginarybit.goatcounter.com/'
            'count" async src="https://gc.zgo.at/count.js"></script>')
-PRIVACY = ("Visits to this site are counted without cookies (GoatCounter). "
-           "Recordings you open stay in your browser and are never sent "
-           "anywhere.")
+PRIVACY = ("Visits to this site, and which of its demo recordings are "
+           "opened, are counted without cookies (GoatCounter). Recordings "
+           "you open stay in your browser and are never sent anywhere.")
 
 
 def social(title, description, url):
