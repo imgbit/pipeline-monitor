@@ -30,6 +30,14 @@ PmServer *pm_server_new_full (PmModel * model, guint port,
 /* Beyond this machine: the token every request needs (NULL: none). */
 const gchar *pm_server_get_token (PmServer * server);
 gboolean pm_server_is_remote (PmServer * server);
+/* Listening on all addresses: the link with the machine's name (the url
+ * has its address), or NULL. */
+const gchar *pm_server_get_name_url (PmServer * server);
+/* The address in the url when it is reachable from the internet, or NULL. */
+const gchar *pm_server_get_public_address (PmServer * server);
+/* Whether an IP address is reachable from the internet (not private,
+ * local, link-local, shared or unique local). */
+gboolean pm_server_address_is_public (const gchar * address);
 void pm_server_free (PmServer * server);
 
 const gchar *pm_server_get_url (PmServer * server);

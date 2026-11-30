@@ -2886,6 +2886,49 @@ test_remote_token (void)
   g_free (location);
 }
 
+/* Which addresses are public, for the warning at start. */
+static void
+test_public_address (void)
+{
+  const gchar *public[] = { "8.8.8.8", "203.0.113.7", "2001:4860::8888",
+    NULL
+  };
+  const gchar *not_public[] = { "127.0.0.1", "10.1.2.3", "172.17.0.1",
+    "192.168.1.10", "169.254.1.1", "100.64.0.1", "100.127.255.1", "0.0.0.0",
+    "::1", "fe80::1", "fd12:3456::1", "not an address", NULL
+  };
+  guint i;
+
+  for (i = 0; public[i]; i++)
+    g_assert_true (pm_server_address_is_public (public[i]));
+  for (i = 0; not_public[i]; i++)
+    g_assert_false (pm_server_address_is_public (not_public[i]));
+}
+
+/* On all addresses: the link has the address the system sends from (any
+ * network can use it), and the machine's name is the second link. */
+static void
+test_remote_links (void)
+{
+  PmModel *model = pm_model_new ();
+  PmAccess access = { "0.0.0.0", "t", FALSE, FALSE };
+  PmServer *server = pm_server_new_full (model, 0, NULL, &access, NULL);
+  GUri *uri = g_uri_parse (pm_server_get_url (server), G_URI_FLAGS_NONE,
+      NULL);
+
+  /* Machines without a default route have only the name. */
+  if (pm_server_get_name_url (server) != NULL) {
+    g_assert_true (g_hostname_is_ip_address (g_uri_get_host (uri)));
+    g_assert_nonnull (strstr (pm_server_get_name_url (server),
+            g_get_host_name ()));
+    g_assert_true (g_str_has_suffix (pm_server_get_name_url (server),
+            "/?token=t"));
+  }
+  g_uri_unref (uri);
+  pm_server_free (server);
+  pm_model_free (model);
+}
+
 /* Without a token given, a random one: 128 bits, different each start. */
 static void
 test_remote_random_token (void)
@@ -5779,6 +5822,8 @@ main (int argc, char **argv)
   g_test_add_func ("/server/ui-dir", test_ui_dir);
   g_test_add_func ("/server/remote-token", test_remote_token);
   g_test_add_func ("/server/remote-random-token", test_remote_random_token);
+  g_test_add_func ("/server/public-address", test_public_address);
+  g_test_add_func ("/server/remote-links", test_remote_links);
   g_test_add_func ("/server/remote-no-token", test_remote_no_token);
   g_test_add_func ("/server/secrets-hidden", test_secrets_hidden);
   g_test_add_func ("/server/host-check", test_host_check);

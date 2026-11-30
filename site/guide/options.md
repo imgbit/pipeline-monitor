@@ -51,8 +51,15 @@ that runs on a board, a server or in a container:
 - **Docker:** `address=0.0.0.0` in the container, `docker run -p 8765:8765
   …`, and the printed link with the host's address.
 
+With `address=0.0.0.0` it prints the link with the address the machine
+uses by default, and a second one with its name. A machine with several
+networks (Ethernet, Wi-Fi, a VPN) can be reached on each. To listen on one
+only, give its address, e.g. a VPN's: `address=10.8.0.5`; it must be an
+address of this machine. `port=N` sets the port, as without it.
+
 The connection is not encrypted: on a network you do not trust, use the
-SSH tunnel or a VPN. `token=none` opens the page to anyone who can reach
+SSH tunnel or a VPN. Do not open the port to the internet: anyone on the
+way could read the token. On a public address the program warns at start. `token=none` opens the page to anyone who can reach
 the machine; it warns at every start. `pipeline-monitor status --url`
 takes the printed link, token included.
 

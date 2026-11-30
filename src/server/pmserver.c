@@ -55,6 +55,10 @@ struct _PmServer
   gchar *address;
   gboolean remote;
   gchar *token;
+  /* Listening on all addresses: the link with the machine's name, besides
+   * the one with its address. The address, when it is a public one. */
+  gchar *name_url;
+  gchar *public_address;
   /* Secrets in properties, the log and problems shown as they are. */
   gboolean show_secrets;
 
@@ -1840,6 +1844,64 @@ pm_server_notify (PmServer * self)
   g_mutex_unlock (&self->tick_lock);
 }
 
+/* The address this machine sends from by default (its default route), of
+ * family; NULL if it has none. Nothing is sent: a UDP "connect" only picks
+ * the route. */
+static GInetAddress *
+default_address (GSocketFamily family)
+{
+  gboolean v6 = family == G_SOCKET_FAMILY_IPV6;
+  GSocket *s = g_socket_new (family, G_SOCKET_TYPE_DATAGRAM,
+      G_SOCKET_PROTOCOL_UDP, NULL);
+  GInetAddress *far = g_inet_address_new_from_string (v6 ? "2001:4860::"
+      : "192.0.2.1");
+  GSocketAddress *to = g_inet_socket_address_new (far, 9), *local = NULL;
+  GInetAddress *found = NULL;
+
+  if (s != NULL && g_socket_connect (s, to, NULL, NULL))
+    local = g_socket_get_local_address (s, NULL);
+  if (local != NULL) {
+    found = g_object_ref (g_inet_socket_address_get_address
+        (G_INET_SOCKET_ADDRESS (local)));
+    if (g_inet_address_get_is_any (found))
+      g_clear_object (&found);
+  }
+  g_clear_object (&local);
+  g_object_unref (to);
+  g_object_unref (far);
+  g_clear_object (&s);
+  return found;
+}
+
+/* Not a private, local or link address: reachable from the internet. */
+static gboolean
+is_public (GInetAddress * a)
+{
+  const guint8 *b = g_inet_address_to_bytes (a);
+
+  if (g_inet_address_get_is_loopback (a) || g_inet_address_get_is_any (a) ||
+      g_inet_address_get_is_link_local (a) ||
+      g_inet_address_get_is_site_local (a))
+    return FALSE;
+  if (g_inet_address_get_family (a) == G_SOCKET_FAMILY_IPV6)
+    /* Unique local addresses, fc00::/7. */
+    return (b[0] & 0xfe) != 0xfc;
+  /* Shared address space (carrier-grade NAT), 100.64.0.0/10. */
+  return !(b[0] == 100 && (b[1] & 0xc0) == 64);
+}
+
+static gchar *
+link_to (PmServer * self, const gchar * host, gboolean v6)
+{
+  gchar *h = v6 ? g_strdup_printf ("[%s]", host) : g_strdup (host);
+  gchar *url = self->token ? g_strdup_printf ("http://%s:%u/?token=%s", h,
+      self->port, self->token) : g_strdup_printf ("http://%s:%u/", h,
+      self->port);
+
+  g_free (h);
+  return url;
+}
+
 static gboolean
 listen (PmServer * self, GError ** error)
 {
@@ -1884,16 +1946,30 @@ listen (PmServer * self, GError ** error)
   if (where == NULL) {
     self->url = g_strdup_printf ("http://127.0.0.1:%u/", self->port);
   } else {
-    /* All addresses: the machine's name; one address: that one. */
-    gchar *host = g_inet_address_get_is_any (where) ?
-        g_strdup (g_get_host_name ()) :
-        g_inet_address_get_family (where) == G_SOCKET_FAMILY_IPV6 ?
-        g_strdup_printf ("[%s]", self->address) : g_strdup (self->address);
+    /* One address: that one. All of them: the address the system uses by
+     * default (works on any network), then the machine's name (stays the
+     * same when the address changes). */
+    GInetAddress *shown = g_inet_address_get_is_any (where) ?
+        default_address (g_inet_address_get_family (where)) :
+        g_object_ref (where);
 
-    self->url = self->token ? g_strdup_printf ("http://%s:%u/?token=%s",
-        host, self->port, self->token) : g_strdup_printf ("http://%s:%u/",
-        host, self->port);
-    g_free (host);
+    if (shown != NULL) {
+      gchar *ip = g_inet_address_to_string (shown);
+
+      self->url = link_to (self, ip,
+          g_inet_address_get_family (shown) == G_SOCKET_FAMILY_IPV6);
+      self->public_address = is_public (shown) ? g_strdup (ip) : NULL;
+      g_free (ip);
+    }
+    if (g_inet_address_get_is_any (where)) {
+      gchar *name = link_to (self, g_get_host_name (), FALSE);
+
+      if (self->url == NULL)
+        self->url = name;
+      else
+        self->name_url = name;
+    }
+    g_clear_object (&shown);
     g_object_unref (where);
   }
   return TRUE;
@@ -2109,6 +2185,8 @@ pm_server_free (PmServer * self)
 
   g_free (self->address);
   g_free (self->token);
+  g_free (self->name_url);
+  g_free (self->public_address);
 
   pm_server_flush (self, TRUE);
   source = g_idle_source_new ();
@@ -2231,4 +2309,26 @@ gboolean
 pm_server_is_remote (PmServer * self)
 {
   return self->remote;
+}
+
+const gchar *
+pm_server_get_name_url (PmServer * self)
+{
+  return self->name_url;
+}
+
+const gchar *
+pm_server_get_public_address (PmServer * self)
+{
+  return self->public_address;
+}
+
+gboolean
+pm_server_address_is_public (const gchar * address)
+{
+  GInetAddress *a = g_inet_address_new_from_string (address);
+  gboolean public = a != NULL && is_public (a);
+
+  g_clear_object (&a);
+  return public;
 }

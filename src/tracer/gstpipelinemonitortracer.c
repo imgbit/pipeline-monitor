@@ -1142,6 +1142,13 @@ gst_pipeline_monitor_tracer_constructed (GObject * object)
       (PmModelChangedFunc) pm_server_notify, self->server);
   g_printerr ("pipeline-monitor: %s\n", pm_server_get_url (self->server));
   if (pm_server_is_remote (self->server)) {
+    if (pm_server_get_name_url (self->server) != NULL)
+      g_printerr ("pipeline-monitor:   also %s\n",
+          pm_server_get_name_url (self->server));
+    if (pm_server_get_public_address (self->server) != NULL)
+      g_printerr ("pipeline-monitor: %s is a public address: the page can be "
+          "reached from the internet, and the token travels unencrypted\n",
+          pm_server_get_public_address (self->server));
     if (pm_server_get_token (self->server) == NULL)
       g_printerr ("pipeline-monitor: no token: anyone who can reach this "
           "machine can see and control the page\n");
