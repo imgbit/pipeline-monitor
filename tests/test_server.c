@@ -1241,6 +1241,14 @@ test_recorder_secrets (void)
   g_assert_nonnull (strstr (out, "qos=TRUE"));
   g_free (out);
 
+  /* Older versions: one line, \n written between the properties. */
+  out = pm_recorder_hide_secrets_text ("label=\"x\\nuser-pw=\\\"sekret\\\""
+      "\\nqos=TRUE\\nlocation=\\\"rtsp://a:b@c/\\\"\"");
+  g_assert_null (strstr (out, "sekret"));
+  g_assert_null (strstr (out, "a:b@"));
+  g_assert_nonnull (strstr (out, "\\nuser-pw=\\\"(hidden)\\\"\\nqos=TRUE"));
+  g_free (out);
+
   out = pm_recorder_hide_secrets ("{\"view\":{\"x\":1e999,\"y\":2}}");
   g_assert_cmpstr (out, ==, "{\"view\":{\"x\":null,\"y\":2}}");
   g_free (out);

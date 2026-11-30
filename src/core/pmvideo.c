@@ -299,16 +299,24 @@ video_write (GString * json, gpointer taken, GstClockTime now)
   g_string_append_c (json, ',');
 }
 
-const PmMediaKind pm_video_kind = {
-  .name = "video",
-  .setup = video_setup,
-  .free = video_free,
-  .measure = video_measure,
-  .add = video_add,
-  .free_measured = picture_free,
-  .take = video_take,
-  .free_taken = picture_free,
-  .describe = video_describe,
-  .write = video_write,
-  .keep_taken = TRUE,
-};
+/* One table, reached by a function: the tests load the plugin and also
+ * build these files in, and a global would be defined twice. */
+const PmMediaKind *
+pm_video_kind (void)
+{
+  static const PmMediaKind kind = {
+    .name = "video",
+    .setup = video_setup,
+    .free = video_free,
+    .measure = video_measure,
+    .add = video_add,
+    .free_measured = picture_free,
+    .take = video_take,
+    .free_taken = picture_free,
+    .describe = video_describe,
+    .write = video_write,
+    .keep_taken = TRUE,
+  };
+
+  return &kind;
+}

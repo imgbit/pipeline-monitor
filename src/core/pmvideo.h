@@ -46,7 +46,7 @@ PmPicture *pm_video_thumb_take (PmVideoThumb * thumb, GstBuffer * buffer,
 void pm_picture_free (PmPicture * picture);
 
 /* Pictures of a watched pad, for the pad monitor ("video" messages). */
-extern const PmMediaKind pm_video_kind;
+const PmMediaKind *pm_video_kind (void);
 
 G_END_DECLS
 

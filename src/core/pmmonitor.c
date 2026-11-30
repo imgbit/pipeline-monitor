@@ -18,10 +18,13 @@
 #define CLOCK_REFRESH (100 * GST_MSECOND)
 
 /* What a watched pad's media is shown as: one message type each. */
-static const PmMediaKind *const kinds[] = { &pm_audio_kind, &pm_video_kind };
-
 #define N_KINDS 2
-G_STATIC_ASSERT (G_N_ELEMENTS (kinds) == N_KINDS);
+
+static const PmMediaKind *
+kind (guint k)
+{
+  return k == 0 ? pm_audio_kind () : pm_video_kind ();
+}
 
 /* Counts between two ticks. Times are arrival times at the pad. */
 typedef struct
@@ -132,7 +135,7 @@ stats_unref (PmPadStats * stats)
   gst_clear_object (&stats->clock);
   for (guint k = 0; k < N_KINDS; k++) {
     if (stats->media[k].state)
-      kinds[k]->free (stats->media[k].state);
+      kind (k)->free (stats->media[k].state);
     g_free (stats->media[k].reason);
   }
   g_mutex_clear (&stats->lock);
@@ -251,7 +254,7 @@ set_media (PmPadStats * stats, GstCaps * caps)
   guint k;
 
   for (k = 0; k < N_KINDS; k++)
-    state[k] = kinds[k]->setup (caps, &reason[k]);
+    state[k] = kind (k)->setup (caps, &reason[k]);
   g_mutex_lock (&stats->lock);
   for (k = 0; k < N_KINDS; k++) {
     old[k] = stats->media[k].state;
@@ -263,7 +266,7 @@ set_media (PmPadStats * stats, GstCaps * caps)
   g_mutex_unlock (&stats->lock);
   for (k = 0; k < N_KINDS; k++)
     if (old[k])
-      kinds[k]->free (old[k]);
+      kind (k)->free (old[k]);
 }
 
 /* Runs on the streaming thread for every buffer: keep it short. */
@@ -297,13 +300,13 @@ on_probe (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
   /* Measured without the lock: a picture can take a while. */
   for (k = 0; k < N_KINDS; k++)
     if (stats->media[k].state)
-      measured[k] = kinds[k]->measure (stats->media[k].state,
+      measured[k] = kind (k)->measure (stats->media[k].state,
           list ? NULL : GST_PAD_PROBE_INFO_BUFFER (info), list, arrival);
 
   g_mutex_lock (&stats->lock);
   for (k = 0; k < N_KINDS; k++)
     if (measured[k])
-      done[k] = kinds[k]->add (stats->media[k].state, measured[k]);
+      done[k] = kind (k)->add (stats->media[k].state, measured[k]);
   stats->values.arrival = arrival;
   if (!GST_CLOCK_TIME_IS_VALID (stats->refreshed) ||
       arrival - stats->refreshed >= CLOCK_REFRESH)
@@ -328,7 +331,7 @@ on_probe (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
   g_mutex_unlock (&stats->lock);
   for (k = 0; k < N_KINDS; k++)
     if (done[k])
-      kinds[k]->free_measured (done[k]);
+      kind (k)->free_measured (done[k]);
   return GST_PAD_PROBE_OK;
 }
 
@@ -352,7 +355,7 @@ stats_new (GstPad * pad)
 
     if (caps != NULL) {
       for (guint k = 0; k < N_KINDS; k++)
-        stats->media[k].state = kinds[k]->setup (caps,
+        stats->media[k].state = kind (k)->setup (caps,
             &stats->media[k].reason);
       gst_caps_unref (caps);
     }
@@ -385,7 +388,7 @@ entry_free (PmEntry * entry)
     g_free (entry->media[k].reason);
     g_free (entry->media[k].format);
     if (entry->media[k].taken)
-      kinds[k]->free_taken (entry->media[k].taken);
+      kind (k)->free_taken (entry->media[k].taken);
   }
   g_free (entry);
 }
@@ -808,20 +811,20 @@ pm_monitor_media_tick (PmMonitor * monitor)
         entry->media[k].seq = stats->media[k].seq;
         entry->media[k].shown = state != NULL;
         g_free (entry->media[k].format);
-        entry->media[k].format = state ? kinds[k]->describe (state) : NULL;
+        entry->media[k].format = state ? kind (k)->describe (state) : NULL;
         g_free (entry->media[k].reason);
         entry->media[k].reason = g_strdup (stats->media[k].reason);
         old[k] = entry->media[k].taken;
         entry->media[k].taken = NULL;
         entry->media[k].announce = TRUE;
       }
-      taken = state ? kinds[k]->take (state, now) : NULL;
+      taken = state ? kind (k)->take (state, now) : NULL;
       entry->media[k].fresh = taken != NULL;
-      if (taken != NULL || !kinds[k]->keep_taken) {
+      if (taken != NULL || !kind (k)->keep_taken) {
         if (old[k] == NULL)
           old[k] = entry->media[k].taken;
         else if (entry->media[k].taken)
-          kinds[k]->free_taken (entry->media[k].taken);
+          kind (k)->free_taken (entry->media[k].taken);
         entry->media[k].taken = taken;
       }
     }
@@ -829,7 +832,7 @@ pm_monitor_media_tick (PmMonitor * monitor)
     entry->new_client = FALSE;
     for (k = 0; k < N_KINDS; k++)
       if (old[k])
-        kinds[k]->free_taken (old[k]);
+        kind (k)->free_taken (old[k]);
   }
   g_mutex_unlock (&monitor->lock);
 }
@@ -856,7 +859,7 @@ media_json (PmMonitor * monitor, gpointer client, guint k)
       continue;
     if (json == NULL)
       json = g_string_new (NULL), g_string_printf (json, "{\"%s\":[",
-          kinds[k]->name);
+          kind (k)->name);
     else
       g_string_append_c (json, ',');
     g_string_append_c (json, '{');
@@ -867,7 +870,7 @@ media_json (PmMonitor * monitor, gpointer client, guint k)
           entry->media[k].reason);
     } else {
       g_string_append (json, entry->media[k].format);
-      kinds[k]->write (json, entry->media[k].taken, now);
+      kind (k)->write (json, entry->media[k].taken, now);
     }
     pm_json_close (json, '}');
   }

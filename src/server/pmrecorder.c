@@ -186,11 +186,15 @@ hide_in (JsonNode * node)
 static gboolean
 hide_property_line (const GMatchInfo * info, GString * out, gpointer data)
 {
-  gchar *name = g_match_info_fetch (info, 1);
+  gchar *name = g_match_info_fetch (info, 2);
   gchar *all = g_match_info_fetch (info, 0);
 
-  if (secret_name (name))
-    g_string_append_printf (out, "%s=\\\"(hidden)\\\"", name);
+  if (secret_name (name)) {
+    gchar *before = g_match_info_fetch (info, 1);
+
+    g_string_append_printf (out, "%s%s=\\\"(hidden)\\\"", before, name);
+    g_free (before);
+  }
   else
     g_string_append (out, all);
   g_free (all);
@@ -198,9 +202,9 @@ hide_property_line (const GMatchInfo * info, GString * out, gpointer data)
   return FALSE;
 }
 
-/* Text that is not JSON (GStreamer's .dot: one property per line, as
- * name=value): passwords in URIs and the values of secret properties
- * replaced by "(hidden)". */
+/* Text that is not JSON (GStreamer's .dot: name=value, one per line in
+ * newer versions, after a written \n in older ones): passwords in URIs and the values of
+ * secret properties replaced by "(hidden)". */
 gchar *
 pm_recorder_hide_secrets_text (const gchar * text)
 {
@@ -208,8 +212,9 @@ pm_recorder_hide_secrets_text (const gchar * text)
   gchar *logins, *hidden;
 
   if (g_once_init_enter (&property)) {
-    GRegex *r = g_regex_new ("^([A-Za-z][A-Za-z0-9_-]*)=(.*)$",
-        G_REGEX_MULTILINE | G_REGEX_RAW, 0, NULL);
+    GRegex *r = g_regex_new ("(^|\\\\n)([A-Za-z][A-Za-z0-9_-]*)="
+        "(?:\\\\[^n]|[^\\\\\\n\"])*", G_REGEX_MULTILINE | G_REGEX_RAW, 0,
+        NULL);
 
     g_once_init_leave (&property, r);
   }

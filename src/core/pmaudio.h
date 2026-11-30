@@ -63,7 +63,7 @@ gboolean pm_audio_meter_take (PmAudioMeter * meter, GstClockTime now,
 gdouble pm_audio_db (gdouble value);
 
 /* Levels of a watched pad, for the pad monitor ("audio" messages). */
-extern const PmMediaKind pm_audio_kind;
+const PmMediaKind *pm_audio_kind (void);
 
 G_END_DECLS
 

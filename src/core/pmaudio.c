@@ -484,16 +484,24 @@ audio_write (GString * json, gpointer taken, GstClockTime now)
   g_string_append (json, "],");
 }
 
-const PmMediaKind pm_audio_kind = {
-  .name = "audio",
-  .setup = audio_setup,
-  .free = audio_free,
-  .measure = audio_measure,
-  .add = audio_add,
-  .free_measured = g_free,
-  .take = audio_take,
-  .free_taken = g_free,
-  .describe = audio_describe,
-  .write = audio_write,
-  .keep_taken = FALSE,
-};
+/* One table, reached by a function: the tests load the plugin and also
+ * build these files in, and a global would be defined twice. */
+const PmMediaKind *
+pm_audio_kind (void)
+{
+  static const PmMediaKind kind = {
+    .name = "audio",
+    .setup = audio_setup,
+    .free = audio_free,
+    .measure = audio_measure,
+    .add = audio_add,
+    .free_measured = g_free,
+    .take = audio_take,
+    .free_taken = g_free,
+    .describe = audio_describe,
+    .write = audio_write,
+    .keep_taken = FALSE,
+  };
+
+  return &kind;
+}
