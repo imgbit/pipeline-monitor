@@ -5012,6 +5012,51 @@ test_sinks (void)
   g_free (id);
 }
 
+/* Pad offsets move a stream's time: a sink behind +300 ms of offsets (on
+ * the queue's pad and its own) shows each buffer 300 ms later, and its
+ * buffers are not late for it. */
+static void
+test_sinks_pad_offset (void)
+{
+  GstElement *pipeline = gst_parse_launch ("videotestsrc is-live=true ! "
+      "video/x-raw,framerate=10/1 ! queue name=po-queue ! "
+      "fakesink name=po-sink sync=true", NULL);
+  GstElement *queue = gst_bin_get_by_name (GST_BIN (pipeline), "po-queue");
+  GstElement *sink = gst_bin_get_by_name (GST_BIN (pipeline), "po-sink");
+  GstPad *src = gst_element_get_static_pad (queue, "src");
+  GstPad *in = gst_element_get_static_pad (sink, "sink");
+  JsonNode *root = NULL;
+  JsonObject *m = NULL;
+  gchar *text = NULL;
+  gint tries;
+
+  gst_pad_set_offset (src, 200 * GST_MSECOND);
+  gst_pad_set_offset (in, 100 * GST_MSECOND);
+  gst_element_set_state (pipeline, GST_STATE_PLAYING);
+  for (tries = 0; tries < 100; tries++) {
+    g_free (text);
+    get_status ("api/levels", "GET", NULL, &text, NULL);
+    g_clear_pointer (&root, json_node_unref);
+    root = parse (text);
+    m = margin_of (root, "/po-sink");
+    if (m && json_object_get_int_member (m, "buffers") >= 5)
+      break;
+    g_usleep (100 * G_TIME_SPAN_MILLISECOND);
+  }
+  g_test_message ("levels: %s", text);
+  g_free (text);
+  g_assert_nonnull (m);
+  /* Through the queue, about a frame (100 ms) before their time. */
+  g_assert_cmpint (json_object_get_int_member (m, "avg"), >, 0);
+  g_assert_cmpint (json_object_get_int_member (m, "late"), ==, 0);
+  json_node_unref (root);
+  stop_pipeline (pipeline);
+  gst_object_unref (in);
+  gst_object_unref (sink);
+  gst_object_unref (src);
+  gst_object_unref (queue);
+}
+
 /* videoconvert skips frames the sink says are late (QoS): its totals in
  * "qos" and the problem, though the sink itself drops nothing. */
 static void
@@ -5441,6 +5486,7 @@ main (int argc, char **argv)
   g_test_add_func ("/server/levels", test_levels);
   g_test_add_func ("/server/sinks", test_sinks);
   g_test_add_func ("/server/qos", test_qos);
+  g_test_add_func ("/server/sinks-pad-offset", test_sinks_pad_offset);
   g_test_add_func ("/server/rtp-lost", test_rtp_lost);
   g_test_add_func ("/server/srt", test_srt);
   g_test_add_func ("/server/app-levels", test_app_levels);

@@ -81,11 +81,18 @@ pm_sinks_push_segment (GstPad * pad, PmPushTiming * t, GstEvent * event)
 {
   PmSinkTiming *s = timing_for (pad, t);
   const GstSegment *segment;
+  GstPad *peer;
 
   if (s == NULL)
     return;
   gst_event_parse_segment (event, &segment);
   gst_segment_copy_into (segment, &s->segment);
+  /* As the sink gets it: the pads' offsets are applied after this hook,
+   * the pushing pad's on the way out, the sink pad's on the way in. */
+  peer = GST_PAD_PEER (pad);
+  if (s->segment.format == GST_FORMAT_TIME)
+    gst_segment_offset_running_time (&s->segment, GST_FORMAT_TIME,
+        gst_pad_get_offset (pad) + (peer ? gst_pad_get_offset (peer) : 0));
   s->has_segment = TRUE;
 }
 
