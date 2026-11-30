@@ -888,8 +888,12 @@ do_pad_push_pre (GstTracer * tracer, GstClockTime ts, GstPad * pad,
   pm_model_note_pad_thread (model, t, thread);
   if (GST_IS_BUFFER (data))
     pm_sinks_push_buffer (pad, t, data);
-  else if (GST_IS_BUFFER_LIST (data) && gst_buffer_list_length (data) > 0)
-    pm_sinks_push_buffer (pad, t, gst_buffer_list_get (data, 0));
+  else if (GST_IS_BUFFER_LIST (data)) {
+    guint i, n = gst_buffer_list_length (data);
+
+    for (i = 0; i < n; i++)
+      pm_sinks_push_buffer (pad, t, gst_buffer_list_get (data, i));
+  }
   if (G_UNLIKELY (g_atomic_int_get (&GST_PIPELINE_MONITOR_TRACER
               (tracer)->pairing))) {
     GstPipelineMonitorTracer *self = GST_PIPELINE_MONITOR_TRACER (tracer);

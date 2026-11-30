@@ -5057,6 +5057,102 @@ test_sinks_pad_offset (void)
   gst_object_unref (queue);
 }
 
+static gboolean has_elements (const gchar * first, ...);
+
+/* Packets of one frame share its time: the sink shows them together, so
+ * those after the first are not late; each frame is timed once. */
+static void
+test_sinks_same_time (void)
+{
+  GstElement *pipeline;
+  JsonNode *root = NULL;
+  JsonObject *m = NULL;
+  gchar *text = NULL;
+  gint tries;
+
+  if (!has_elements ("rtpvrawpay", NULL)) {
+    g_test_skip ("rtpvrawpay not installed");
+    return;
+  }
+  pipeline = run_pipeline ("videotestsrc is-live=true ! "
+      "video/x-raw,format=I420,width=320,height=240,framerate=10/1 ! "
+      "rtpvrawpay mtu=1400 ! fakesink name=ls-sink sync=true");
+  for (tries = 0; tries < 100; tries++) {
+    g_free (text);
+    get_status ("api/levels", "GET", NULL, &text, NULL);
+    g_clear_pointer (&root, json_node_unref);
+    root = parse (text);
+    m = margin_of (root, "/ls-sink");
+    if (m && json_object_get_int_member (m, "buffers") >= 5)
+      break;
+    g_usleep (100 * G_TIME_SPAN_MILLISECOND);
+  }
+  g_test_message ("levels: %s", text);
+  g_free (text);
+  /* About 10 frames a second, each about 85 packets: timed per frame. */
+  g_assert_nonnull (m);
+  g_assert_cmpint (json_object_get_int_member (m, "buffers"), <=, 12);
+  g_assert_cmpint (json_object_get_int_member (m, "late"), ==, 0);
+  g_assert_cmpint (json_object_get_int_member (m, "avg"), >, 0);
+  json_node_unref (root);
+  stop_pipeline (pipeline);
+}
+
+/* Buffer lists into a sink: each buffer of a list is timed (three with
+ * their own times per list here). */
+static void
+test_sinks_lists (void)
+{
+  GstElement *pipeline = gst_parse_launch ("appsrc name=al-src is-live=true "
+      "format=time caps=video/x-raw,format=GRAY8,width=8,height=8,"
+      "framerate=30/1 ! fakesink name=al-sink sync=true", NULL);
+  GstElement *src = gst_bin_get_by_name (GST_BIN (pipeline), "al-src");
+  JsonNode *root = NULL;
+  JsonObject *m = NULL;
+  gchar *text = NULL;
+  gint tries;
+
+  gst_element_set_state (pipeline, GST_STATE_PLAYING);
+  for (tries = 0; tries < 100; tries++) {
+    GstClock *clock = gst_element_get_clock (pipeline);
+    GstFlowReturn ret;
+
+    if (clock) {
+      GstClockTime now = gst_clock_get_time (clock) -
+          gst_element_get_base_time (pipeline);
+      GstBufferList *list = gst_buffer_list_new ();
+      gint i;
+
+      for (i = 0; i < 3; i++) {
+        GstBuffer *b = gst_buffer_new_allocate (NULL, 64, NULL);
+
+        GST_BUFFER_PTS (b) = now + (50 + i * 10) * GST_MSECOND;
+        GST_BUFFER_DURATION (b) = 10 * GST_MSECOND;
+        gst_buffer_list_add (list, b);
+      }
+      g_signal_emit_by_name (src, "push-buffer-list", list, &ret);
+      gst_buffer_list_unref (list);
+      gst_object_unref (clock);
+    }
+    g_free (text);
+    get_status ("api/levels", "GET", NULL, &text, NULL);
+    g_clear_pointer (&root, json_node_unref);
+    root = parse (text);
+    m = margin_of (root, "/al-sink");
+    if (m && json_object_get_int_member (m, "buffers") >= 15)
+      break;
+    g_usleep (100 * G_TIME_SPAN_MILLISECOND);
+  }
+  g_test_message ("levels: %s", text);
+  g_free (text);
+  /* About ten lists a second: more than ten buffers timed. */
+  g_assert_nonnull (m);
+  g_assert_cmpint (json_object_get_int_member (m, "buffers"), >=, 15);
+  json_node_unref (root);
+  stop_pipeline (pipeline);
+  gst_object_unref (src);
+}
+
 /* videoconvert skips frames the sink says are late (QoS): its totals in
  * "qos" and the problem, though the sink itself drops nothing. */
 static void
@@ -5487,6 +5583,8 @@ main (int argc, char **argv)
   g_test_add_func ("/server/sinks", test_sinks);
   g_test_add_func ("/server/qos", test_qos);
   g_test_add_func ("/server/sinks-pad-offset", test_sinks_pad_offset);
+  g_test_add_func ("/server/sinks-same-time", test_sinks_same_time);
+  g_test_add_func ("/server/sinks-lists", test_sinks_lists);
   g_test_add_func ("/server/rtp-lost", test_rtp_lost);
   g_test_add_func ("/server/srt", test_srt);
   g_test_add_func ("/server/app-levels", test_app_levels);

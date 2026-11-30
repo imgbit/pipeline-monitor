@@ -14,6 +14,9 @@ typedef struct
   GstElement *sink;
   GstSegment segment;
   gboolean has_segment;
+  /* The last buffer's running time: buffers sharing it (packets of one
+   * frame) are shown together, and timed once. */
+  GstClockTime last_running;
   GMutex lock;
   /* Per slot: margins (due - arrival), their sum and the smallest. */
   struct
@@ -69,6 +72,7 @@ timing_for (GstPad * pad, PmPushTiming * t)
   }
   s = g_new0 (PmSinkTiming, 1);
   s->sink = GST_ELEMENT (GST_PAD_PARENT (peer));
+  s->last_running = GST_CLOCK_TIME_NONE;
   g_mutex_init (&s->lock);
   s->slot_start = g_get_monotonic_time ();
   into->sink_free = timing_free;
@@ -87,6 +91,7 @@ pm_sinks_push_segment (GstPad * pad, PmPushTiming * t, GstEvent * event)
     return;
   gst_event_parse_segment (event, &segment);
   gst_segment_copy_into (segment, &s->segment);
+  s->last_running = GST_CLOCK_TIME_NONE;
   /* As the sink gets it: the pads' offsets are applied after this hook,
    * the pushing pad's on the way out, the sink pad's on the way in. */
   peer = GST_PAD_PEER (pad);
@@ -122,8 +127,9 @@ pm_sinks_push_buffer (GstPad * pad, PmPushTiming * t, GstBuffer * buffer)
   running = GST_CLOCK_TIME_IS_VALID (ts) ?
       gst_segment_to_running_time (&s->segment, GST_FORMAT_TIME, ts) :
       GST_CLOCK_TIME_NONE;
-  if (!GST_CLOCK_TIME_IS_VALID (running))
+  if (!GST_CLOCK_TIME_IS_VALID (running) || running == s->last_running)
     return;
+  s->last_running = running;
   /* Only while the clock runs for it. */
   GST_OBJECT_LOCK (sink);
   clock = GST_STATE (sink) == GST_STATE_PLAYING && GST_ELEMENT_CLOCK (sink) ?

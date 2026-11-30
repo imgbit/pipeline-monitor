@@ -294,7 +294,9 @@ the task has ended.
   long before its time each buffer arrived, where its time is base time +
   running time + latency + `ts_offset` - `render_delay` (positive: early,
   the sink waits; negative: late): the average `avg`, the smallest `min`,
-  how many `buffers`, how many `late`. `null` when there is nothing to
+  how many `buffers`, how many `late`. Buffers with the same running time
+  as the one before (the packets of one frame) are shown together and
+  count once; each buffer of a buffer list counts. `null` when there is nothing to
   time: `sync` is off, no clock yet (not PLAYING), no buffers, or `pulls`
   is true (the sink pulls its data: not timed).
 - Since 0.15, `qos`: elements other than sinks that posted QoS messages
