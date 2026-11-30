@@ -21,11 +21,11 @@ shows only part of what is lost.
 **What pipeline-monitor shows.** Turn it on with
 `GST_TRACERS=pipeline-monitor` and open the page:
 
-- **Problems:** *videoconvert0 dropped 324 of 604 buffers in the last
+- **Problems:** *videoconvert0 dropped 322 of 610 buffers in the last
   10 s*: about half the frames, dropped before the sink. The sink itself
-  *gets its buffers 439 ms after their time, and dropped 266*.
+  *gets its buffers 373 ms after their time, and dropped 272*.
 - **videoconvert0's details**, under **QoS**: what it dropped in total.
-- **threads**: one thread, from the source to the sink, uses 99 % of a
+- **threads**: one thread, from the source to the sink, uses 98 % of a
   core, and the problems say which elements it runs.
 
 **Fix.** Let the conversion and the scaling use all cores:
