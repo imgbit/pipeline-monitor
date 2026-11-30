@@ -293,6 +293,7 @@ do_pad_link_post (GstTracer * tracer, GstClockTime ts, GstPad * src,
     record_failed_link (self, src, sink, result);
     return;
   }
+  pm_sinks_linked (src);
   pm_model_link (self->model, resolve_pad (src), resolve_pad (sink));
 }
 

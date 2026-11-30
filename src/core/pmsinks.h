@@ -27,6 +27,10 @@ typedef struct
 
 gboolean pm_sinks_margin (GstElement * sink, PmMargin * m);
 
+/* pad was linked: whether its peer is a sink is found again (a new pad
+ * can have the address of one gone). Any thread. */
+void pm_sinks_linked (GstPad * pad);
+
 /* "sinks":[...] for the levels message, with a comma after. */
 void pm_sinks_append_json (GString * json, PmModel * model);
 

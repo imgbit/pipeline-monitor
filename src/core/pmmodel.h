@@ -184,7 +184,8 @@ typedef struct
   /* An appsrc's src pad: the last buffer's PTS + 1 (0: none), atomic; on
    * 64-bit systems only (a pointer holds it). */
   gpointer last_pts;
-  /* The peer last found not to be a sink's pad (only compared). */
+  /* The peer last found not to be a sink's pad (only compared; atomic,
+   * cleared when the pad is linked). */
   gpointer not_sink;
   /* A sink's pad: its timing (pmsinks.c), set once, atomic; freed with
    * sink_free. */

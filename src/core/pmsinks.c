@@ -59,7 +59,7 @@ timing_for (GstPad * pad, PmPushTiming * t)
   PmPushTiming *into;
   PmSinkTiming *s;
 
-  if (peer == NULL || t->not_sink == peer)
+  if (peer == NULL || g_atomic_pointer_get (&t->not_sink) == peer)
     return NULL;
   /* Only this thread pushes into the sink's pad: it makes the record. */
   into = pm_push_timing (peer);
@@ -67,7 +67,7 @@ timing_for (GstPad * pad, PmPushTiming * t)
   if (G_LIKELY (s != NULL))
     return s;
   if (!is_sink_pad (peer)) {
-    t->not_sink = peer;
+    g_atomic_pointer_set (&t->not_sink, peer);
     return NULL;
   }
   s = g_new0 (PmSinkTiming, 1);
@@ -78,6 +78,15 @@ timing_for (GstPad * pad, PmPushTiming * t)
   into->sink_free = timing_free;
   g_atomic_pointer_set (&into->sink, s);
   return s;
+}
+
+void
+pm_sinks_linked (GstPad * pad)
+{
+  PmPushTiming *t = pm_push_timing_peek (pad);
+
+  if (t)
+    g_atomic_pointer_set (&t->not_sink, NULL);
 }
 
 void
