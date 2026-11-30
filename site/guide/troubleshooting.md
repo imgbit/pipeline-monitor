@@ -17,10 +17,9 @@
 - **The page says "Waiting for a pipeline…".** The program has not built
   a pipeline yet. It appears when it does. For a program that fails at
   once, use `wait=true` ([Options](options.html)).
-- **The program runs on another machine.** The page only accepts
-  connections from the same machine (it has no login). Forward the port:
-  `ssh -L 8765:127.0.0.1:8765 that-machine`, then open
-  `http://localhost:8765/` here.
+- **The program runs on another machine.** The page listens on that
+  machine only, by default: use an SSH tunnel, or `address=0.0.0.0` and
+  the link with a token it prints ([On another machine](options.html#remote)).
 - **A recording does not open.** Files that are not recordings, or are
   damaged, are refused with a message; a cut-off last line (after a
   crash) is skipped.

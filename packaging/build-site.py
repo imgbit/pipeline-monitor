@@ -89,8 +89,9 @@ GUIDE = [
      "graph, threads, problems, queue levels, pinned pads, latency, "
      "performance and recordings."),
     ("options", "Options", "pipeline-monitor's options: port, recordings, "
-     "recording from the start, waiting for the page, and the "
-     "pipeline-monitor command, also as text in the terminal."),
+     "recording from the start, waiting for the page, opening it from "
+     "another machine, and the pipeline-monitor command, also as text in "
+     "the terminal."),
     ("troubleshooting", "Troubleshooting", "When pipeline-monitor shows no "
      "address, no page or no graph: the usual causes and their fixes."),
 ]

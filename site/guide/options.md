@@ -16,6 +16,9 @@ GST_TRACERS="pipeline-monitor(port=9000,record=on)" ./my-program
 | `recordings=PATH` | `~/.local/share/pipeline-monitor/recordings` (Windows: `%LOCALAPPDATA%\pipeline-monitor\recordings`) | where recordings go (on Windows write the path with `/`) |
 | `record-file-max=SIZE` | `100M` | a recording ends at this size |
 | `record-total-max=SIZE` | `1G` | above this, the oldest recordings are deleted |
+| `address=0.0.0.0` | `127.0.0.1` | where the page listens: this machine only, or another address so the page can be opened from elsewhere ([below](#remote)) |
+| `token=…` | random | the token the page needs when it listens beyond this machine; `token=none` for none ([below](#remote)) |
+| `secrets=show` | hidden | show passwords in addresses and secret properties (`password`, `…-pw`, `…-key`, …) in the page and `status`; recordings always hide them |
 | `ui-dir=PATH` | – | for working on the page itself: serve its files from this folder |
 
 Sizes take `K`, `M` or `G`.
@@ -31,6 +34,27 @@ Sizes take `K`, `M` or `G`.
 | `--no-browser` | only print the address |
 | `pipeline-monitor status` | what the page shows, as text ([below](#status)) |
 | `--version` | the version |
+
+<h3 id="remote">On another machine</h3>
+
+The page listens on this machine only, by default. To watch a program
+that runs on a board, a server or in a container:
+
+- **SSH tunnel** (encrypted, nothing to change): leave the program as it
+  is, run `ssh -L 8765:127.0.0.1:8765 that-machine` here, and open
+  `http://127.0.0.1:8765/`.
+- **On your network:** start the program with
+  `GST_TRACERS="pipeline-monitor(address=0.0.0.0)"`. It prints a link with
+  a token, e.g. `http://jetson.local:8765/?token=4f9c…`; only that link
+  opens the page. The browser keeps the token, so it is needed once. With
+  `token=…` you choose it, and it stays the same across restarts.
+- **Docker:** `address=0.0.0.0` in the container, `docker run -p 8765:8765
+  …`, and the printed link with the host's address.
+
+The connection is not encrypted: on a network you do not trust, use the
+SSH tunnel or a VPN. `token=none` opens the page to anyone who can reach
+the machine; it warns at every start. `pipeline-monitor status --url`
+takes the printed link, token included.
 
 <h3 id="status">In the terminal: <code>pipeline-monitor status</code></h3>
 

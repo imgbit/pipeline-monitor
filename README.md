@@ -33,7 +33,8 @@ variable, without changing your application, and open http://127.0.0.1:8765/.
 - Recordings you can play back or send, and GStreamer's `.dot` files,
   without Graphviz
 - `pipeline-monitor status`: the same as text, for terminals, scripts and CI
-- Local only: listens on 127.0.0.1 and loads nothing from the internet
+- Local by default (127.0.0.1); on another machine with a token or an SSH
+  tunnel. The page loads nothing from the internet
 
 Everything in the [tour](https://imaginarybit.com/pipeline-monitor/guide/tour.html).
 
@@ -149,8 +150,12 @@ Then open the address it prints, by default http://127.0.0.1:8765/.
   Windows, run `build\examples\serve.exe` with `GST_PLUGIN_PATH` set as
   above).
 
-The server has no authentication. It only accepts connections from the same
-machine and only from its own page.
+By default the page is open only on this machine, and only to its own page.
+To open it from elsewhere (a board, a server, a container), see
+[On another machine](https://imaginarybit.com/pipeline-monitor/guide/options.html#remote):
+an SSH tunnel, or `address=0.0.0.0` with a link that holds a token.
+Passwords in addresses and secret properties are hidden in the page
+(`secrets=show` shows them) and always in recordings.
 
 ### In the terminal
 
@@ -188,7 +193,7 @@ e.g. `curl -s http://127.0.0.1:8765/api/findings`; see
   (Windows: `%LOCALAPPDATA%\pipeline-monitor\recordings`); the format is in
   [docs/protocol.md](docs/protocol.md#recording-files).
 - Passwords in addresses (`rtsp://user:password@host`) and properties named
-  like secrets (`password`, `token`, `…-key`, …) are hidden in the files.
+  like secrets (`password`, `token`, `…-pw`, `…-key`, …) are hidden in the files.
   Element names, caps, file paths and messages are kept: check a file
   before you share it.
 

@@ -8,8 +8,8 @@ Protocol version: **1** (pipeline-monitor 0.9.0 and later).
 
 ## Overview
 
-The plugin listens on `127.0.0.1:<port>` (8765 by default, see the README
-for the `port` option):
+The plugin listens on `127.0.0.1:<port>` (8765 by default; the `port` and
+`address` options change it):
 
 - `GET` endpoints under `/api/` answer with the current state, one request
   at a time;
@@ -18,10 +18,25 @@ for the `port` option):
 Both carry the same messages: an HTTP answer and the WebSocket message of
 the same type have the same shape.
 
-Access is from this machine only. Requests need a `Host` header of
-`127.0.0.1:<port>` or `localhost:<port>`; a browser must also send an
+Access, by default from this machine only: requests need a `Host` header
+of `127.0.0.1:<port>` or `localhost:<port>`; a browser must also send an
 `Origin` of that address. Only `GET` and `HEAD` are accepted. Other
-requests get `403` or `405`. There is no authentication.
+requests get `403` or `405`.
+
+Since 0.16, with `address` other than this machine, every request (the
+WebSocket too) needs the token: a cookie `pm_token=<token>` (set when the
+page is opened with `/?token=<token>`, which then redirects to `/`), an
+`Authorization: Bearer <token>` header, or `?token=<token>` on the request.
+Without it, `403`. A browser's `Origin` must be the page's own. With
+`token=none`, no token, and `Host` must be an address or the name of the
+machine.
+
+Passwords in addresses (`scheme://user:password@`) and the values of
+properties named like secrets (`password`, `passwd`, `passphrase`, `pw`,
+`secret`, `token`, `credential(s)`, `auth`, or ending in `key`) are
+`(hidden)` in `properties`, `log` and `findings` messages and in
+`/api/dot`, unless the `secrets=show` option is set. Recordings always
+hide them.
 
 ## Versioning
 
