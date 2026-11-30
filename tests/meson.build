@@ -8,6 +8,9 @@ test_env.set('GST_TRACERS', 'pipeline-monitor(port=0,recordings="@0@")'.format(
 # The tests only connect to 127.0.0.1: keep the system's proxy settings
 # (read through libproxy, which fails on some macOS exception lists) out.
 test_env.set('GIO_USE_PROXY_RESOLVER', 'dummy')
+# Software decoders only: macOS's VideoToolbox decoders fail on some CI
+# machines (every frame an error), which the tests are not about.
+test_env.set('GST_PLUGIN_FEATURE_RANK', 'vtdec_hw:NONE,vtdec:NONE')
 
 test_load = executable('test_load', 'test_load.c',
   c_args : ['-DGST_USE_UNSTABLE_API'],
