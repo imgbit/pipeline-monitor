@@ -682,7 +682,6 @@ def check(browser, url):
     check_levels(browser)
     check_properties(browser)
     check_element_pins(browser)
-    check_bin_pads(browser)
     check_latency(browser)
     # The test pipeline is healthy.
     assert browser.wait("!document.querySelector('#problems-counter .count')"
@@ -1052,22 +1051,6 @@ def rendered_seen(browser):
                     for p in e.get("properties", []) if p["name"] == "stats"]
         seen.append((message["time"], rendered))
     return seen
-
-
-# A bin's pads are drawn above the links: none is covered by a link's
-# clickable band, so each can be pinned.
-def check_bin_pads(browser):
-    pads = ("document.querySelectorAll('#graph .bin [data-port], "
-            "#graph .bin-pads [data-port]')")
-    covered = browser.eval(
-        f"[...{pads}]"
-        ".filter(p => { const r = p.getBoundingClientRect(); "
-        "const e = document.elementFromPoint(r.x + r.width / 2, "
-        "r.y + r.height / 2); return e && e.closest('#graph') && "
-        "e.closest('[data-port]') !== p; }).map(p => p.dataset.port)")
-    count = browser.eval(f"{pads}.length")
-    assert count > 0, "no bin pads drawn"
-    assert covered == [], f"bin pads covered: {covered}"
 
 
 def check_element_pins(browser):
@@ -2503,6 +2486,7 @@ def check_viewer(browser, rows, url):
     check_app_details(browser, os.path.join(RECORDINGS, name))
     check_sink_timing(browser, os.path.join(RECORDINGS, name))
     check_transport(browser, os.path.join(RECORDINGS, name))
+    check_bin_pads(browser, os.path.join(RECORDINGS, name))
     check_app_compare(browser, os.path.join(RECORDINGS, name))
     check_dot_viewer(browser)
     check_snapshot(browser, os.path.join(RECORDINGS, name))
@@ -2924,6 +2908,52 @@ def check_sink_timing(browser, good):
 
 # An SRT element's and a jitter buffer's own counts: a section each, short
 # values, what each means in its label's tooltip.
+# A bin's pads are drawn above the links: a link arriving at a bin's pad
+# does not cover it, so it can be clicked and pinned.
+def check_bin_pads(browser, good):
+    with open(good) as f:
+        header = json.loads(f.readline())
+    started = header["started"]
+
+    def pad(pad_id, owner, name, direction, ghost=False):
+        return {"id": pad_id, "name": name, "path": f"p/{owner}:{name}",
+                "direction": direction, "presence": "always",
+                "ghost": ghost, "mode": "push"}
+    inner = {"id": 4, "name": "inner", "path": "p/outer/inner",
+             "factory": "fakesink", "type": "GstFakeSink", "bin": False,
+             "state": "PLAYING", "children": [],
+             "pads": [{**pad(41, "outer/inner", "sink", "sink")}]}
+    graph = {"type": "graph", "protocol": 1, "time": started, "threads": [],
+             "links": [{"src": 21, "sink": 31}, {"src": 31, "sink": 41}],
+             "pipelines": [{
+                 "id": 1, "name": "p", "path": "p", "factory": "pipeline",
+                 "type": "GstPipeline", "bin": True, "state": "PLAYING",
+                 "pads": [], "children": [
+                     {"id": 2, "name": "src", "path": "p/src",
+                      "factory": "videotestsrc", "type": "GstVideoTestSrc",
+                      "bin": False, "state": "PLAYING", "children": [],
+                      "pads": [pad(21, "src", "src", "src")]},
+                     {"id": 3, "name": "outer", "path": "p/outer",
+                      "factory": "bin", "type": "GstBin", "bin": True,
+                      "state": "PLAYING", "children": [inner],
+                      "pads": [pad(31, "outer", "sink", "sink", True)]}]}]}
+    path = open_messages(browser, header, [graph, {
+        "type": "end", "protocol": 1, "time": started + 1000000,
+        "reason": "stopped"}], "bin-pads.jsonl")
+    port = "#graph [data-port=\"p31\"]"
+    assert browser.wait(f"!!document.querySelector('{port}')"), \
+        "the bin's pad is not drawn"
+    hit = browser.eval(
+        f"(p => {{ const r = p.getBoundingClientRect(); const e = "
+        "document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); "
+        "return e?.closest('[data-port]')?.dataset.port ?? "
+        "e?.getAttribute('class'); })"
+        f"(document.querySelector('{port}'))")
+    assert hit == "p31", f"the bin's pad is covered by: {hit}"
+    browser.click("#viewing-close")
+    os.remove(path)
+
+
 def check_transport(browser, good):
     with open(good) as f:
         header = json.loads(f.readline())
