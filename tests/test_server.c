@@ -22,6 +22,8 @@
 #include "pmrecorder.h"
 #include "pmserver.h"
 
+static gboolean has_elements (const gchar * first, ...);
+
 static gchar *pad_finding (const gchar * kind, const gchar * element,
     const gchar * pad);
 static gchar *element_finding (const gchar * kind, const gchar * element);
@@ -1224,6 +1226,21 @@ test_recorder_secrets (void)
 
   /* A number too large to read stays JSON (found by fuzzing: it was
    * written back as "inf", and the file could not be read). */
+  /* -pw: souphttpsrc's and rtspsrc's user-pw and proxy-pw. */
+  out = pm_recorder_hide_secrets ("{\"properties\":[{\"name\":\"user-pw\","
+      "\"value\":\"pw\"}]}");
+  g_assert_null (strstr (out, "\"pw\""));
+  g_free (out);
+
+  /* A .dot: one property per line. */
+  out = pm_recorder_hide_secrets_text ("label=\"x\nlocation=\\\"rtsp://a:b@c/\\\"\n"
+      "user-pw=\\\"sekret\\\"\nqos=TRUE\"");
+  g_assert_null (strstr (out, "a:b@"));
+  g_assert_null (strstr (out, "sekret"));
+  g_assert_nonnull (strstr (out, "rtsp://(hidden)@c/"));
+  g_assert_nonnull (strstr (out, "qos=TRUE"));
+  g_free (out);
+
   out = pm_recorder_hide_secrets ("{\"view\":{\"x\":1e999,\"y\":2}}");
   g_assert_cmpstr (out, ==, "{\"view\":{\"x\":null,\"y\":2}}");
   g_free (out);
@@ -2739,6 +2756,216 @@ test_levels_websocket (void)
   ws_disconnect (&client);
   g_free (url);
   g_object_unref (session);
+}
+
+/* Remote access */
+
+/* status of GET path at port, with optional extra headers (name, value,
+ * ..., NULL); *set_cookie and *location if asked. */
+static guint
+remote_get (guint port, const gchar * path, gchar ** set_cookie,
+    gchar ** location, ...)
+{
+  SoupSession *session = soup_session_new ();
+  gchar *url = g_strdup_printf ("http://127.0.0.1:%u%s", port, path);
+  SoupMessage *msg = soup_message_new ("GET", url);
+  SoupMessageHeaders *out = soup_message_get_request_headers (msg);
+  GBytes *bytes;
+  guint status;
+  const gchar *name;
+  va_list args;
+
+  va_start (args, location);
+  while ((name = va_arg (args, const gchar *)) != NULL)
+    soup_message_headers_replace (out, name, va_arg (args, const gchar *));
+  va_end (args);
+  soup_message_add_flags (msg, SOUP_MESSAGE_NO_REDIRECT);
+  bytes = soup_session_send_and_read (session, msg, NULL, NULL);
+  status = soup_message_get_status (msg);
+  if (set_cookie)
+    *set_cookie = g_strdup (soup_message_headers_get_one
+        (soup_message_get_response_headers (msg), "Set-Cookie"));
+  if (location)
+    *location = g_strdup (soup_message_headers_get_one
+        (soup_message_get_response_headers (msg), "Location"));
+  g_clear_pointer (&bytes, g_bytes_unref);
+  g_object_unref (msg);
+  g_object_unref (session);
+  g_free (url);
+  return status;
+}
+
+static guint
+port_of (PmServer * server)
+{
+  GUri *uri = g_uri_parse (pm_server_get_url (server), G_URI_FLAGS_NONE,
+      NULL);
+  guint port = g_uri_get_port (uri);
+
+  g_uri_unref (uri);
+  return port;
+}
+
+/* A WebSocket to port, with an Authorization header if bearer: TRUE if it
+ * opened. */
+static gboolean
+remote_ws (guint port, const gchar * bearer)
+{
+  SoupSession *session = soup_session_new ();
+  gchar *url = g_strdup_printf ("ws://127.0.0.1:%u/ws", port);
+  SoupMessage *msg = soup_message_new ("GET", url);
+  WsClient client;
+  gboolean opened;
+
+  if (bearer != NULL)
+    soup_message_headers_replace (soup_message_get_request_headers (msg),
+        "Authorization", bearer);
+  memset (&client, 0, sizeof (client));
+  g_queue_init (&client.messages);
+  soup_session_websocket_connect_async (session, msg, NULL, NULL,
+      G_PRIORITY_DEFAULT, NULL, on_connected, &client);
+  g_assert_true (wait_for (&client.connected));
+  opened = client.conn != NULL;
+  ws_disconnect (&client);
+  g_object_unref (msg);
+  g_object_unref (session);
+  g_free (url);
+  return opened;
+}
+
+/* Listening beyond this machine, with a token: nothing without it; the
+ * link with ?token= sets a cookie and leaves the token out of the address;
+ * the cookie or an Authorization header let a request in; a page of
+ * another site never. */
+static void
+test_remote_token (void)
+{
+  PmModel *model = pm_model_new ();
+  PmAccess access = { "0.0.0.0", "s3cret", FALSE, FALSE };
+  PmServer *server = pm_server_new_full (model, 0, NULL, &access, NULL);
+  guint port = port_of (server);
+  gchar *cookie = NULL, *location = NULL, *own;
+
+  g_assert_true (pm_server_is_remote (server));
+  g_assert_cmpstr (pm_server_get_token (server), ==, "s3cret");
+  g_assert_true (g_str_has_suffix (pm_server_get_url (server),
+          "/?token=s3cret"));
+  g_assert_cmpuint (remote_get (port, "/api/hello", NULL, NULL, NULL), ==,
+      403);
+  g_assert_cmpuint (remote_get (port, "/api/hello", NULL, NULL,
+          "Authorization", "Bearer wrong", NULL), ==, 403);
+  g_assert_cmpuint (remote_get (port, "/api/hello", NULL, NULL,
+          "Authorization", "Bearer s3cret", NULL), ==, 200);
+  g_assert_cmpuint (remote_get (port, "/api/hello?token=s3cret", NULL, NULL,
+          NULL), ==, 200);
+  g_assert_cmpuint (remote_get (port, "/?token=s3cret", &cookie, &location,
+          NULL), ==, 302);
+  g_assert_nonnull (strstr (cookie, "pm_token=s3cret"));
+  g_assert_nonnull (strstr (cookie, "HttpOnly"));
+  g_assert_nonnull (strstr (cookie, "SameSite=Strict"));
+  g_assert_null (strstr (location, "token"));
+  g_assert_cmpuint (remote_get (port, "/api/graph", NULL, NULL,
+          "Cookie", "pm_token=s3cret", NULL), ==, 200);
+  g_assert_cmpuint (remote_get (port, "/api/graph", NULL, NULL,
+          "Cookie", "pm_token=s3cret", "Origin", "http://evil.example",
+          NULL), ==, 403);
+  own = g_strdup_printf ("http://127.0.0.1:%u", port);
+  g_assert_cmpuint (remote_get (port, "/api/graph", NULL, NULL,
+          "Cookie", "pm_token=s3cret", "Origin", own, NULL), ==, 200);
+  /* Any name the machine is reached by: the token protects it. */
+  g_assert_cmpuint (remote_get (port, "/api/hello", NULL, NULL,
+          "Authorization", "Bearer s3cret", "Host", "cam.example:8765",
+          NULL), ==, 200);
+  g_assert_false (remote_ws (port, NULL));
+  g_assert_false (remote_ws (port, "Bearer wrong"));
+  g_assert_true (remote_ws (port, "Bearer s3cret"));
+  pm_server_free (server);
+  pm_model_free (model);
+  g_free (own);
+  g_free (cookie);
+  g_free (location);
+}
+
+/* Without a token given, a random one: 128 bits, different each start. */
+static void
+test_remote_random_token (void)
+{
+  PmModel *model = pm_model_new ();
+  PmAccess access = { "0.0.0.0", NULL, FALSE, FALSE };
+  PmServer *a = pm_server_new_full (model, 0, NULL, &access, NULL);
+  PmServer *b = pm_server_new_full (model, 0, NULL, &access, NULL);
+  const gchar *t = pm_server_get_token (a);
+  guint i;
+
+  g_assert_nonnull (t);
+  g_assert_cmpuint (strlen (t), ==, 32);
+  for (i = 0; t[i]; i++)
+    g_assert_true (g_ascii_isxdigit (t[i]));
+  g_assert_cmpstr (t, !=, pm_server_get_token (b));
+  pm_server_free (b);
+  pm_server_free (a);
+  pm_model_free (model);
+}
+
+/* token=none: open to anyone who reaches the machine by its address or
+ * name; another site's name pointed at it (DNS rebinding) is refused. */
+static void
+test_remote_no_token (void)
+{
+  PmModel *model = pm_model_new ();
+  PmAccess access = { "0.0.0.0", NULL, TRUE, FALSE };
+  PmServer *server = pm_server_new_full (model, 0, NULL, &access, NULL);
+  guint port = port_of (server);
+  gchar *named = g_strdup_printf ("%s:%u", g_get_host_name (), port);
+
+  g_assert_null (pm_server_get_token (server));
+  g_assert_null (strstr (pm_server_get_url (server), "token"));
+  g_assert_cmpuint (remote_get (port, "/api/hello", NULL, NULL, NULL), ==,
+      200);
+  g_assert_cmpuint (remote_get (port, "/api/hello", NULL, NULL, "Host",
+          named, NULL), ==, 200);
+  g_assert_cmpuint (remote_get (port, "/api/hello", NULL, NULL, "Host",
+          "evil.example:8765", NULL), ==, 403);
+  g_assert_true (remote_ws (port, NULL));
+  pm_server_free (server);
+  pm_model_free (model);
+  g_free (named);
+}
+
+/* Secrets in the live page are hidden by default: a password in a URI and
+ * a property named like one, in properties and in the .dot. */
+static void
+test_secrets_hidden (void)
+{
+  GstElement *pipeline;
+  gchar *path, *body;
+  gint64 id;
+
+  if (!has_elements ("souphttpsrc", NULL)) {
+    g_test_skip ("souphttpsrc not installed");
+    return;
+  }
+  /* Not started: it would try to connect. */
+  pipeline = gst_parse_launch ("souphttpsrc name=sec-src "
+      "location=http://bob:pa55@127.0.0.1:1/x user-pw=sekret ! "
+      "fakesink name=sec-sink", NULL);
+  id = element_id ("sec-src");
+  path = g_strdup_printf ("api/properties?element=%" G_GINT64_FORMAT, id);
+  g_assert_cmpuint (get_status (path, "GET", NULL, &body, NULL), ==, 200);
+  g_assert_null (strstr (body, "pa55"));
+  g_assert_null (strstr (body, "sekret"));
+  g_assert_nonnull (strstr (body, "http://(hidden)@127.0.0.1:1/x"));
+  g_free (body);
+  g_free (path);
+  path = g_strdup_printf ("api/dot?pipeline=%" G_GINT64_FORMAT,
+      element_id (GST_OBJECT_NAME (pipeline)));
+  g_assert_cmpuint (get_status (path, "GET", NULL, &body, NULL), ==, 200);
+  g_assert_null (strstr (body, "pa55"));
+  g_assert_null (strstr (body, "sekret"));
+  g_assert_nonnull (strstr (body, "user-pw=\\\"(hidden)\\\""));
+  g_free (body);
+  g_free (path);
+  gst_object_unref (pipeline);
 }
 
 /* Element properties */
@@ -5057,8 +5284,6 @@ test_sinks_pad_offset (void)
   gst_object_unref (queue);
 }
 
-static gboolean has_elements (const gchar * first, ...);
-
 /* Packets of one frame share its time: the sink shows them together, so
  * those after the first are not late; each frame is timed once. */
 static void
@@ -5552,6 +5777,10 @@ main (int argc, char **argv)
   g_test_add_func ("/server/http", test_http);
   g_test_add_func ("/server/ui-files", test_ui_files);
   g_test_add_func ("/server/ui-dir", test_ui_dir);
+  g_test_add_func ("/server/remote-token", test_remote_token);
+  g_test_add_func ("/server/remote-random-token", test_remote_random_token);
+  g_test_add_func ("/server/remote-no-token", test_remote_no_token);
+  g_test_add_func ("/server/secrets-hidden", test_secrets_hidden);
   g_test_add_func ("/server/host-check", test_host_check);
   g_test_add_func ("/server/websocket", test_websocket);
   g_test_add_func ("/server/websocket-log", test_websocket_log);

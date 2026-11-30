@@ -581,7 +581,10 @@ export function updateProperties(aside, id, data, pinning) {
         cell.appendChild(fieldsList(p.value.fields));
     } else {
       cell.textContent = propertyText(p);
-      if (isTimeProperty(p))
+      if (typeof p.value === "string" && p.value.includes("(hidden)"))
+        tip(cell, "Hidden, as a password or key may be: start the program " +
+          "with secrets=show to see it");
+      else if (isTimeProperty(p))
         tip(cell, `${p.value} ns`);
       else if (typeof p.value === "object" && p.value?.caps)
         tip(cell, p.value.caps);

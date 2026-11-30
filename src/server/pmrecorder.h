@@ -30,6 +30,7 @@ gboolean pm_recorder_delete (PmRecorder * self, const gchar * name);
 
 gchar *pm_recorder_default_dir (void);
 gchar *pm_recorder_hide_secrets (const gchar * message);
+gchar *pm_recorder_hide_secrets_text (const gchar * text);
 
 G_END_DECLS
 

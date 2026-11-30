@@ -1,5 +1,9 @@
 /* SPDX-FileCopyrightText: 2026 Łukasz Huńczak */
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
+/* rand_s (secure random numbers) on Windows: before any header. */
+#ifdef _WIN32
+#define _CRT_RAND_S
+#endif
 #include "pmserver.h"
 #include "pmfindings.h"
 #include "pmjson.h"
@@ -15,10 +19,14 @@
 #include <libsoup/soup.h>
 #include <string.h>
 #ifdef G_OS_WIN32
+#include <stdlib.h>
 #include <process.h>
 #define getpid _getpid
 #else
 #include <unistd.h>
+#endif
+#ifdef __APPLE__
+#include <sys/random.h>
 #endif
 
 #define PORT_ATTEMPTS 10
@@ -42,6 +50,13 @@ struct _PmServer
   guint requested_port;
   guint port;
   gchar *url;
+  /* Where it listens (NULL: 127.0.0.1); beyond localhost (remote), every
+   * request needs token, unless it is NULL there (token=none). */
+  gchar *address;
+  gboolean remote;
+  gchar *token;
+  /* Secrets in properties, the log and problems shown as they are. */
+  gboolean show_secrets;
 
   GThread *thread;
   GMainContext *context;
@@ -117,29 +132,145 @@ host_allowed (PmServer * self, const gchar * host)
   return allowed;
 }
 
-/* Only pages served by this server may talk to it. Non-browser clients
- * send no Origin. The Host check stops DNS rebinding. */
+/* Same length and bytes, in a time that does not depend on where they
+ * differ. */
 static gboolean
-request_allowed (PmServer * self, SoupServerMessage * msg)
+same_secret (const gchar * a, const gchar * b)
+{
+  gsize n = strlen (b), i;
+  guint diff = strlen (a) != n;
+
+  for (i = 0; i < n; i++)
+    diff |= (guint) (a[i % (strlen (a) + 1)] ^ b[i]);
+  return diff == 0;
+}
+
+/* The token=... of the request's query, or NULL (free it). */
+static gchar *
+query_token (SoupServerMessage * msg)
+{
+  const gchar *query = g_uri_get_query (soup_server_message_get_uri (msg));
+  GHashTable *form = query ? soup_form_decode (query) : NULL;
+  gchar *token = form ? g_strdup (g_hash_table_lookup (form, "token")) : NULL;
+
+  g_clear_pointer (&form, g_hash_table_unref);
+  return token;
+}
+
+/* The token from the cookie, the Authorization header or the query. */
+static gboolean
+token_given (PmServer * self, SoupServerMessage * msg, gboolean * by_query)
+{
+  SoupMessageHeaders *headers = soup_server_message_get_request_headers (msg);
+  const gchar *auth = soup_message_headers_get_one (headers, "Authorization");
+  const gchar *cookies = soup_message_headers_get_list (headers, "Cookie");
+  gchar *token;
+  gboolean given = FALSE;
+
+  *by_query = FALSE;
+  if (auth && g_str_has_prefix (auth, "Bearer ") &&
+      same_secret (auth + strlen ("Bearer "), self->token))
+    return TRUE;
+  if (cookies) {
+    gchar **parts = g_strsplit (cookies, ";", -1);
+
+    for (guint i = 0; parts[i] && !given; i++) {
+      gchar *part = g_strstrip (parts[i]);
+
+      given = g_str_has_prefix (part, "pm_token=") &&
+          same_secret (part + strlen ("pm_token="), self->token);
+    }
+    g_strfreev (parts);
+    if (given)
+      return TRUE;
+  }
+  token = query_token (msg);
+  given = token != NULL && same_secret (token, self->token);
+  *by_query = given;
+  g_free (token);
+  return given;
+}
+
+/* Remote without a token: Host must name this machine (an address, or its
+ * name), so that another site's name pointed at it (DNS rebinding) is
+ * refused. */
+static gboolean
+host_is_this_machine (const gchar * host)
+{
+  gchar *name = g_strdup (host);
+  gchar *colon = name[0] == '[' ? strchr (name, ']') : strrchr (name, ':');
+  const gchar *self_name = g_get_host_name ();
+  gchar *local = g_strconcat (self_name, ".local", NULL);
+  gboolean ok;
+
+  if (name[0] == '[') {
+    if (colon)
+      *colon = '\0';
+    memmove (name, name + 1, strlen (name));
+  } else if (colon) {
+    *colon = '\0';
+  }
+  ok = g_hostname_is_ip_address (name) ||
+      g_ascii_strcasecmp (name, "localhost") == 0 ||
+      g_ascii_strcasecmp (name, self_name) == 0 ||
+      g_ascii_strcasecmp (name, local) == 0;
+  g_free (local);
+  g_free (name);
+  return ok;
+}
+
+/* Only pages served by this server may talk to it: a browser's Origin
+ * must be the page's own. Non-browser clients send no Origin. Local: the
+ * Host check stops DNS rebinding. Remote: the token does, or (with
+ * token=none) Host must name this machine. */
+static gboolean
+request_allowed (PmServer * self, SoupServerMessage * msg,
+    gboolean * by_query)
 {
   SoupMessageHeaders *headers = soup_server_message_get_request_headers (msg);
   const gchar *origin = soup_message_headers_get_one (headers, "Origin");
+  const gchar *host = soup_message_headers_get_one (headers, "Host");
 
-  if (!host_allowed (self, soup_message_headers_get_one (headers, "Host")))
+  *by_query = FALSE;
+  if (!self->remote) {
+    if (!host_allowed (self, host))
+      return FALSE;
+    if (origin == NULL)
+      return TRUE;
+    return g_str_has_prefix (origin, "http://")
+        && host_allowed (self, origin + strlen ("http://"));
+  }
+  if (host == NULL)
     return FALSE;
-  if (origin == NULL)
-    return TRUE;
-  return g_str_has_prefix (origin, "http://")
-      && host_allowed (self, origin + strlen ("http://"));
+  if (origin != NULL && !(g_str_has_prefix (origin, "http://") &&
+          g_ascii_strcasecmp (origin + strlen ("http://"), host) == 0))
+    return FALSE;
+  if (self->token == NULL)
+    return host_is_this_machine (host);
+  return token_given (self, msg, by_query);
 }
 
 static gboolean
 check_request (PmServer * self, SoupServerMessage * msg)
 {
   const gchar *method = soup_server_message_get_method (msg);
+  gboolean by_query;
 
-  if (!request_allowed (self, msg)) {
+  if (!request_allowed (self, msg, &by_query)) {
     soup_server_message_set_status (msg, SOUP_STATUS_FORBIDDEN, NULL);
+    return FALSE;
+  }
+  /* The link with ?token= opens the page once: the token goes into a
+   * cookie, and out of the address bar and the history. */
+  if (by_query && strcmp (method, "GET") == 0 &&
+      strcmp (g_uri_get_path (soup_server_message_get_uri (msg)), "/") == 0) {
+    SoupMessageHeaders *out = soup_server_message_get_response_headers (msg);
+    gchar *cookie = g_strdup_printf ("pm_token=%s; Path=/; HttpOnly; "
+        "SameSite=Strict; Max-Age=31536000", self->token);
+
+    soup_message_headers_append (out, "Set-Cookie", cookie);
+    soup_server_message_set_redirect (msg, SOUP_STATUS_FOUND, "/");
+    g_free (cookie);
     return FALSE;
   }
   if (strcmp (method, "GET") != 0 && strcmp (method, "HEAD") != 0) {
@@ -252,12 +383,43 @@ set_json_response (SoupServerMessage * msg, gchar * json)
       json, strlen (json));
 }
 
+/* Messages that can hold secrets: property values, and texts with URIs. */
+static gboolean
+may_hold_secrets (const gchar * text)
+{
+  return g_str_has_prefix (text, "{\"type\":\"properties\"") ||
+      g_str_has_prefix (text, "{\"type\":\"log\"") ||
+      g_str_has_prefix (text, "{\"type\":\"findings\"");
+}
+
+/* text as it may be shown: secrets hidden unless secrets=show. Takes it. */
+static gchar *
+shown (PmServer * self, gchar * text)
+{
+  gchar *hidden;
+
+  if (self == NULL || self->show_secrets || !may_hold_secrets (text))
+    return text;
+  hidden = pm_recorder_hide_secrets (text);
+  g_free (text);
+  return hidden;
+}
+
 /* Sends message (type, body) as the answer; takes body. */
 static void
 set_message_response (SoupServerMessage * msg, const gchar * type,
     gchar * body)
 {
   set_json_response (msg, pm_json_message (type, body));
+  g_free (body);
+}
+
+/* The same, with secrets hidden unless secrets=show. */
+static void
+set_shown_response (PmServer * self, SoupServerMessage * msg,
+    const gchar * type, gchar * body)
+{
+  set_json_response (msg, shown (self, pm_json_message (type, body)));
   g_free (body);
 }
 
@@ -429,6 +591,12 @@ handle_dot (SoupServer * soup, SoupServerMessage * msg,
     return;
   }
   dot = gst_debug_bin_to_dot_data (GST_BIN (bin), GST_DEBUG_GRAPH_SHOW_ALL);
+  if (!self->show_secrets) {
+    gchar *hidden = pm_recorder_hide_secrets_text (dot);
+
+    g_free (dot);
+    dot = hidden;
+  }
   bytes = g_bytes_new_take (dot, strlen (dot));
   set_response (msg, "text/vnd.graphviz", bytes);
   /* Element names may hold any character: the file name keeps safe ones. */
@@ -501,7 +669,8 @@ handle_properties (SoupServer * soup, SoupServerMessage * msg,
     }
     g_string_append (json, "}]}");
     g_free (props);
-    set_message_response (msg, "properties", g_string_free (json, FALSE));
+    set_shown_response (self, msg, "properties", g_string_free (json,
+            FALSE));
   }
   gst_object_unref (element);
 }
@@ -513,8 +682,8 @@ handle_findings (SoupServer * soup, SoupServerMessage * msg,
   PmServer *self = user_data;
 
   if (check_request (self, msg))
-    set_message_response (msg, "findings", g_strdup (self->last_findings ?
-            self->last_findings : "{\"findings\":[]}"));
+    set_shown_response (self, msg, "findings", g_strdup (self->last_findings
+            ? self->last_findings : "{\"findings\":[]}"));
 }
 
 /* GET /api/performance: the last CPU and memory sample (once a second). */
@@ -540,8 +709,8 @@ handle_log (SoupServer * soup, SoupServerMessage * msg, const char *path,
   PmServer *self = user_data;
 
   if (check_request (self, msg))
-    set_message_response (msg, "log", pm_model_log_to_json (self->model, 0,
-            NULL));
+    set_shown_response (self, msg, "log", pm_model_log_to_json (self->model,
+            0, NULL));
 }
 
 /* Runs before the WebSocket handshake; setting a status rejects it. */
@@ -553,11 +722,19 @@ handle_ws_request (SoupServer * soup, SoupServerMessage * msg,
 }
 
 
+/* To a page, secrets hidden unless secrets=show (the server is kept on the
+ * connection). */
 static void
 send_text (SoupWebsocketConnection * conn, const gchar * text)
 {
-  if (soup_websocket_connection_get_state (conn) == SOUP_WEBSOCKET_STATE_OPEN)
-    soup_websocket_connection_send_text (conn, text);
+  PmServer *self = g_object_get_data (G_OBJECT (conn), "pm-server");
+  gchar *out;
+
+  if (soup_websocket_connection_get_state (conn) != SOUP_WEBSOCKET_STATE_OPEN)
+    return;
+  out = shown (self, g_strdup (text));
+  soup_websocket_connection_send_text (conn, out);
+  g_free (out);
 }
 
 static void
@@ -1452,6 +1629,7 @@ handle_ws (SoupServer * soup, SoupServerMessage * msg, const char *path,
   gchar *text;
 
   g_ptr_array_add (self->clients, g_object_ref (conn));
+  g_object_set_data (G_OBJECT (conn), "pm-server", self);
   g_signal_connect (conn, "closed", G_CALLBACK (on_ws_closed), self);
   g_mutex_lock (&self->lock);
   self->had_page = TRUE;
@@ -1670,13 +1848,32 @@ listen (PmServer * self, GError ** error)
   GError *local = NULL;
   GSList *uris;
 
+  GInetAddress *where = NULL;
+
+  if (self->remote) {
+    where = g_inet_address_new_from_string (self->address);
+    if (where == NULL) {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+          "address %s is not an IP address", self->address);
+      return FALSE;
+    }
+  }
   for (; port <= last; port++) {
     g_clear_error (&local);
-    if (soup_server_listen_local (self->soup, port,
-            SOUP_SERVER_LISTEN_IPV4_ONLY, &local))
+    if (where != NULL) {
+      GSocketAddress *at = g_inet_socket_address_new (where, port);
+      gboolean ok = soup_server_listen (self->soup, at, 0, &local);
+
+      g_object_unref (at);
+      if (ok)
+        break;
+    } else if (soup_server_listen_local (self->soup, port,
+            SOUP_SERVER_LISTEN_IPV4_ONLY, &local)) {
       break;
+    }
   }
   if (local != NULL) {
+    g_clear_object (&where);
     g_propagate_error (error, local);
     return FALSE;
   }
@@ -1684,7 +1881,21 @@ listen (PmServer * self, GError ** error)
   uris = soup_server_get_uris (self->soup);
   self->port = g_uri_get_port (uris->data);
   g_slist_free_full (uris, (GDestroyNotify) g_uri_unref);
-  self->url = g_strdup_printf ("http://127.0.0.1:%u/", self->port);
+  if (where == NULL) {
+    self->url = g_strdup_printf ("http://127.0.0.1:%u/", self->port);
+  } else {
+    /* All addresses: the machine's name; one address: that one. */
+    gchar *host = g_inet_address_get_is_any (where) ?
+        g_strdup (g_get_host_name ()) :
+        g_inet_address_get_family (where) == G_SOCKET_FAMILY_IPV6 ?
+        g_strdup_printf ("[%s]", self->address) : g_strdup (self->address);
+
+    self->url = self->token ? g_strdup_printf ("http://%s:%u/?token=%s",
+        host, self->port, self->token) : g_strdup_printf ("http://%s:%u/",
+        host, self->port);
+    g_free (host);
+    g_object_unref (where);
+  }
   return TRUE;
 }
 
@@ -1781,11 +1992,65 @@ quit_loop (gpointer user_data)
   return G_SOURCE_REMOVE;
 }
 
+/* 128 random bits, as hex: from the system's source of secure randomness. */
+static gchar *
+random_token (void)
+{
+  guint8 bytes[16];
+  GString *hex = g_string_new (NULL);
+  guint i;
+
+#ifdef G_OS_WIN32
+  for (i = 0; i < sizeof (bytes); i += 4) {
+    unsigned int r;
+
+    rand_s (&r);
+    memcpy (bytes + i, &r, 4);
+  }
+#else
+  if (getentropy (bytes, sizeof (bytes)) != 0)
+    g_error ("no secure random numbers for the token");
+#endif
+  for (i = 0; i < sizeof (bytes); i++)
+    g_string_append_printf (hex, "%02x", bytes[i]);
+  return g_string_free (hex, FALSE);
+}
+
+static gboolean
+is_loopback (const gchar * address)
+{
+  GInetAddress *a;
+  gboolean loopback;
+
+  if (address == NULL || g_ascii_strcasecmp (address, "localhost") == 0)
+    return TRUE;
+  a = g_inet_address_new_from_string (address);
+  loopback = a != NULL && g_inet_address_get_is_loopback (a);
+  g_clear_object (&a);
+  return loopback;
+}
+
 PmServer *
 pm_server_new (PmModel * model, guint port, const gchar * ui_dir,
     GError ** error)
 {
+  return pm_server_new_full (model, port, ui_dir, NULL, error);
+}
+
+PmServer *
+pm_server_new_full (PmModel * model, guint port, const gchar * ui_dir,
+    const PmAccess * access, GError ** error)
+{
   PmServer *self = g_new0 (PmServer, 1);
+
+  if (access != NULL) {
+    self->remote = !is_loopback (access->address);
+    self->address = self->remote ? g_strdup (access->address) : NULL;
+    if (self->remote && !access->no_token)
+      self->token = access->token && *access->token ?
+          g_strdup (access->token) : random_token ();
+    self->show_secrets = access->show_secrets;
+  }
 
   self->model = model;
   self->monitor = pm_monitor_new (model);
@@ -1841,6 +2106,9 @@ void
 pm_server_free (PmServer * self)
 {
   GSource *source;
+
+  g_free (self->address);
+  g_free (self->token);
 
   pm_server_flush (self, TRUE);
   source = g_idle_source_new ();
@@ -1951,4 +2219,16 @@ const gchar *
 pm_server_get_url (PmServer * self)
 {
   return self->url;
+}
+
+const gchar *
+pm_server_get_token (PmServer * self)
+{
+  return self->token;
+}
+
+gboolean
+pm_server_is_remote (PmServer * self)
+{
+  return self->remote;
 }

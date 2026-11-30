@@ -11,6 +11,25 @@ typedef struct _PmServer PmServer;
 
 PmServer *pm_server_new (PmModel * model, guint port, const gchar * ui_dir,
     GError ** error);
+
+/* Who may connect. address: where to listen (NULL or a loopback address:
+ * this machine only, as pm_server_new). Elsewhere every request needs a
+ * token: token (NULL or "": a random one), or none if no_token.
+ * show_secrets: secrets in the live page as they are (never in
+ * recordings). */
+typedef struct
+{
+  const gchar *address;
+  const gchar *token;
+  gboolean no_token;
+  gboolean show_secrets;
+} PmAccess;
+
+PmServer *pm_server_new_full (PmModel * model, guint port,
+    const gchar * ui_dir, const PmAccess * access, GError ** error);
+/* Beyond this machine: the token every request needs (NULL: none). */
+const gchar *pm_server_get_token (PmServer * server);
+gboolean pm_server_is_remote (PmServer * server);
 void pm_server_free (PmServer * server);
 
 const gchar *pm_server_get_url (PmServer * server);

@@ -3109,6 +3109,9 @@ def check_app_details(browser, good):
                                                     "value": 3}, True),
                                     prop("handle-segment-change", False),
                                     prop("min-latency", -1),
+                                    # Hidden, as recordings keep it.
+                                    prop("uri", "rtsp://(hidden)@cam/1",
+                                         True, default=False),
                                     prop("caps", {"caps": "video/x-raw"},
                                          default=False)]}]}
     open_messages(browser, header, [graph, levels, properties, {
@@ -3157,6 +3160,12 @@ def check_app_details(browser, good):
             f"{name}: {browser.eval(title)!r}"
         assert not browser.eval(f"{details}.includes({json.dumps(text)})"), \
             f"{text!r} shown on the page"
+    # A hidden value says how to see it.
+    hidden = ("[...document.querySelectorAll('#details .props tr')].find("
+              "r => r.children[1]?.textContent === 'uri')"
+              "?.children[2].dataset.tip ?? ''")
+    assert browser.wait(f"({hidden}).includes('secrets=show')"), \
+        f"hidden value: {browser.eval(hidden)!r}"
     assert_no_value_titles(browser)
     # caps have no known default: not called one.
     assert browser.eval(f"!/caps\\s+video\\/x-raw \\(default\\)/"

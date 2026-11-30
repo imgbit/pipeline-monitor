@@ -1026,13 +1026,14 @@ get_size_option (const GstStructure * s, const gchar * name, guint64 def)
  * GST_TRACERS="pipeline-monitor(port=9000,ui-dir=web,log=false)". */
 static guint
 parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
-    PmRecordOptions * record)
+    PmRecordOptions * record, PmAccess * access)
 {
   gchar *params = NULL, *desc;
   GstStructure *s;
   gint port = DEFAULT_PORT;
 
   *ui_dir = NULL;
+  memset (access, 0, sizeof (*access));
   record->dir = NULL;
   record->file_max = PM_RECORD_FILE_MAX;
   record->total_max = PM_RECORD_TOTAL_MAX;
@@ -1063,6 +1064,13 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
     record->total_max = get_size_option (s, "record-total-max",
         PM_RECORD_TOTAL_MAX);
     record->record = get_bool_option (s, "record", FALSE);
+    /* Beyond this machine: address=0.0.0.0 (a token is then needed:
+     * token=... or a random one; token=none for none). */
+    access->address = g_strdup (gst_structure_get_string (s, "address"));
+    access->token = g_strdup (gst_structure_get_string (s, "token"));
+    access->no_token = g_strcmp0 (access->token, "none") == 0;
+    access->show_secrets = g_strcmp0 (gst_structure_get_string (s,
+            "secrets"), "show") == 0;
     gst_structure_free (s);
   }
   g_free (desc);
@@ -1086,6 +1094,7 @@ flush_at_exit (void)
 static void
 gst_pipeline_monitor_tracer_constructed (GObject * object)
 {
+  PmAccess access;
   GstPipelineMonitorTracer *self = GST_PIPELINE_MONITOR_TRACER (object);
   GError *error = NULL;
   PmRecordOptions record;
@@ -1097,7 +1106,7 @@ gst_pipeline_monitor_tracer_constructed (GObject * object)
 
   self->log = TRUE;
   self->flow = TRUE;
-  port = parse_options (self, &ui_dir, &record);
+  port = parse_options (self, &ui_dir, &record, &access);
   pm_model_set_log_enabled (self->model, self->log);
   if (self->flow) {
     GstTracer *tracer = GST_TRACER (self);
@@ -1116,8 +1125,11 @@ gst_pipeline_monitor_tracer_constructed (GObject * object)
   if (ui_dir != NULL && !g_file_test (ui_dir, G_FILE_TEST_IS_DIR))
     g_printerr ("pipeline-monitor: ui-dir '%s' is not a folder, the page "
         "will not load\n", ui_dir);
-  self->server = pm_server_new (self->model, port, ui_dir, &error);
+  self->server = pm_server_new_full (self->model, port, ui_dir, &access,
+      &error);
   g_free (ui_dir);
+  g_free ((gchar *) access.address);
+  g_free ((gchar *) access.token);
   if (self->server == NULL) {
     g_printerr ("pipeline-monitor: cannot start server: %s\n", error->message);
     g_error_free (error);
@@ -1129,6 +1141,13 @@ gst_pipeline_monitor_tracer_constructed (GObject * object)
   pm_model_set_changed_func (self->model,
       (PmModelChangedFunc) pm_server_notify, self->server);
   g_printerr ("pipeline-monitor: %s\n", pm_server_get_url (self->server));
+  if (pm_server_is_remote (self->server)) {
+    if (pm_server_get_token (self->server) == NULL)
+      g_printerr ("pipeline-monitor: no token: anyone who can reach this "
+          "machine can see and control the page\n");
+    g_printerr ("pipeline-monitor: not encrypted: on a network you do not "
+        "trust, use an SSH tunnel or a VPN\n");
+  }
 
   g_mutex_lock (&exiting_lock);
   exiting_server = self->server;

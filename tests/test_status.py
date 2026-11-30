@@ -28,8 +28,8 @@ def status(tool, *args):
             r.stderr.decode("utf-8").replace("\r\n", "\n"))
 
 
-def start(serve, pipeline):
-    env = dict(os.environ, GST_TRACERS="pipeline-monitor(port=0)")
+def start(serve, pipeline, options=""):
+    env = dict(os.environ, GST_TRACERS=f"pipeline-monitor(port=0{options})")
     proc = subprocess.Popen([serve, pipeline], env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                             text=True)
@@ -708,6 +708,27 @@ def follow_ends(tool):
         server.shutdown()
 
 
+# A program on another machine: refused without its token, with what to
+# do; the printed link (with ?token=) works for every request.
+def remote(serve, tool):
+    proc, url = start(serve, "videotestsrc is-live=true ! queue name=q ! "
+                      "fakesink sync=true", ",address=0.0.0.0,token=t0ken")
+    try:
+        check(url.endswith("/?token=t0ken"), "the link has the token", url)
+        port = re.search(r":(\d+)/", url).group(1)
+        local = f"http://127.0.0.1:{port}/"
+        code, _, err = status(tool, "--url", local)
+        check(code == 3 and "needs its token" in err,
+              f"refused without the token ({code})", err)
+        code, out, err = status(tool, "--url", local + "?token=t0ken",
+                                "--element", "q", "--for", "1")
+        check(code == 0 and "Queue (queue)" in out and "followed for" in out,
+              f"the link works, also over the WebSocket ({err})", out)
+    finally:
+        proc.terminate()
+        proc.wait()
+
+
 # --watch prints again every second until stopped.
 def watch(serve, tool):
     proc, url = start(serve, "videotestsrc is-live=true ! fakesink")
@@ -733,6 +754,7 @@ def main():
     follow_ends(tool)
     live(serve, tool)
     pads(serve, tool)
+    remote(serve, tool)
     watch(serve, tool)
     print("status: all checks passed")
 

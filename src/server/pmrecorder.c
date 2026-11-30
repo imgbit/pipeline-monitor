@@ -95,7 +95,7 @@ pm_recorder_default_dir (void)
 static gboolean
 secret_name (const gchar * name)
 {
-  static const gchar *words[] = { "password", "passwd", "passphrase",
+  static const gchar *words[] = { "password", "passwd", "passphrase", "pw",
     "secret", "token", "credential", "credentials", "auth", NULL
   };
   gchar **parts = g_strsplit_set (name, "-_", -1);
@@ -181,6 +181,46 @@ hide_in (JsonNode * node)
     changed = TRUE;
   }
   return changed;
+}
+
+static gboolean
+hide_property_line (const GMatchInfo * info, GString * out, gpointer data)
+{
+  gchar *name = g_match_info_fetch (info, 1);
+  gchar *all = g_match_info_fetch (info, 0);
+
+  if (secret_name (name))
+    g_string_append_printf (out, "%s=\\\"(hidden)\\\"", name);
+  else
+    g_string_append (out, all);
+  g_free (all);
+  g_free (name);
+  return FALSE;
+}
+
+/* Text that is not JSON (GStreamer's .dot: one property per line, as
+ * name=value): passwords in URIs and the values of secret properties
+ * replaced by "(hidden)". */
+gchar *
+pm_recorder_hide_secrets_text (const gchar * text)
+{
+  static GRegex *property;
+  gchar *logins, *hidden;
+
+  if (g_once_init_enter (&property)) {
+    GRegex *r = g_regex_new ("^([A-Za-z][A-Za-z0-9_-]*)=(.*)$",
+        G_REGEX_MULTILINE | G_REGEX_RAW, 0, NULL);
+
+    g_once_init_leave (&property, r);
+  }
+  logins = g_regex_replace (uri_login (), text, -1, 0, "\\1(hidden)@", 0,
+      NULL);
+  if (logins == NULL)
+    return g_strdup (text);
+  hidden = g_regex_replace_eval (property, logins, -1, 0, 0,
+      hide_property_line, NULL, NULL);
+  g_free (logins);
+  return hidden != NULL ? hidden : g_strdup (text);
 }
 
 /* The message (JSON text) with passwords in URIs and the values of

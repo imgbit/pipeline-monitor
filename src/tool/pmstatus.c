@@ -359,12 +359,33 @@ session_get (void)
   return session;
 }
 
+/* The token of a program on another machine (from --url ...?token=),
+ * sent with every request; NULL for none. */
+static gchar *token;
+/* A program answered "forbidden": it wants a token (or another one). */
+static gboolean refused;
+
+static SoupMessage *
+request (const gchar * url)
+{
+  SoupMessage *msg = soup_message_new ("GET", url);
+
+  if (msg != NULL && token != NULL) {
+    gchar *bearer = g_strconcat ("Bearer ", token, NULL);
+
+    soup_message_headers_replace (soup_message_get_request_headers (msg),
+        "Authorization", bearer);
+    g_free (bearer);
+  }
+  return msg;
+}
+
 /* GET base + path as JSON, or NULL (404, refused, not JSON). */
 static JsonNode *
 fetch (const gchar * base, const gchar * path)
 {
   gchar *url = g_strconcat (base, path, NULL);
-  SoupMessage *msg = soup_message_new ("GET", url);
+  SoupMessage *msg = request (url);
   GBytes *body = NULL;
   JsonNode *node = NULL;
 
@@ -372,6 +393,8 @@ fetch (const gchar * base, const gchar * path)
   if (msg == NULL)
     return NULL;
   body = soup_session_send_and_read (session_get (), msg, NULL, NULL);
+  if (soup_message_get_status (msg) == SOUP_STATUS_FORBIDDEN)
+    refused = TRUE;
   if (body != NULL && soup_message_get_status (msg) == SOUP_STATUS_OK) {
     gsize size;
     const gchar *data = g_bytes_get_data (body, &size);
@@ -531,7 +554,7 @@ follow (GPtrArray * programs, gint64 window_ms, Tick tick, gpointer data)
     Status *s = g_ptr_array_index (programs, i);
     gchar *url = g_strconcat (g_str_has_prefix (s->source, "https") ? "wss" :
         "ws", strchr (s->source, ':'), "ws", NULL);
-    SoupMessage *msg = soup_message_new ("GET", url);
+    SoupMessage *msg = request (url);
     Connecting *c;
 
     g_free (url);
@@ -2315,9 +2338,21 @@ find_programs (const gchar * url)
   gint port;
 
   if (url) {
-    gchar *base = g_str_has_suffix (url, "/") ? g_strdup (url) :
-        g_strconcat (url, "/", NULL);
-    Status *s = read_program (base);
+    /* http://host:port/?token=...: the address, and the token kept for
+     * every request. */
+    gchar *plain = g_strdup (url), *mark = strstr (plain, "?token=");
+    gchar *base;
+    Status *s;
+
+    if (mark != NULL) {
+      g_free (token);
+      token = g_strdup (mark + strlen ("?token="));
+      *mark = '\0';
+    }
+    base = g_str_has_suffix (plain, "/") ? g_strdup (plain) :
+        g_strconcat (plain, "/", NULL);
+    g_free (plain);
+    s = read_program (base);
 
     if (s)
       g_ptr_array_add (found, s);
@@ -2365,7 +2400,10 @@ show_programs (Options * o)
   guint i;
 
   if (programs->len == 0) {
-    if (o->url)
+    if (o->url && refused)
+      g_printerr ("pipeline-monitor: the program at %s needs its token: give "
+          "the address it printed, with ?token=...\n", o->url);
+    else if (o->url)
       g_printerr ("pipeline-monitor: no program with the tracer answers at "
           "%s\n", o->url);
     else
