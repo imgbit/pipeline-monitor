@@ -447,8 +447,9 @@ def details(tool, folder):
 
 # A program that answers like the tracer, sending these messages over its
 # WebSocket ((seconds after connecting, message) pairs); over HTTP the first
-# of each type. Returns (server, url).
-def fake_program(script):
+# of each type. With ends (seconds), the program says bye and closes then.
+# Returns (server, url).
+def fake_program(script, ends=None):
     def handler_class():
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -488,6 +489,18 @@ def fake_program(script):
                         self.wfile.flush()
                     except OSError:
                         return
+                if ends is not None:
+                    time.sleep(max(0, start + ends - time.time()))
+                    data = json.dumps({"type": "bye", "protocol": 1,
+                                       "time": 0}).encode()
+                    try:
+                        self.wfile.write(bytes([0x81, len(data)]) + data +
+                                         bytes([0x88, 0]))
+                        self.wfile.flush()
+                    except OSError:
+                        pass
+                    self.close_connection = True
+                    return
                 # Open until the client goes.
                 self.connection.settimeout(30)
                 try:
@@ -613,6 +626,88 @@ def follow(tool):
     check(code == 2 and "--for takes a time" in err, "--for 0 exits 2", err)
 
 
+# The rarer values: sinks not synced, pulling or not measured yet, the
+# settings that shift a sink's time, QoS without a processed count, an SRT
+# listener's callers, and a program that ends while followed.
+def follow_ends(tool):
+    now = int(time.time() * 1e6)
+
+    def msg(kind, **fields):
+        return {"type": kind, "protocol": 1, "time": now, **fields}
+
+    def element(eid, name, factory, pads=()):
+        return {"id": eid, "name": name, "path": f"p/{name}",
+                "factory": factory, "type": "GstElement", "state": "PLAYING",
+                "pads": list(pads), "children": []}
+    pad = {"id": 30, "name": "sink", "path": "p/out:sink",
+           "direction": "sink", "presence": "always", "mode": "push"}
+    graph = msg("graph", links=[], pipelines=[{
+        "id": 1, "name": "p", "path": "p", "factory": None,
+        "type": "GstPipeline", "state": "PLAYING", "pads": [], "children": [
+            element(2, "out", "fakesink", [pad]),
+            element(3, "free", "fakesink"), element(4, "pulled", "fakesink"),
+            element(5, "waiting", "fakesink"), element(6, "conv",
+                                                       "videoconvert"),
+            element(7, "in", "srtsrc")]}])
+
+    def sink(eid, name, **fields):
+        return {"element": eid, "path": f"p/{name}", "pulls": False,
+                "sync": True, "ts_offset": 0, "render_delay": 0,
+                "max_lateness": -1, "margin": None, "rendered": 10,
+                "dropped": 0, **fields}
+
+    def link(packets):
+        return {"packets": packets, "lost": 2, "retransmitted": 2,
+                "dropped": 0, "rtt_ms": 12.5, "rate_mbps": 2.4,
+                "latency_ms": 125}
+    levels = msg("levels", queues=[], pipelines=[], sinks=[
+        sink(2, "out", ts_offset=300000000, render_delay=5000000,
+             max_lateness=20000000, margin={"avg": 40000000,
+                                            "min": 30000000, "buffers": 30,
+                                            "late": 0}),
+        sink(3, "free", sync=False, dropped=5),
+        sink(4, "pulled", pulls=True), sink(5, "waiting")],
+        qos=[{"element": 6, "path": "p/conv", "processed": None,
+              "dropped": 7}],
+        transport=[{"element": 7, "path": "p/in", "kind": "srt-receive",
+                    "links": [link(9000), link(800)]}])
+    pads = {**msg("pads", pads=[{"pad": 30, "pad_path": "p/out:sink",
+                                 "element": 2}]), "time": now + 200000}
+    script = [(0, msg("hello", version="0.15.0", gstreamer="1.28.0",
+                      program="fake", pid=8)),
+              (0, graph), (0, msg("log", entries=[])), (0, levels),
+              (0.2, pads)]
+    server, url = fake_program(script, ends=2.5)
+    try:
+        code, out, err = status(tool, "--url", url, "--for", "5")
+        for text in ("followed for", "until the program ended",
+                     "out 40 ms early", "free not timed (sync off), "
+                     "dropped 5", "pulled not timed (pulls its data)",
+                     "waiting not measured"):
+            check(text in out, f"--for until the end has {text!r}", out)
+        code, out, _ = status(tool, "--url", url, "--element", "out")
+        for text in ("ts-offset 300 ms: shown that much later",
+                     "render-delay 5 ms",
+                     "max-lateness 20 ms: drops buffers later than this"):
+            check(text in out, f"--element out has {text!r}", out)
+        for name, text in (("free", "not timed: sync is off"),
+                           ("pulled", "not timed: it pulls its data"),
+                           ("waiting", "not measured yet"),
+                           ("conv", "QoS: dropped 7 buffers\n"),
+                           ("in", "SRT, receiving:\n  packets 9000 · lost "
+                            "2 · retransmitted 2 · dropped 0 · RTT 12.5 ms · "
+                            "2.4 Mbit/s · latency 125 ms\n  packets 800")):
+            code, out, _ = status(tool, "--url", url, "--element", name)
+            check(text in out, f"--element {name} has {text!r}", out)
+        # --pad until the program ends: each second, then exit 3.
+        code, out, err = status(tool, "--url", url, "--pad", "out:sink")
+        check(code == 3 and "the program ended" in err and
+              "p/out:sink, the last second (until Ctrl+C)" in out,
+              f"--pad until the program ends ({code}, {err})", out)
+    finally:
+        server.shutdown()
+
+
 # --watch prints again every second until stopped.
 def watch(serve, tool):
     proc, url = start(serve, "videotestsrc is-live=true ! fakesink")
@@ -635,6 +730,7 @@ def main():
         recording(tool, folder)
         details(tool, folder)
     follow(tool)
+    follow_ends(tool)
     live(serve, tool)
     pads(serve, tool)
     watch(serve, tool)
