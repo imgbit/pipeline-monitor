@@ -431,6 +431,8 @@ export class GraphView {
     this.edgePaths = new Map();
     const bins = el("g");
     const edges = el("g");
+    // A bin's pads above the links: a link's band would cover them.
+    const binPads = el("g");
     const nodes = el("g");
     const labels = el("g");
 
@@ -441,15 +443,15 @@ export class GraphView {
       walk(child, (node) => {
         const meta = info.nodes.get(node.id);
         if (meta.kind === "bin")
-          this.drawBin(bins, node, meta, info, view);
+          this.drawBin(bins, binPads, node, meta, info, view);
         else
           this.drawNode(nodes, node, meta, info, view);
       });
 
     this.levelLayer = el("g", { class: "levels" });
     this.latencyLayer = el("g");
-    this.viewport.replaceChildren(bins, edges, nodes, labels, this.levelLayer,
-      this.latencyLayer);
+    this.viewport.replaceChildren(bins, edges, binPads, nodes, labels,
+      this.levelLayer, this.latencyLayer);
     this.bounds = { width: layout.width, height: layout.height };
     if (this.problems)
       this.setProblems(this.problems.pads, this.problems.elements);
@@ -519,13 +521,14 @@ export class GraphView {
       badge.muted && "muted"].filter(Boolean).join(", "));
   }
 
-  drawBin(parent, node, meta, info, view) {
+  drawBin(parent, padLayer, node, meta, info, view) {
     const g = this.nodeGroup(parent, node, meta, view, "bin");
     this.drawHeader(g, node, meta.element, meta.element.factory ||
       meta.element.type);
     this.drawToggle(g, node, meta.path, true);
     this.drawBadge(g, node, view.badges.get(meta.element.id), true);
-    this.drawPorts(g, node, info, view);
+    this.drawPorts(el("g", { class: "bin-pads" }, padLayer), node, info,
+      view);
   }
 
   drawNode(parent, node, meta, info, view) {

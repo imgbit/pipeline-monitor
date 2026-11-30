@@ -682,6 +682,7 @@ def check(browser, url):
     check_levels(browser)
     check_properties(browser)
     check_element_pins(browser)
+    check_bin_pads(browser)
     check_latency(browser)
     # The test pipeline is healthy.
     assert browser.wait("!document.querySelector('#problems-counter .count')"
@@ -1051,6 +1052,22 @@ def rendered_seen(browser):
                     for p in e.get("properties", []) if p["name"] == "stats"]
         seen.append((message["time"], rendered))
     return seen
+
+
+# A bin's pads are drawn above the links: none is covered by a link's
+# clickable band, so each can be pinned.
+def check_bin_pads(browser):
+    pads = ("document.querySelectorAll('#graph .bin [data-port], "
+            "#graph .bin-pads [data-port]')")
+    covered = browser.eval(
+        f"[...{pads}]"
+        ".filter(p => { const r = p.getBoundingClientRect(); "
+        "const e = document.elementFromPoint(r.x + r.width / 2, "
+        "r.y + r.height / 2); return e && e.closest('#graph') && "
+        "e.closest('[data-port]') !== p; }).map(p => p.dataset.port)")
+    count = browser.eval(f"{pads}.length")
+    assert count > 0, "no bin pads drawn"
+    assert covered == [], f"bin pads covered: {covered}"
 
 
 def check_element_pins(browser):

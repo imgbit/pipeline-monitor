@@ -318,7 +318,7 @@ main {
 
 .node .name { font-weight: 600; font-size: 13px; fill: var(--fg); }
 .node .factory { font-size: 11px; fill: var(--muted); }
-.node .padlabel { font-size: 11px; fill: var(--muted); }
+.node .padlabel, .bin-pads .padlabel { font-size: 11px; fill: var(--muted); }
 
 .node .dot { fill: var(--ready); }
 .node.PLAYING .dot { fill: var(--playing); }
