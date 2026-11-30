@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Łukasz Huńczak */
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "pmaudio.h"
+#include "pmjson.h"
 
 #include <math.h>
 #include <string.h>
@@ -298,3 +299,201 @@ pm_audio_meter_take (PmAudioMeter * meter, GstClockTime now,
   }
   return TRUE;
 }
+
+/* As a media kind of the pad monitor: "audio" messages. */
+
+typedef struct
+{
+  guint n;
+  PmAudioSum sums[];
+} PmAudioMeasured;
+
+static gpointer
+audio_setup (GstCaps * caps, gchar ** reason)
+{
+  return pm_audio_meter_new (caps, reason);
+}
+
+static void
+audio_free (gpointer state)
+{
+  pm_audio_meter_free (state);
+}
+
+/* The sums of each buffer (of a list too); NULL if none could be read. */
+static gpointer
+audio_measure (gpointer state, GstBuffer * buffer, GstBufferList * list,
+    GstClockTime arrival)
+{
+  PmAudioMeter *meter = state;
+  guint n = list ? gst_buffer_list_length (list) : 1, i;
+  PmAudioMeasured *m = g_malloc0 (sizeof (PmAudioMeasured) +
+      sizeof (PmAudioSum) * n * PM_AUDIO_SHOWN);
+  gboolean measured = FALSE;
+
+  m->n = n;
+  for (i = 0; i < n; i++)
+    measured |= pm_audio_measure (&meter->info, meter->shown,
+        list ? gst_buffer_list_get (list, i) : buffer,
+        m->sums + i * PM_AUDIO_SHOWN);
+  if (!measured)
+    g_clear_pointer (&m, g_free);
+  return m;
+}
+
+static gpointer
+audio_add (gpointer state, gpointer measured)
+{
+  PmAudioMeasured *m = measured;
+  guint i;
+
+  for (i = 0; i < m->n; i++)
+    pm_audio_meter_add (state, m->sums + i * PM_AUDIO_SHOWN);
+  return m;
+}
+
+/* A window's levels, of the channels shown. */
+typedef struct
+{
+  guint shown;
+  PmAudioLevel levels[PM_AUDIO_SHOWN];
+} PmAudioTaken;
+
+static gpointer
+audio_take (gpointer state, GstClockTime now)
+{
+  PmAudioTaken *t = g_new0 (PmAudioTaken, 1);
+
+  t->shown = ((PmAudioMeter *) state)->shown;
+  if (!pm_audio_meter_take (state, now, t->levels))
+    g_clear_pointer (&t, g_free);
+  return t;
+}
+
+static const gchar *
+channel_label (GstAudioChannelPosition position, guint index, gchar * buf)
+{
+  static const struct
+  {
+    GstAudioChannelPosition position;
+    const gchar *label;
+  } labels[] = {
+    {GST_AUDIO_CHANNEL_POSITION_MONO, "mono"},
+    {GST_AUDIO_CHANNEL_POSITION_FRONT_LEFT, "FL"},
+    {GST_AUDIO_CHANNEL_POSITION_FRONT_RIGHT, "FR"},
+    {GST_AUDIO_CHANNEL_POSITION_FRONT_CENTER, "C"},
+    {GST_AUDIO_CHANNEL_POSITION_LFE1, "LFE"},
+    {GST_AUDIO_CHANNEL_POSITION_LFE2, "LFE2"},
+    {GST_AUDIO_CHANNEL_POSITION_REAR_LEFT, "RL"},
+    {GST_AUDIO_CHANNEL_POSITION_REAR_RIGHT, "RR"},
+    {GST_AUDIO_CHANNEL_POSITION_REAR_CENTER, "RC"},
+    {GST_AUDIO_CHANNEL_POSITION_SIDE_LEFT, "SL"},
+    {GST_AUDIO_CHANNEL_POSITION_SIDE_RIGHT, "SR"},
+    {GST_AUDIO_CHANNEL_POSITION_FRONT_LEFT_OF_CENTER, "FLC"},
+    {GST_AUDIO_CHANNEL_POSITION_FRONT_RIGHT_OF_CENTER, "FRC"},
+    {GST_AUDIO_CHANNEL_POSITION_TOP_FRONT_LEFT, "TFL"},
+    {GST_AUDIO_CHANNEL_POSITION_TOP_FRONT_RIGHT, "TFR"},
+    {GST_AUDIO_CHANNEL_POSITION_TOP_FRONT_CENTER, "TFC"},
+    {GST_AUDIO_CHANNEL_POSITION_TOP_CENTER, "TC"},
+    {GST_AUDIO_CHANNEL_POSITION_TOP_REAR_LEFT, "TRL"},
+    {GST_AUDIO_CHANNEL_POSITION_TOP_REAR_RIGHT, "TRR"},
+    {GST_AUDIO_CHANNEL_POSITION_TOP_SIDE_LEFT, "TSL"},
+    {GST_AUDIO_CHANNEL_POSITION_TOP_SIDE_RIGHT, "TSR"},
+    {GST_AUDIO_CHANNEL_POSITION_TOP_REAR_CENTER, "TRC"},
+    {GST_AUDIO_CHANNEL_POSITION_WIDE_LEFT, "WL"},
+    {GST_AUDIO_CHANNEL_POSITION_WIDE_RIGHT, "WR"},
+    {GST_AUDIO_CHANNEL_POSITION_SURROUND_LEFT, "SuL"},
+    {GST_AUDIO_CHANNEL_POSITION_SURROUND_RIGHT, "SuR"},
+  };
+
+  for (guint i = 0; i < G_N_ELEMENTS (labels); i++)
+    if (labels[i].position == position)
+      return labels[i].label;
+  g_snprintf (buf, 16, "%u", index + 1);
+  return buf;
+}
+
+static gchar *
+audio_describe (gpointer state)
+{
+  PmAudioMeter *meter = state;
+  const GstAudioInfo *info = &meter->info;
+  GString *json = g_string_new (NULL);
+  gchar buf[16];
+  guint c;
+
+  pm_json_append_member_string (json, "format",
+      gst_audio_format_to_string (GST_AUDIO_INFO_FORMAT (info)));
+  pm_json_append_value (json, "rate", GST_AUDIO_INFO_RATE (info));
+  pm_json_append_value (json, "channels", GST_AUDIO_INFO_CHANNELS (info));
+  g_string_append_printf (json, "\"interleaved\":%s,",
+      GST_AUDIO_INFO_LAYOUT (info) == GST_AUDIO_LAYOUT_INTERLEAVED ?
+      "true" : "false");
+  g_string_append (json, "\"positions\":[");
+  for (c = 0; c < (guint) GST_AUDIO_INFO_CHANNELS (info); c++) {
+    if (c > 0)
+      g_string_append_c (json, ',');
+    pm_json_append_string (json, GST_AUDIO_INFO_IS_UNPOSITIONED (info) ?
+        (g_snprintf (buf, sizeof (buf), "%u", c + 1), buf) :
+        channel_label (info->position[c], c, buf));
+  }
+  g_string_append (json, "],");
+  pm_json_append_value (json, "shown", meter->shown);
+  return g_string_free (json, FALSE);
+}
+
+static void
+append_db (GString * json, gdouble db)
+{
+  if (isfinite (db))
+    g_string_append_printf (json, "%.2f", db);
+  else
+    g_string_append (json, "null");
+}
+
+static void
+audio_write (GString * json, gpointer taken, GstClockTime now)
+{
+  const PmAudioTaken *t = taken;
+  guint c;
+
+  if (t == NULL) {
+    g_string_append (json, "\"levels\":null,");
+    return;
+  }
+  /* One window per value; a recording may hold several. */
+  g_string_append (json, "\"levels\":[");
+  for (c = 0; c < t->shown; c++) {
+    const PmAudioLevel *l = &t->levels[c];
+
+    g_string_append (json, c ? ",{\"peak\":[" : "{\"peak\":[");
+    append_db (json, l->peak_db);
+    g_string_append (json, "],\"rms\":[");
+    append_db (json, l->rms_db);
+    g_string_append (json, "],");
+    pm_json_append_value (json, "clipped", l->clipped);
+    pm_json_append_value (json, "clipped_total", l->clipped_total);
+    if (GST_CLOCK_TIME_IS_VALID (l->silent_since))
+      g_string_append_printf (json, "\"silent_for\":%" G_GUINT64_FORMAT ","
+          "\"digital_silence\":%s}", now - l->silent_since,
+          l->digital_silence ? "true" : "false");
+    else
+      g_string_append (json, "\"silent_for\":null,"
+          "\"digital_silence\":false}");
+  }
+  g_string_append (json, "],");
+}
+
+const PmMediaKind pm_audio_kind = {
+  .name = "audio",
+  .setup = audio_setup,
+  .free = audio_free,
+  .measure = audio_measure,
+  .add = audio_add,
+  .free_measured = g_free,
+  .take = audio_take,
+  .free_taken = g_free,
+  .describe = audio_describe,
+  .write = audio_write,
+  .keep_taken = FALSE,
+};

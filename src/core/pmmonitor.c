@@ -17,6 +17,12 @@
 /* How often the probe reads the element's clock and base time again. */
 #define CLOCK_REFRESH (100 * GST_MSECOND)
 
+/* What a watched pad's media is shown as: one message type each. */
+static const PmMediaKind *const kinds[] = { &pm_audio_kind, &pm_video_kind };
+
+#define N_KINDS 2
+G_STATIC_ASSERT (G_N_ELEMENTS (kinds) == N_KINDS);
+
 /* Counts between two ticks. Times are arrival times at the pad. */
 typedef struct
 {
@@ -72,19 +78,16 @@ struct _PmPadStats
   GstClock *clock;
   GstClockTime base_time;
   GstClockTime refreshed;
-  /* Replaced at CAPS events by the streaming thread, under the lock; the
-   * probe reads it there without the lock (events and buffers of a pad
-   * are not probed at the same time). */
-  PmAudioMeter *audio;
-  gchar *audio_reason;
-  guint audio_seq;
-  /* The same for pictures; the newest picture waits here for the tick. */
-  PmVideoThumb *video;
-  gchar *video_reason;
-  guint video_seq;
-  GstClockTime picture_at;
-  PmPicture *picture;
-  guint picture_seq;
+  /* Each kind's state, or the reason there is none: replaced at CAPS
+   * events by the streaming thread, under the lock; the probe reads it
+   * there without the lock (events and buffers of a pad are not probed at
+   * the same time). */
+  struct
+  {
+    gpointer state;
+    gchar *reason;
+    guint seq;
+  } media[N_KINDS];
 };
 
 typedef struct _PmEntry PmEntry;
@@ -100,23 +103,18 @@ struct _PmEntry
   GHashTable *clients;
   PmSlot window[HISTORY_SLOTS];
   guint64 ticks;
-  /* Copied from the stats at each audio tick, for the messages. */
-  guint audio_seq;
-  gboolean audio_metered;
-  GstAudioInfo audio_info;
-  guint audio_shown;
-  gchar *audio_reason;
-  PmAudioLevel audio_levels[PM_AUDIO_SHOWN];
-  /* What this round sends: new levels, and the format or the reason
-   * (again) after a change or a new client. */
-  gboolean audio_fresh, audio_announce, new_client;
-  guint video_seq;
-  gboolean video_shown;
-  GstVideoInfo video_info;
-  gchar *video_reason;
-  guint picture_seq;
-  PmPicture *picture;
-  gboolean video_fresh, video_announce;
+  /* Copied from the stats at each media tick, for the messages: each
+   * kind's format (or the reason there is none) and its newest data; what
+   * this round sends: new data, and the format or reason (again) after a
+   * change or a new client. */
+  struct
+  {
+    guint seq;
+    gboolean shown, fresh, announce;
+    gchar *reason, *format;
+    gpointer taken;
+  } media[N_KINDS];
+  gboolean new_client;
 };
 
 struct _PmMonitor
@@ -132,11 +130,11 @@ stats_unref (PmPadStats * stats)
   if (!g_atomic_int_dec_and_test (&stats->ref))
     return;
   gst_clear_object (&stats->clock);
-  pm_audio_meter_free (stats->audio);
-  g_free (stats->audio_reason);
-  pm_video_thumb_free (stats->video);
-  g_free (stats->video_reason);
-  pm_picture_free (stats->picture);
+  for (guint k = 0; k < N_KINDS; k++) {
+    if (stats->media[k].state)
+      kinds[k]->free (stats->media[k].state);
+    g_free (stats->media[k].reason);
+  }
   g_mutex_clear (&stats->lock);
   g_free (stats);
 }
@@ -248,39 +246,24 @@ count_event (PmPadStats * stats, GstEvent * event)
 static void
 set_media (PmPadStats * stats, GstCaps * caps)
 {
-  gchar *audio_reason, *video_reason;
-  PmAudioMeter *meter = pm_audio_meter_new (caps, &audio_reason), *old;
-  PmVideoThumb *thumb = pm_video_thumb_new (caps, &video_reason), *old_thumb;
-  PmPicture *old_picture;
+  gpointer state[N_KINDS], old[N_KINDS];
+  gchar *reason[N_KINDS];
+  guint k;
 
+  for (k = 0; k < N_KINDS; k++)
+    state[k] = kinds[k]->setup (caps, &reason[k]);
   g_mutex_lock (&stats->lock);
-  old = stats->audio;
-  stats->audio = meter;
-  g_free (stats->audio_reason);
-  stats->audio_reason = audio_reason;
-  stats->audio_seq++;
-  old_thumb = stats->video;
-  stats->video = thumb;
-  g_free (stats->video_reason);
-  stats->video_reason = video_reason;
-  stats->video_seq++;
-  old_picture = stats->picture;
-  stats->picture = NULL;
-  stats->picture_at = GST_CLOCK_TIME_NONE;
+  for (k = 0; k < N_KINDS; k++) {
+    old[k] = stats->media[k].state;
+    stats->media[k].state = state[k];
+    g_free (stats->media[k].reason);
+    stats->media[k].reason = reason[k];
+    stats->media[k].seq++;
+  }
   g_mutex_unlock (&stats->lock);
-  pm_audio_meter_free (old);
-  pm_video_thumb_free (old_thumb);
-  pm_picture_free (old_picture);
-}
-
-/* The levels of a buffer, measured before taking the lock. */
-static gboolean
-measure_audio (PmPadStats * stats, GstBuffer * buffer, PmAudioSum * sums)
-{
-  if (stats->audio == NULL)
-    return FALSE;
-  return pm_audio_measure (pm_audio_meter_info (stats->audio),
-      pm_audio_meter_shown (stats->audio), buffer, sums);
+  for (k = 0; k < N_KINDS; k++)
+    if (old[k])
+      kinds[k]->free (old[k]);
 }
 
 /* Runs on the streaming thread for every buffer: keep it short. */
@@ -289,10 +272,9 @@ on_probe (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
 {
   PmPadStats *stats = user_data;
   GstClockTime arrival;
-  PmAudioSum audio[PM_AUDIO_SHOWN], *audio_list = NULL;
-  guint audio_buffers = 0;
-  gboolean measured = FALSE;
-  PmPicture *picture = NULL, *old_picture = NULL;
+  gpointer measured[N_KINDS] = { NULL, }, done[N_KINDS] = { NULL, };
+  GstBufferList *list = NULL;
+  guint k;
 
   if (info->type & GST_PAD_PROBE_TYPE_EVENT_BOTH) {
     GstEvent *event = GST_PAD_PROBE_INFO_EVENT (info);
@@ -310,53 +292,18 @@ on_probe (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
   }
 
   arrival = gst_util_get_timestamp ();
-  /* At most one picture per PM_VIDEO_EVERY, of the newest buffer. */
-  if (stats->video != NULL && (!GST_CLOCK_TIME_IS_VALID (stats->picture_at)
-          || arrival - stats->picture_at >= PM_VIDEO_EVERY)) {
-    GstBuffer *buffer = NULL;
-
-    if (info->type & GST_PAD_PROBE_TYPE_BUFFER_LIST) {
-      GstBufferList *list = GST_PAD_PROBE_INFO_BUFFER_LIST (info);
-      guint n = gst_buffer_list_length (list);
-
-      if (n > 0)
-        buffer = gst_buffer_list_get (list, n - 1);
-    } else {
-      buffer = GST_PAD_PROBE_INFO_BUFFER (info);
-    }
-    if (buffer != NULL) {
-      picture = pm_video_thumb_take (stats->video, buffer, arrival);
-      stats->picture_at = arrival;
-    }
-  }
-  if (stats->audio != NULL) {
-    if (info->type & GST_PAD_PROBE_TYPE_BUFFER_LIST) {
-      GstBufferList *list = GST_PAD_PROBE_INFO_BUFFER_LIST (info);
-      guint n = gst_buffer_list_length (list);
-
-      audio_list = g_new0 (PmAudioSum, (gsize) n * PM_AUDIO_SHOWN);
-      for (guint i = 0; i < n; i++)
-        measured |= measure_audio (stats, gst_buffer_list_get (list, i),
-            audio_list + i * PM_AUDIO_SHOWN);
-      audio_buffers = n;
-    } else {
-      measured = measure_audio (stats, GST_PAD_PROBE_INFO_BUFFER (info),
-          audio);
-      audio_buffers = 1;
-    }
-  }
+  if (info->type & GST_PAD_PROBE_TYPE_BUFFER_LIST)
+    list = GST_PAD_PROBE_INFO_BUFFER_LIST (info);
+  /* Measured without the lock: a picture can take a while. */
+  for (k = 0; k < N_KINDS; k++)
+    if (stats->media[k].state)
+      measured[k] = kinds[k]->measure (stats->media[k].state,
+          list ? NULL : GST_PAD_PROBE_INFO_BUFFER (info), list, arrival);
 
   g_mutex_lock (&stats->lock);
-  if (picture != NULL) {
-    old_picture = stats->picture;
-    stats->picture = picture;
-    stats->picture_seq++;
-  }
-  if (measured) {
-    for (guint i = 0; i < audio_buffers; i++)
-      pm_audio_meter_add (stats->audio,
-          audio_list ? audio_list + i * PM_AUDIO_SHOWN : audio);
-  }
+  for (k = 0; k < N_KINDS; k++)
+    if (measured[k])
+      done[k] = kinds[k]->add (stats->media[k].state, measured[k]);
   stats->values.arrival = arrival;
   if (!GST_CLOCK_TIME_IS_VALID (stats->refreshed) ||
       arrival - stats->refreshed >= CLOCK_REFRESH)
@@ -379,8 +326,9 @@ on_probe (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
     set_last (stats, buffer);
   }
   g_mutex_unlock (&stats->lock);
-  g_free (audio_list);
-  pm_picture_free (old_picture);
+  for (k = 0; k < N_KINDS; k++)
+    if (done[k])
+      kinds[k]->free_measured (done[k]);
   return GST_PAD_PROBE_OK;
 }
 
@@ -395,7 +343,6 @@ stats_new (GstPad * pad)
   g_mutex_init (&stats->lock);
   stats->last_arrival = GST_CLOCK_TIME_NONE;
   stats->refreshed = GST_CLOCK_TIME_NONE;
-  stats->picture_at = GST_CLOCK_TIME_NONE;
   stats->slot.begin = gst_util_get_timestamp ();
   gst_segment_init (&stats->values.segment, GST_FORMAT_UNDEFINED);
 
@@ -404,12 +351,9 @@ stats_new (GstPad * pad)
     GstCaps *caps = gst_pad_get_current_caps (pad);
 
     if (caps != NULL) {
-      gchar *reason;
-
-      stats->audio = pm_audio_meter_new (caps, &reason);
-      stats->audio_reason = reason;
-      stats->video = pm_video_thumb_new (caps, &reason);
-      stats->video_reason = reason;
+      for (guint k = 0; k < N_KINDS; k++)
+        stats->media[k].state = kinds[k]->setup (caps,
+            &stats->media[k].reason);
       gst_caps_unref (caps);
     }
   }
@@ -437,9 +381,12 @@ entry_free (PmEntry * entry)
   g_free (entry->pad_path);
   g_hash_table_unref (entry->clients);
   stats_unref (entry->stats);
-  g_free (entry->audio_reason);
-  g_free (entry->video_reason);
-  pm_picture_free (entry->picture);
+  for (guint k = 0; k < N_KINDS; k++) {
+    g_free (entry->media[k].reason);
+    g_free (entry->media[k].format);
+    if (entry->media[k].taken)
+      kinds[k]->free_taken (entry->media[k].taken);
+  }
   g_free (entry);
 }
 
@@ -492,8 +439,8 @@ pm_monitor_add (PmMonitor * monitor, gpointer client, guint64 pad_id)
   entry->clients = g_hash_table_new (NULL, NULL);
   g_hash_table_add (entry->clients, client);
   entry->stats = stats_new (pad);
-  entry->audio_seq = G_MAXUINT;
-  entry->video_seq = G_MAXUINT;
+  for (guint k = 0; k < N_KINDS; k++)
+    entry->media[k].seq = G_MAXUINT;
   entry->probe = gst_pad_add_probe (pad, GST_PAD_PROBE_TYPE_BUFFER |
       GST_PAD_PROBE_TYPE_BUFFER_LIST | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM |
       GST_PAD_PROBE_TYPE_EVENT_FLUSH, on_probe, entry->stats,
@@ -833,9 +780,10 @@ pm_monitor_count (PmMonitor * monitor)
   return n;
 }
 
-/* Ends the audio window of every watched pad, and takes the newest
- * pictures. Called by the server every 50 ms while pads are watched,
- * before it sends "audio" and "video". */
+/* For every watched pad, each kind's format when it changed, and what is
+ * new (ends the audio window, takes the newest picture). Called by the
+ * server every 50 ms while pads are watched, before it sends the media
+ * messages. */
 void
 pm_monitor_media_tick (PmMonitor * monitor)
 {
@@ -848,259 +796,97 @@ pm_monitor_media_tick (PmMonitor * monitor)
   while (g_hash_table_iter_next (&iter, NULL, &value)) {
     PmEntry *entry = value;
     PmPadStats *stats = entry->stats;
+    gpointer old[N_KINDS] = { NULL, };
+    guint k;
 
-    entry->audio_announce = entry->video_announce = entry->new_client;
-    entry->new_client = FALSE;
     g_mutex_lock (&stats->lock);
-    if (stats->video_seq != entry->video_seq) {
-      entry->video_seq = stats->video_seq;
-      entry->video_shown = stats->video != NULL;
-      if (stats->video != NULL)
-        entry->video_info = *pm_video_thumb_info (stats->video);
-      g_free (entry->video_reason);
-      entry->video_reason = g_strdup (stats->video_reason);
-      g_clear_pointer (&entry->picture, pm_picture_free);
-      entry->video_announce = TRUE;
-    }
-    entry->video_fresh = FALSE;
-    if (stats->picture != NULL && stats->picture_seq != entry->picture_seq) {
-      pm_picture_free (entry->picture);
-      entry->picture = stats->picture;
-      stats->picture = NULL;
-      entry->picture_seq = stats->picture_seq;
-      entry->video_fresh = TRUE;
-    }
-    if (stats->audio_seq != entry->audio_seq) {
-      entry->audio_seq = stats->audio_seq;
-      entry->audio_metered = stats->audio != NULL;
-      if (stats->audio != NULL) {
-        entry->audio_info = *pm_audio_meter_info (stats->audio);
-        entry->audio_shown = pm_audio_meter_shown (stats->audio);
+    for (k = 0; k < N_KINDS; k++) {
+      gpointer state = stats->media[k].state, taken;
+
+      entry->media[k].announce = entry->new_client;
+      if (stats->media[k].seq != entry->media[k].seq) {
+        entry->media[k].seq = stats->media[k].seq;
+        entry->media[k].shown = state != NULL;
+        g_free (entry->media[k].format);
+        entry->media[k].format = state ? kinds[k]->describe (state) : NULL;
+        g_free (entry->media[k].reason);
+        entry->media[k].reason = g_strdup (stats->media[k].reason);
+        old[k] = entry->media[k].taken;
+        entry->media[k].taken = NULL;
+        entry->media[k].announce = TRUE;
       }
-      g_free (entry->audio_reason);
-      entry->audio_reason = g_strdup (stats->audio_reason);
-      entry->audio_announce = TRUE;
+      taken = state ? kinds[k]->take (state, now) : NULL;
+      entry->media[k].fresh = taken != NULL;
+      if (taken != NULL || !kinds[k]->keep_taken) {
+        if (old[k] == NULL)
+          old[k] = entry->media[k].taken;
+        else if (entry->media[k].taken)
+          kinds[k]->free_taken (entry->media[k].taken);
+        entry->media[k].taken = taken;
+      }
     }
-    entry->audio_fresh = stats->audio != NULL &&
-        pm_audio_meter_take (stats->audio, now, entry->audio_levels);
     g_mutex_unlock (&stats->lock);
+    entry->new_client = FALSE;
+    for (k = 0; k < N_KINDS; k++)
+      if (old[k])
+        kinds[k]->free_taken (old[k]);
   }
   g_mutex_unlock (&monitor->lock);
 }
 
-static const gchar *
-channel_label (GstAudioChannelPosition position, guint index, gchar * buf)
+/* The client's pads with something of kind k to send this round (new
+ * data, or the format or reason announced again), as {"NAME":[...]}, or
+ * NULL. */
+static gchar *
+media_json (PmMonitor * monitor, gpointer client, guint k)
 {
-  static const struct
-  {
-    GstAudioChannelPosition position;
-    const gchar *label;
-  } labels[] = {
-    {GST_AUDIO_CHANNEL_POSITION_MONO, "mono"},
-    {GST_AUDIO_CHANNEL_POSITION_FRONT_LEFT, "FL"},
-    {GST_AUDIO_CHANNEL_POSITION_FRONT_RIGHT, "FR"},
-    {GST_AUDIO_CHANNEL_POSITION_FRONT_CENTER, "C"},
-    {GST_AUDIO_CHANNEL_POSITION_LFE1, "LFE"},
-    {GST_AUDIO_CHANNEL_POSITION_LFE2, "LFE2"},
-    {GST_AUDIO_CHANNEL_POSITION_REAR_LEFT, "RL"},
-    {GST_AUDIO_CHANNEL_POSITION_REAR_RIGHT, "RR"},
-    {GST_AUDIO_CHANNEL_POSITION_REAR_CENTER, "RC"},
-    {GST_AUDIO_CHANNEL_POSITION_SIDE_LEFT, "SL"},
-    {GST_AUDIO_CHANNEL_POSITION_SIDE_RIGHT, "SR"},
-    {GST_AUDIO_CHANNEL_POSITION_FRONT_LEFT_OF_CENTER, "FLC"},
-    {GST_AUDIO_CHANNEL_POSITION_FRONT_RIGHT_OF_CENTER, "FRC"},
-    {GST_AUDIO_CHANNEL_POSITION_TOP_FRONT_LEFT, "TFL"},
-    {GST_AUDIO_CHANNEL_POSITION_TOP_FRONT_RIGHT, "TFR"},
-    {GST_AUDIO_CHANNEL_POSITION_TOP_FRONT_CENTER, "TFC"},
-    {GST_AUDIO_CHANNEL_POSITION_TOP_CENTER, "TC"},
-    {GST_AUDIO_CHANNEL_POSITION_TOP_REAR_LEFT, "TRL"},
-    {GST_AUDIO_CHANNEL_POSITION_TOP_REAR_RIGHT, "TRR"},
-    {GST_AUDIO_CHANNEL_POSITION_TOP_SIDE_LEFT, "TSL"},
-    {GST_AUDIO_CHANNEL_POSITION_TOP_SIDE_RIGHT, "TSR"},
-    {GST_AUDIO_CHANNEL_POSITION_TOP_REAR_CENTER, "TRC"},
-    {GST_AUDIO_CHANNEL_POSITION_WIDE_LEFT, "WL"},
-    {GST_AUDIO_CHANNEL_POSITION_WIDE_RIGHT, "WR"},
-    {GST_AUDIO_CHANNEL_POSITION_SURROUND_LEFT, "SuL"},
-    {GST_AUDIO_CHANNEL_POSITION_SURROUND_RIGHT, "SuR"},
-  };
+  GstClockTime now = gst_util_get_timestamp ();
+  GString *json = NULL;
+  GPtrArray *entries;
+  guint i;
 
-  for (guint i = 0; i < G_N_ELEMENTS (labels); i++)
-    if (labels[i].position == position)
-      return labels[i].label;
-  g_snprintf (buf, 16, "%u", index + 1);
-  return buf;
-}
+  g_mutex_lock (&monitor->lock);
+  entries = entries_of (monitor, client);
+  g_ptr_array_sort (entries, compare_entries);
+  for (i = 0; i < entries->len; i++) {
+    PmEntry *entry = g_ptr_array_index (entries, i);
 
-static void
-append_db (GString * json, gdouble db)
-{
-  if (isfinite (db))
-    g_string_append_printf (json, "%.2f", db);
-  else
-    g_string_append (json, "null");
-}
-
-static void
-append_audio (GString * json, PmEntry * entry, GstClockTime now)
-{
-  const GstAudioInfo *info = &entry->audio_info;
-  gchar buf[16];
-  guint c;
-
-  g_string_append_c (json, '{');
-  pm_json_append_value (json, "pad", entry->pad_id);
-  pm_json_append_member_string (json, "pad_path", entry->pad_path);
-  if (!entry->audio_metered) {
-    pm_json_append_member_string (json, "unavailable", entry->audio_reason);
-    pm_json_close (json, '}');
-    return;
-  }
-  pm_json_append_member_string (json, "format",
-      gst_audio_format_to_string (GST_AUDIO_INFO_FORMAT (info)));
-  pm_json_append_value (json, "rate", GST_AUDIO_INFO_RATE (info));
-  pm_json_append_value (json, "channels", GST_AUDIO_INFO_CHANNELS (info));
-  g_string_append_printf (json, "\"interleaved\":%s,",
-      GST_AUDIO_INFO_LAYOUT (info) == GST_AUDIO_LAYOUT_INTERLEAVED ?
-      "true" : "false");
-  g_string_append (json, "\"positions\":[");
-  for (c = 0; c < (guint) GST_AUDIO_INFO_CHANNELS (info); c++) {
-    if (c > 0)
-      g_string_append_c (json, ',');
-    pm_json_append_string (json, GST_AUDIO_INFO_IS_UNPOSITIONED (info) ?
-        (g_snprintf (buf, sizeof (buf), "%u", c + 1), buf) :
-        channel_label (info->position[c], c, buf));
-  }
-  g_string_append (json, "],");
-  pm_json_append_value (json, "shown", entry->audio_shown);
-  if (!entry->audio_fresh) {
-    g_string_append (json, "\"levels\":null}");
-    return;
-  }
-  /* One window per value; a recording may hold several. */
-  g_string_append (json, "\"levels\":[");
-  for (c = 0; c < entry->audio_shown; c++) {
-    const PmAudioLevel *l = &entry->audio_levels[c];
-
-    g_string_append (json, c ? ",{\"peak\":[" : "{\"peak\":[");
-    append_db (json, l->peak_db);
-    g_string_append (json, "],\"rms\":[");
-    append_db (json, l->rms_db);
-    g_string_append (json, "],");
-    pm_json_append_value (json, "clipped", l->clipped);
-    pm_json_append_value (json, "clipped_total", l->clipped_total);
-    if (GST_CLOCK_TIME_IS_VALID (l->silent_since))
-      g_string_append_printf (json, "\"silent_for\":%" G_GUINT64_FORMAT ","
-          "\"digital_silence\":%s}", now - l->silent_since,
-          l->digital_silence ? "true" : "false");
+    if (!entry->media[k].fresh && !(entry->media[k].announce &&
+            (entry->media[k].shown || entry->media[k].reason != NULL)))
+      continue;
+    if (json == NULL)
+      json = g_string_new (NULL), g_string_printf (json, "{\"%s\":[",
+          kinds[k]->name);
     else
-      g_string_append (json, "\"silent_for\":null,"
-          "\"digital_silence\":false}");
+      g_string_append_c (json, ',');
+    g_string_append_c (json, '{');
+    pm_json_append_value (json, "pad", entry->pad_id);
+    pm_json_append_member_string (json, "pad_path", entry->pad_path);
+    if (!entry->media[k].shown) {
+      pm_json_append_member_string (json, "unavailable",
+          entry->media[k].reason);
+    } else {
+      g_string_append (json, entry->media[k].format);
+      kinds[k]->write (json, entry->media[k].taken, now);
+    }
+    pm_json_close (json, '}');
   }
+  g_ptr_array_unref (entries);
+  g_mutex_unlock (&monitor->lock);
+  if (json == NULL)
+    return NULL;
   g_string_append (json, "]}");
+  return g_string_free (json, FALSE);
 }
 
-/* The client's audio pads with something to send this round, as
- * {"audio":[...]}, or NULL. */
 gchar *
 pm_monitor_audio_json (PmMonitor * monitor, gpointer client)
 {
-  GstClockTime now = gst_util_get_timestamp ();
-  GString *json = NULL;
-  GPtrArray *entries;
-  guint i;
-
-  g_mutex_lock (&monitor->lock);
-  entries = entries_of (monitor, client);
-  g_ptr_array_sort (entries, compare_entries);
-  for (i = 0; i < entries->len; i++) {
-    PmEntry *entry = g_ptr_array_index (entries, i);
-
-    if (!entry->audio_fresh && !(entry->audio_announce &&
-            (entry->audio_metered || entry->audio_reason != NULL)))
-      continue;
-    if (json == NULL)
-      json = g_string_new ("{\"audio\":[");
-    else
-      g_string_append_c (json, ',');
-    append_audio (json, entry, now);
-  }
-  g_ptr_array_unref (entries);
-  g_mutex_unlock (&monitor->lock);
-  if (json == NULL)
-    return NULL;
-  g_string_append (json, "]}");
-  return g_string_free (json, FALSE);
+  return media_json (monitor, client, 0);
 }
 
-static void
-append_video (GString * json, PmEntry * entry, GstClockTime now)
-{
-  const GstVideoInfo *info = &entry->video_info;
-  const PmPicture *p = entry->picture;
-
-  g_string_append_c (json, '{');
-  pm_json_append_value (json, "pad", entry->pad_id);
-  pm_json_append_member_string (json, "pad_path", entry->pad_path);
-  if (!entry->video_shown) {
-    pm_json_append_member_string (json, "unavailable", entry->video_reason);
-    pm_json_close (json, '}');
-    return;
-  }
-  pm_json_append_member_string (json, "format",
-      gst_video_format_to_string (GST_VIDEO_INFO_FORMAT (info)));
-  pm_json_append_value (json, "width", GST_VIDEO_INFO_WIDTH (info));
-  pm_json_append_value (json, "height", GST_VIDEO_INFO_HEIGHT (info));
-  if (p == NULL) {
-    g_string_append (json, "\"picture\":null}");
-    return;
-  }
-  g_string_append (json, "\"picture\":{");
-  pm_json_append_value (json, "width", p->width);
-  pm_json_append_value (json, "height", p->height);
-  pm_json_append_value (json, "pts", p->pts);
-  g_string_append_printf (json, "\"brightness_avg\":%.3f,"
-      "\"brightness_max\":%.3f,\"black\":%s,", p->brightness_avg,
-      p->brightness_max, p->black ? "true" : "false");
-  pm_json_append_value (json, "unchanged_for", now - p->unchanged_since);
-  {
-    gchar *rgb = g_base64_encode (p->rgb, (gsize) p->width * p->height * 3);
-
-    pm_json_append_member_string (json, "rgb", rgb);
-    g_free (rgb);
-  }
-  pm_json_close (json, '}');
-  g_string_append_c (json, '}');
-}
-
-/* The client's video pads with a new picture this round, or whose format
- * or reason is (re)announced, as {"video":[...]}, or NULL. */
 gchar *
 pm_monitor_video_json (PmMonitor * monitor, gpointer client)
 {
-  GstClockTime now = gst_util_get_timestamp ();
-  GString *json = NULL;
-  GPtrArray *entries;
-  guint i;
-
-  g_mutex_lock (&monitor->lock);
-  entries = entries_of (monitor, client);
-  g_ptr_array_sort (entries, compare_entries);
-  for (i = 0; i < entries->len; i++) {
-    PmEntry *entry = g_ptr_array_index (entries, i);
-
-    if (!entry->video_fresh && !(entry->video_announce &&
-            (entry->video_shown || entry->video_reason != NULL)))
-      continue;
-    if (json == NULL)
-      json = g_string_new ("{\"video\":[");
-    else
-      g_string_append_c (json, ',');
-    append_video (json, entry, now);
-  }
-  g_ptr_array_unref (entries);
-  g_mutex_unlock (&monitor->lock);
-  if (json == NULL)
-    return NULL;
-  g_string_append (json, "]}");
-  return g_string_free (json, FALSE);
+  return media_json (monitor, client, 1);
 }

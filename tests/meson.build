@@ -47,7 +47,7 @@ test_core = executable('test_core',
 test('core', test_core, timeout : 60)
 
 test_audio = executable('test_audio',
-  'test_audio.c', '../src/core/pmaudio.c',
+  'test_audio.c', '../src/core/pmaudio.c', '../src/core/pmjson.c',
   include_directories : include_directories('../src/core'),
   dependencies : [gst_dep, gst_audio_dep, m_dep])
 
@@ -61,7 +61,7 @@ if host_machine.system() == 'windows'
 endif
 
 test_video = executable('test_video',
-  'test_video.c', '../src/core/pmvideo.c',
+  'test_video.c', '../src/core/pmvideo.c', '../src/core/pmjson.c',
   include_directories : include_directories('../src/core'),
   dependencies : [gst_dep, gst_video_dep, m_dep])
 

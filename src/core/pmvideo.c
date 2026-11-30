@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Łukasz Huńczak */
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "pmvideo.h"
+#include "pmjson.h"
 
 #include <string.h>
 
@@ -175,3 +176,139 @@ pm_video_thumb_take (PmVideoThumb * thumb, GstBuffer * buffer,
   p->unchanged_since = thumb->unchanged_since;
   return p;
 }
+
+/* As a media kind of the pad monitor: "video" messages. The streaming
+ * thread makes at most one picture per PM_VIDEO_EVERY, of the newest
+ * buffer; it waits in pending for the server's tick. */
+
+typedef struct
+{
+  PmVideoThumb *thumb;
+  GstClockTime picture_at;
+  PmPicture *pending;
+} PmVideoState;
+
+static gpointer
+video_setup (GstCaps * caps, gchar ** reason)
+{
+  PmVideoThumb *thumb = pm_video_thumb_new (caps, reason);
+  PmVideoState *v;
+
+  if (thumb == NULL)
+    return NULL;
+  v = g_new0 (PmVideoState, 1);
+  v->thumb = thumb;
+  v->picture_at = GST_CLOCK_TIME_NONE;
+  return v;
+}
+
+static void
+video_free (gpointer state)
+{
+  PmVideoState *v = state;
+
+  if (v == NULL)
+    return;
+  pm_video_thumb_free (v->thumb);
+  pm_picture_free (v->pending);
+  g_free (v);
+}
+
+static gpointer
+video_measure (gpointer state, GstBuffer * buffer, GstBufferList * list,
+    GstClockTime arrival)
+{
+  PmVideoState *v = state;
+
+  if (GST_CLOCK_TIME_IS_VALID (v->picture_at) &&
+      arrival - v->picture_at < PM_VIDEO_EVERY)
+    return NULL;
+  if (list) {
+    guint n = gst_buffer_list_length (list);
+
+    buffer = n > 0 ? gst_buffer_list_get (list, n - 1) : NULL;
+  }
+  if (buffer == NULL)
+    return NULL;
+  v->picture_at = arrival;
+  return pm_video_thumb_take (v->thumb, buffer, arrival);
+}
+
+static gpointer
+video_add (gpointer state, gpointer measured)
+{
+  PmVideoState *v = state;
+  PmPicture *old = v->pending;
+
+  v->pending = measured;
+  return old;
+}
+
+static gpointer
+video_take (gpointer state, GstClockTime now)
+{
+  PmVideoState *v = state;
+  PmPicture *p = v->pending;
+
+  v->pending = NULL;
+  return p;
+}
+
+static void
+picture_free (gpointer p)
+{
+  pm_picture_free (p);
+}
+
+static gchar *
+video_describe (gpointer state)
+{
+  const GstVideoInfo *info = pm_video_thumb_info (((PmVideoState *)
+          state)->thumb);
+  GString *json = g_string_new (NULL);
+
+  pm_json_append_member_string (json, "format",
+      gst_video_format_to_string (GST_VIDEO_INFO_FORMAT (info)));
+  pm_json_append_value (json, "width", GST_VIDEO_INFO_WIDTH (info));
+  pm_json_append_value (json, "height", GST_VIDEO_INFO_HEIGHT (info));
+  return g_string_free (json, FALSE);
+}
+
+static void
+video_write (GString * json, gpointer taken, GstClockTime now)
+{
+  const PmPicture *p = taken;
+  gchar *rgb;
+
+  if (p == NULL) {
+    g_string_append (json, "\"picture\":null,");
+    return;
+  }
+  g_string_append (json, "\"picture\":{");
+  pm_json_append_value (json, "width", p->width);
+  pm_json_append_value (json, "height", p->height);
+  pm_json_append_value (json, "pts", p->pts);
+  g_string_append_printf (json, "\"brightness_avg\":%.3f,"
+      "\"brightness_max\":%.3f,\"black\":%s,", p->brightness_avg,
+      p->brightness_max, p->black ? "true" : "false");
+  pm_json_append_value (json, "unchanged_for", now - p->unchanged_since);
+  rgb = g_base64_encode (p->rgb, (gsize) p->width * p->height * 3);
+  pm_json_append_member_string (json, "rgb", rgb);
+  g_free (rgb);
+  pm_json_close (json, '}');
+  g_string_append_c (json, ',');
+}
+
+const PmMediaKind pm_video_kind = {
+  .name = "video",
+  .setup = video_setup,
+  .free = video_free,
+  .measure = video_measure,
+  .add = video_add,
+  .free_measured = picture_free,
+  .take = video_take,
+  .free_taken = picture_free,
+  .describe = video_describe,
+  .write = video_write,
+  .keep_taken = TRUE,
+};

@@ -6,6 +6,8 @@
 #include <gst/gst.h>
 #include <gst/audio/audio.h>
 
+#include "pmmedia.h"
+
 G_BEGIN_DECLS
 
 /* Channels measured in the free version. */
@@ -59,6 +61,9 @@ gboolean pm_audio_meter_take (PmAudioMeter * meter, GstClockTime now,
     PmAudioLevel * levels);
 
 gdouble pm_audio_db (gdouble value);
+
+/* Levels of a watched pad, for the pad monitor ("audio" messages). */
+extern const PmMediaKind pm_audio_kind;
 
 G_END_DECLS
 

@@ -6,6 +6,8 @@
 #include <gst/gst.h>
 #include <gst/video/video.h>
 
+#include "pmmedia.h"
+
 G_BEGIN_DECLS
 
 /* The longest side of a picture in the free version. */
@@ -42,6 +44,9 @@ const GstVideoInfo *pm_video_thumb_info (PmVideoThumb * thumb);
 PmPicture *pm_video_thumb_take (PmVideoThumb * thumb, GstBuffer * buffer,
     GstClockTime now);
 void pm_picture_free (PmPicture * picture);
+
+/* Pictures of a watched pad, for the pad monitor ("video" messages). */
+extern const PmMediaKind pm_video_kind;
 
 G_END_DECLS
 
