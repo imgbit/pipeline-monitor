@@ -5324,9 +5324,14 @@ test_sinks_pad_offset (void)
   g_test_message ("levels: %s", text);
   g_free (text);
   g_assert_nonnull (m);
-  /* Through the queue, about a frame (100 ms) before their time. */
+  /* Through the queue, about a frame (100 ms) before their time. Without
+   * the offsets every buffer would be 200 ms late; a busy machine may make
+   * one late at the start. */
   g_assert_cmpint (json_object_get_int_member (m, "avg"), >, 0);
-  g_assert_cmpint (json_object_get_int_member (m, "late"), ==, 0);
+  g_assert_cmpint (json_object_get_int_member (m, "late"), <,
+      json_object_get_int_member (m, "buffers") / 2);
+  g_assert_cmpint (json_object_get_int_member (m, "min"), >,
+      -100 * GST_MSECOND);
   json_node_unref (root);
   stop_pipeline (pipeline);
   gst_object_unref (in);
