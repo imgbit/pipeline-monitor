@@ -22,6 +22,8 @@
 #include "pmrecorder.h"
 #include "pmflight.h"
 #include "pmpadlog.h"
+
+#include <gst/video/video.h>
 #include "pmserver.h"
 
 static gboolean has_elements (const gchar * first, ...);
@@ -965,6 +967,126 @@ own_thread_query (gpointer log)
   pm_pad_log_query (log, q, FALSE, FALSE, GST_CLOCK_TIME_NONE);
   gst_query_unref (q);
   return NULL;
+}
+
+/* Every kind of event and query a log summarizes, with its values. */
+static void
+test_pad_log_kinds (void)
+{
+  PmPadLog *log = pm_pad_log_new ();
+  GstCaps *caps = gst_caps_from_string ("video/x-raw, format=I420, "
+      "width=64, height=48");
+  GstBufferPool *pool = gst_buffer_pool_new ();
+  GstTagList *tags = gst_tag_list_new (GST_TAG_TITLE, "pm", NULL);
+  GString *json = g_string_new (NULL);
+  GstSegment segment;
+  GstQuery *q;
+  GstEvent *e;
+  JsonNode *root;
+  JsonArray *entries;
+  guint i, found = 0;
+  struct
+  {
+    const gchar *type, *needle;
+  } want[] = {
+    {"allocation", "\"pools\":[{\"size\":4096,\"min\":2,\"max\":6,"},
+    {"allocation", "\"metas\":[\"GstVideoMetaAPI\"]"},
+    {"latency", "\"live\":true,\"min\":20000000,\"max\":null"},
+    {"position", "\"value\":5000000000"},
+    {"duration", "\"value\":null"},
+    {"seeking", "\"seekable\":true"},
+    {"buffering", "\"busy\":true,\"percent\":40"},
+    {"caps", "\"filter\":null,\"caps\":\"video/x-raw"},
+    {"gap", "\"timestamp\":1000000000,\"duration\":40000000"},
+    {"latency", "\"latency\":30000000"},
+    {"tag", "\"tags\":1,\"scope\":\"stream\""},
+    {"seek", "\"stop\":9000000000"},
+    {"segment", "\"rate\":2,"},
+    {"eos", "\"what\":\"event\",\"type\":\"eos\""},
+  };
+
+  q = gst_query_new_allocation (caps, TRUE);
+  pm_pad_log_query (log, q, FALSE, FALSE, 0);
+  gst_query_add_allocation_pool (q, pool, 4096, 2, 6);
+  gst_query_add_allocation_meta (q, GST_VIDEO_META_API_TYPE, NULL);
+  pm_pad_log_query (log, q, FALSE, TRUE, 0);
+  gst_query_unref (q);
+
+  q = gst_query_new_latency ();
+  pm_pad_log_query (log, q, TRUE, FALSE, 0);
+  gst_query_set_latency (q, TRUE, 20 * GST_MSECOND, GST_CLOCK_TIME_NONE);
+  pm_pad_log_query (log, q, TRUE, TRUE, 0);
+  gst_query_unref (q);
+
+  q = gst_query_new_position (GST_FORMAT_TIME);
+  pm_pad_log_query (log, q, TRUE, FALSE, 0);
+  gst_query_set_position (q, GST_FORMAT_TIME, 5 * GST_SECOND);
+  pm_pad_log_query (log, q, TRUE, TRUE, 0);
+  gst_query_unref (q);
+
+  q = gst_query_new_duration (GST_FORMAT_TIME);
+  pm_pad_log_query (log, q, TRUE, FALSE, 0);
+  pm_pad_log_query (log, q, TRUE, TRUE, 0);
+  gst_query_unref (q);
+
+  q = gst_query_new_seeking (GST_FORMAT_TIME);
+  pm_pad_log_query (log, q, TRUE, FALSE, 0);
+  gst_query_set_seeking (q, GST_FORMAT_TIME, TRUE, 0, -1);
+  pm_pad_log_query (log, q, TRUE, TRUE, 0);
+  gst_query_unref (q);
+
+  q = gst_query_new_buffering (GST_FORMAT_TIME);
+  pm_pad_log_query (log, q, TRUE, FALSE, 0);
+  gst_query_set_buffering_percent (q, TRUE, 40);
+  pm_pad_log_query (log, q, TRUE, TRUE, 0);
+  gst_query_unref (q);
+
+  q = gst_query_new_caps (NULL);
+  pm_pad_log_query (log, q, TRUE, FALSE, 0);
+  gst_query_set_caps_result (q, caps);
+  pm_pad_log_query (log, q, TRUE, TRUE, 0);
+  gst_query_unref (q);
+
+  e = gst_event_new_gap (GST_SECOND, 40 * GST_MSECOND);
+  pm_pad_log_event (log, e, FALSE, FALSE, 0);
+  gst_event_unref (e);
+  e = gst_event_new_latency (30 * GST_MSECOND);
+  pm_pad_log_event (log, e, TRUE, FALSE, 0);
+  gst_event_unref (e);
+  e = gst_event_new_tag (gst_tag_list_ref (tags));
+  pm_pad_log_event (log, e, FALSE, FALSE, 0);
+  gst_event_unref (e);
+  e = gst_event_new_seek (1.0, GST_FORMAT_TIME, GST_SEEK_FLAG_FLUSH,
+      GST_SEEK_TYPE_SET, 2 * GST_SECOND, GST_SEEK_TYPE_SET, 9 * GST_SECOND);
+  pm_pad_log_event (log, e, TRUE, FALSE, 0);
+  gst_event_unref (e);
+  gst_segment_init (&segment, GST_FORMAT_TIME);
+  segment.rate = 2.0;
+  e = gst_event_new_segment (&segment);
+  pm_pad_log_event (log, e, FALSE, FALSE, 0);
+  gst_event_unref (e);
+  e = gst_event_new_eos ();
+  pm_pad_log_event (log, e, FALSE, FALSE, 0);
+  gst_event_unref (e);
+
+  pm_pad_log_json (log, 0, json);
+  g_test_message ("%s", json->str);
+  root = json_from_string (json->str, NULL);
+  entries = json_node_get_array (root);
+  for (i = 0; i < G_N_ELEMENTS (want); i++)
+    if (strstr (json->str, want[i].needle) != NULL)
+      found++;
+    else
+      g_test_message ("not found: %s %s", want[i].type, want[i].needle);
+  g_assert_cmpuint (found, ==, G_N_ELEMENTS (want));
+  g_assert_cmpuint (json_array_get_length (entries), ==, 13);
+
+  json_node_unref (root);
+  g_string_free (json, TRUE);
+  gst_tag_list_unref (tags);
+  gst_object_unref (pool);
+  gst_caps_unref (caps);
+  pm_pad_log_free (log);
 }
 
 static void
@@ -6114,6 +6236,7 @@ main (int argc, char **argv)
   g_test_add_func ("/server/public-address", test_public_address);
   g_test_add_func ("/server/flight", test_flight);
   g_test_add_func ("/server/pad-log", test_pad_log);
+  g_test_add_func ("/server/pad-log-kinds", test_pad_log_kinds);
   g_test_add_func ("/server/pad-events", test_pad_events);
   g_test_add_func ("/server/remote-links", test_remote_links);
   g_test_add_func ("/server/remote-no-token", test_remote_no_token);

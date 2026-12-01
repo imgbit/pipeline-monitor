@@ -3555,6 +3555,34 @@ def check_pad_events(browser, good):
     ]
     later = [entry(8, "query", "latency", "up", 1500000, ok=True,
                    info={"live": True, "min": 33000000, "max": None})]
+    two = caps + "; video/x-raw, format=(string)NV12"
+    last = [
+        # Agreeing on a format: one entry.
+        entry(9, "query", "caps", "up", 1700000, ok=True,
+              info={"filter": None, "caps": two}, text=two),
+        entry(10, "query", "accept-caps", "down", 1700100, ok=True,
+              info={"caps": caps, "result": True}, text=caps),
+        entry(11, "event", "caps", "down", 1700200, info={"caps": caps},
+              text=caps),
+        entry(12, "query", "allocation", "down", 1700300, ok=True,
+              info={"caps": caps, "need_pool": True,
+                    "pools": [{"size": 4096, "min": 2, "max": 6,
+                               "pool": "GstBufferPool"}],
+                    "metas": ["GstVideoMetaAPI"]}),
+        entry(13, "event", "gap", "down", 1800000,
+              info={"timestamp": 1000000000, "duration": 40000000}),
+        entry(14, "event", "latency", "up", 1800100,
+              info={"latency": 30000000}),
+        entry(15, "query", "position", "up", 1800200, ok=True,
+              info={"format": "time", "value": 5000000000}),
+        entry(16, "query", "duration", "up", 1800300, ok=True,
+              info={"format": "bytes", "value": 1234}),
+        entry(17, "query", "seeking", "up", 1800400, ok=True,
+              info={"format": "time", "seekable": False}),
+        entry(18, "query", "buffering", "up", 1800500, ok=True,
+              info={"busy": True, "percent": 40}),
+        entry(19, "event", "eos", "down", 1800600, text="eos"),
+    ]
     message = lambda t, entries: {
         "type": "pad-events", "protocol": 1, "time": started + t,
         "pads": [{"pad": pad["id"], "pad_path": f"{path}:src",
@@ -3562,7 +3590,7 @@ def check_pad_events(browser, good):
     file = open_messages(browser, {**header, "view": {
         "pins": [{"path": f"{path}:src", "tab": "events"}]}}, [
         {**graph, "time": started}, message(500000, first),
-        message(1600000, later),
+        message(1600000, later), message(1900000, last),
         {"type": "end", "protocol": 1, "time": started + 2000000,
          "reason": "stopped"}], "pad-events.jsonl")
     card = "document.querySelector('.pin-card')"
@@ -3609,6 +3637,36 @@ def check_pad_events(browser, good):
     assert browser.wait(f"!{titles}.includes('latency query') && "
                         f"{titles}.includes('qos')"), \
         browser.eval(f"JSON.stringify({titles})")
+
+    # Later: the format agreed on as one entry, the other kinds summed up.
+    for _ in range(3):
+        browser.click("#step-next")
+    assert browser.wait(f"{titles}.includes('negotiated')"), \
+        browser.eval(f"JSON.stringify({titles})")
+    texts = (f"[...{card}.querySelectorAll('.pin-list > .pin-entry')]"
+             ".map(e => e.textContent).join(' | ')")
+    for text in ("negotiated", "I420 320×240 30/1 · pool 2–6 × 4.0 KiB", "metas: Video",
+                 "1 caps, 1 accept-caps queries", "at 1 s, 40.0 ms",
+                 "latency30.0 ms", "position query5 s",
+                 "duration query1234 (bytes)", "not seekable", "40 %, busy",
+                 "eos"):
+        assert browser.eval(f"{texts}.includes({json.dumps(text)})"), \
+            f"{text!r} not in {browser.eval(texts)}"
+    browser.eval("[...document.querySelectorAll('.pin-list > .pin-entry')]"
+                 ".find(e => e.textContent.startsWith(e.querySelector("
+                 "'.pin-entry-time').textContent) && e.classList.contains("
+                 "'group') && e.textContent.includes('negotiated'))"
+                 ".querySelector('.pin-entry-line').click()")
+    members = (f"[...{card}.querySelectorAll('.pin-entry-members > "
+               ".pin-entry')].map(e => e.textContent).join(' | ')")
+    assert browser.wait(f"{members}.includes('(2 structures)')"), \
+        browser.eval(members)
+    browser.eval("[...document.querySelectorAll('.pin-entry-members "
+                 ".pin-entry-line')].at(-1).click()")
+    assert browser.wait(f"!!{card}.querySelector('.pin-copy')")
+    browser.eval(f"{card}.querySelector('.pin-copy').click()")
+    assert browser.wait(f"{card}.querySelector('.pin-copy').textContent "
+                        "!== 'copy'"), "copy did nothing"
 
     # The live tab has no events row any more.
     browser.eval("document.querySelector('.pin-tabs button:nth-child(1)').click()")
