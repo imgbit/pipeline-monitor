@@ -103,6 +103,35 @@ def live(serve, tool):
     check(code == 3, f"nothing at the address exits 3, not {code}", err)
 
 
+# --pad with --events: what was on the pad already, then what passed it
+# while followed, oldest first; JSON as the plugin sends it.
+def events(serve, tool):
+    proc, url = start(serve, "videotestsrc is-live=true ! video/x-raw,"
+                      "width=64,height=48 ! identity name=ev ! "
+                      "fakesink sync=true")
+    try:
+        code, out, err = status(tool, "--url", url, "--pad", "ev:src",
+                                "--events", "--for", "1.5")
+        check(code == 0, f"--events exits 0, not {code} ({err})", out)
+        for text in ("pipeline0/ev:src, watched\n", "Events and queries:\n",
+                     "  before     ↓ stream-start: ",
+                     "  before     ↓ caps: video/x-raw, ",
+                     "width=64, height=48",
+                     "  before     ↓ segment: time, 0 ns – ∞\n"):
+            check(text in out, f"--events has {text!r}", out)
+        code, out, _ = status(tool, "--url", url, "--pad", "ev:src",
+                              "--events", "--for", "1", "--json")
+        message = json.loads(out.splitlines()[-1])
+        check(message["type"] == "pad-events" and any(
+            e["type"] == "caps" and e.get("sticky")
+            for e in message["pads"][0]["entries"]), "--events --json", out)
+        code, _, err = status(tool, "--url", url, "--events")
+        check(code == 2, f"--events without --pad is refused ({code})", err)
+    finally:
+        proc.terminate()
+        proc.wait()
+
+
 def pads(serve, tool):
     proc, url = start(serve,
                       "audiotestsrc is-live=true volume=0.5 ! audio/x-raw,"
@@ -754,6 +783,7 @@ def main():
     follow_ends(tool)
     live(serve, tool)
     pads(serve, tool)
+    events(serve, tool)
     remote(serve, tool)
     watch(serve, tool)
     print("status: all checks passed")

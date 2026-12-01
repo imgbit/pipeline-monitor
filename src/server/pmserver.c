@@ -12,6 +12,7 @@
 #include "pmlevels.h"
 #include "pmprops.h"
 #include "pmmonitor.h"
+#include "pmpadlog.h"
 #include "pmrecorder.h"
 #include "pmflight.h"
 #include "pmui.h"
@@ -1216,6 +1217,7 @@ read_state (gpointer user_data)
   gchar *text;
   guint i;
 
+  pm_pad_log_ignore_this_thread ();
   for (i = 0; i < elements->len; i++) {
     PmElementRef *ref = g_ptr_array_index (elements, i);
     gchar *props = pm_props_read (ref->element, NULL, PROPERTIES_TIMEOUT_US);
@@ -1683,6 +1685,14 @@ update (PmServer * self, gboolean sample, gboolean force)
       g_free (text);
       g_free (stats);
     }
+    stats = pm_monitor_events_json (self->monitor, NULL);
+    if (stats != NULL) {
+      gchar *text = pm_json_message ("pad-events", stats);
+
+      record (self, text);
+      g_free (text);
+      g_free (stats);
+    }
   }
   for (i = 0; i < self->clients->len; i++) {
     SoupWebsocketConnection *conn = g_ptr_array_index (self->clients, i);
@@ -1695,6 +1705,14 @@ update (PmServer * self, gboolean sample, gboolean force)
     if (stats != NULL)
       send_stats (conn, stats);
     g_free (stats);
+    stats = pm_monitor_events_json (self->monitor, conn);
+    if (stats != NULL) {
+      gchar *text = pm_json_message ("pad-events", stats);
+
+      send_text (conn, text);
+      g_free (text);
+      g_free (stats);
+    }
   }
   g_free (levels);
   if (!sample)
@@ -2202,6 +2220,7 @@ server_thread (gpointer user_data)
   gint64 ready;
 
   g_main_context_push_thread_default (self->context);
+  pm_pad_log_ignore_this_thread ();
 
   self->soup = soup_server_new ("server-header", "pipeline-monitor ", NULL);
   soup_server_add_handler (self->soup, NULL, handle_ui, self, NULL);

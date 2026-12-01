@@ -21,6 +21,7 @@
 #include "envelope.h"
 #include "pmrecorder.h"
 #include "pmflight.h"
+#include "pmpadlog.h"
 #include "pmserver.h"
 
 static gboolean has_elements (const gchar * first, ...);
@@ -798,6 +799,212 @@ wait_viewers (gint64 pad, gint64 expected)
     g_usleep (10 * G_TIME_SPAN_MILLISECOND);
   }
   return FALSE;
+}
+
+/* The entries of pad from "pad-events" messages for about secs: id ->
+ * the latest of each (JsonObject). */
+static GHashTable *
+collect_pad_events (WsClient * client, gint64 pad, GHashTable * into,
+    gdouble secs)
+{
+  gint64 end = g_get_monotonic_time () + (gint64) (secs * G_USEC_PER_SEC);
+
+  while (g_get_monotonic_time () < end) {
+    gchar *message;
+
+    g_main_context_iteration (NULL, FALSE);
+    while ((message = g_queue_pop_head (&client->messages)) != NULL) {
+      JsonNode *root;
+      JsonArray *pads;
+      guint i, j;
+
+      if (!g_str_has_prefix (message, "{\"type\":\"pad-events\",")) {
+        g_free (message);
+        continue;
+      }
+      root = parse (message);
+      pads = json_object_get_array_member (json_node_get_object (root),
+          "pads");
+      for (i = 0; i < json_array_get_length (pads); i++) {
+        JsonObject *p = json_array_get_object_element (pads, i);
+        JsonArray *entries;
+
+        if (json_object_get_int_member (p, "pad") != pad)
+          continue;
+        entries = json_object_get_array_member (p, "entries");
+        for (j = 0; j < json_array_get_length (entries); j++) {
+          JsonObject *e = json_array_get_object_element (entries, j);
+          gint64 *id = g_new (gint64, 1);
+
+          *id = json_object_get_int_member (e, "id");
+          g_hash_table_replace (into, id, json_object_ref (e));
+        }
+      }
+      json_node_unref (root);
+      g_free (message);
+    }
+    g_usleep (10 * G_TIME_SPAN_MILLISECOND);
+  }
+  return into;
+}
+
+/* The newest entry of this kind (what, type, dir), or NULL. */
+static JsonObject *
+pad_event (GHashTable * entries, const gchar * what, const gchar * type,
+    const gchar * dir)
+{
+  GHashTableIter iter;
+  gpointer key, value;
+  JsonObject *found = NULL;
+  gint64 newest = 0;
+
+  g_hash_table_iter_init (&iter, entries);
+  while (g_hash_table_iter_next (&iter, &key, &value)) {
+    JsonObject *e = value;
+
+    if (g_strcmp0 (json_object_get_string_member (e, "what"), what) == 0 &&
+        g_strcmp0 (json_object_get_string_member (e, "type"), type) == 0 &&
+        g_strcmp0 (json_object_get_string_member (e, "dir"), dir) == 0 &&
+        *(gint64 *) key > newest) {
+      found = e;
+      newest = *(gint64 *) key;
+    }
+  }
+  return found;
+}
+
+/* A pinned pad's events and queries: what was on it already, a seek with
+ * its flush and new segment, an accept-caps answered "no" (three times:
+ * one entry), a query no one answers (refused after a while); not what
+ * pipeline-monitor itself asks. */
+static void
+test_pad_events (void)
+{
+  SoupSession *session = soup_session_new ();
+  gchar *url = server_url ("ws");
+  GstElement *pipeline = start_pipeline ("videotestsrc num-buffers=2000 ! "
+      "video/x-raw,width=64,height=48,framerate=100/1 ! "
+      "capsfilter name=pe-filter caps=video/x-raw ! fakesink sync=true");
+  GstElement *sink = gst_bin_get_by_name (GST_BIN (pipeline), "pe-filter");
+  GstPad *in = gst_element_get_static_pad (sink, "sink");
+  gint64 pad = pad_id ("pe-filter", "sink");
+  GHashTable *entries = g_hash_table_new_full (g_int64_hash, g_int64_equal,
+      g_free, (GDestroyNotify) json_object_unref);
+  GstCaps *audio = gst_caps_from_string ("audio/x-raw");
+  GstQuery *custom;
+  JsonObject *e, *info;
+  WsClient c;
+  gint i;
+
+  ws_connect (&c, session, url, NULL);
+  ws_send (&c, "{\"type\":\"watch-pad\",\"pad\":%" G_GINT64_FORMAT "}", pad);
+  collect_pad_events (&c, pad, entries, 1.0);
+  e = pad_event (entries, "event", "caps", "down");
+  g_assert_nonnull (e);
+  g_assert_true (json_object_get_boolean_member (e, "sticky"));
+  g_assert_nonnull (strstr (json_object_get_string_member (e, "text"),
+          "width=(int)64"));
+  g_assert_nonnull (pad_event (entries, "event", "stream-start", "down"));
+  /* pipeline-monitor asks for position and latency all the time. */
+  g_assert_null (pad_event (entries, "query", "position", "down"));
+  g_assert_null (pad_event (entries, "query", "latency", "up"));
+
+  for (i = 0; i < 3; i++)
+    g_assert_false (gst_pad_query_accept_caps (in, audio));
+  custom = gst_query_new_custom (GST_QUERY_CUSTOM,
+      gst_structure_new_empty ("pm-test"));
+  g_assert_false (gst_pad_query (in, custom));
+  gst_query_unref (custom);
+  g_assert_true (gst_element_seek_simple (pipeline, GST_FORMAT_TIME,
+          GST_SEEK_FLAG_FLUSH, 2 * GST_SECOND));
+  collect_pad_events (&c, pad, entries, 2.5);
+
+  e = pad_event (entries, "query", "accept-caps", "down");
+  g_assert_nonnull (e);
+  g_assert_false (json_object_get_boolean_member (e, "ok"));
+  g_assert_cmpint (json_object_get_int_member (e, "count"), ==, 3);
+  g_assert_cmpstr (json_object_get_string_member (e, "text"), ==,
+      "audio/x-raw");
+  e = pad_event (entries, "query", "custom", "down");
+  g_assert_nonnull (e);
+  g_assert_false (json_object_get_boolean_member (e, "ok"));
+
+  g_assert_nonnull (pad_event (entries, "event", "seek", "up"));
+  info = json_object_get_object_member (pad_event (entries, "event", "seek",
+          "up"), "info");
+  g_assert_cmpint (json_object_get_int_member (info, "start"), ==,
+      2 * GST_SECOND);
+  g_assert_nonnull (pad_event (entries, "event", "flush-start", "down"));
+  g_assert_nonnull (pad_event (entries, "event", "flush-stop", "down"));
+  e = pad_event (entries, "event", "segment", "down");
+  g_assert_false (json_object_has_member (e, "sticky"));
+  info = json_object_get_object_member (e, "info");
+  g_assert_cmpint (json_object_get_int_member (info, "start"), ==,
+      2 * GST_SECOND);
+  g_assert_true (json_object_get_int_member (e, "running") >= 0);
+
+  ws_disconnect (&c);
+  g_hash_table_unref (entries);
+  gst_caps_unref (audio);
+  gst_object_unref (in);
+  gst_object_unref (sink);
+  stop_pipeline (pipeline);
+  g_object_unref (session);
+  g_free (url);
+}
+
+/* One pad's log on its own: a long text is cut; QoS repeats as one entry
+ * with the latest values; what pipeline-monitor's own threads do is left
+ * out. */
+static gpointer
+own_thread_query (gpointer log)
+{
+  GstQuery *q = gst_query_new_position (GST_FORMAT_TIME);
+
+  pm_pad_log_ignore_this_thread ();
+  pm_pad_log_query (log, q, FALSE, FALSE, GST_CLOCK_TIME_NONE);
+  gst_query_unref (q);
+  return NULL;
+}
+
+static void
+test_pad_log (void)
+{
+  PmPadLog *log = pm_pad_log_new ();
+  gchar *big = g_strnfill (40000, 'x');
+  GstCaps *caps = gst_caps_new_simple ("video/x-raw", "note", G_TYPE_STRING,
+      big, NULL);
+  GstEvent *event = gst_event_new_caps (caps);
+  GString *json = g_string_new (NULL);
+  guint64 seq;
+  gint i;
+
+  pm_pad_log_event (log, event, FALSE, FALSE, 0);
+  gst_event_unref (event);
+  for (i = 0; i < 5; i++) {
+    event = gst_event_new_qos (GST_QOS_TYPE_UNDERFLOW, 1.0 + i / 10.0,
+        (i + 1) * GST_MSECOND, i * GST_SECOND);
+    pm_pad_log_event (log, event, TRUE, FALSE, i * GST_SECOND);
+    gst_event_unref (event);
+  }
+  g_thread_join (g_thread_new ("pm-test-own", own_thread_query, log));
+  seq = pm_pad_log_json (log, 0, json);
+  g_assert_cmpuint (seq, >, 0);
+  g_assert_cmpuint (json->len, <, PM_PAD_LOG_TEXT_MAX * 2 + 2000);
+  g_assert_nonnull (strstr (json->str, "(cut: "));
+  g_assert_nonnull (strstr (json->str, "\"type\":\"qos\""));
+  g_assert_nonnull (strstr (json->str, "\"count\":5"));
+  g_assert_nonnull (strstr (json->str, "\"diff\":5000000"));
+  g_assert_null (strstr (json->str, "\"position\""));
+  /* Nothing new since. */
+  g_string_truncate (json, 0);
+  g_assert_cmpuint (pm_pad_log_json (log, seq, json), ==, seq);
+  g_assert_cmpstr (json->str, ==, "[]");
+
+  g_string_free (json, TRUE);
+  gst_caps_unref (caps);
+  g_free (big);
+  pm_pad_log_free (log);
 }
 
 static void
@@ -2082,7 +2289,8 @@ test_recordings (void)
 
 /* The rules every message follows (docs/protocol.md). */
 static const gchar *message_types[] = { "hello", "graph", "log", "findings",
-  "levels", "pads", "audio", "video", "properties", "latency", "performance",
+  "levels", "pads", "pad-events", "audio", "video", "properties", "latency",
+  "performance",
   "error", "bye", "watched-pads", "recordings", NULL
 };
 
@@ -5905,6 +6113,8 @@ main (int argc, char **argv)
   g_test_add_func ("/server/remote-random-token", test_remote_random_token);
   g_test_add_func ("/server/public-address", test_public_address);
   g_test_add_func ("/server/flight", test_flight);
+  g_test_add_func ("/server/pad-log", test_pad_log);
+  g_test_add_func ("/server/pad-events", test_pad_events);
   g_test_add_func ("/server/remote-links", test_remote_links);
   g_test_add_func ("/server/remote-no-token", test_remote_no_token);
   g_test_add_func ("/server/secrets-hidden", test_secrets_hidden);

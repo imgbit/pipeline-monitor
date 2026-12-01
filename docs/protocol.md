@@ -352,6 +352,41 @@ the task has ended.
   (longer for sparse streams, up to 10 s).
 - A pad that is gone: `{"pad":11,"pad_path":"…","gone":true}`, once.
 
+### pad-events
+
+Since 0.16. The events and queries that passed the watched pads: only the
+entries new or changed since the last message (all of them to a new
+page), at most 200 per pad.
+
+```json
+{"type":"pad-events","protocol":1,"time":…,
+ "pads":[{"pad":11,"pad_path":"pipeline0/queue0:src","entries":[
+   {"id":7,"what":"query","type":"accept-caps","dir":"up","ok":false,
+    "first":…,"last":…,"running":3236724333,"count":3,
+    "info":{"caps":"video/x-raw, format=(string)RGB","result":false},
+    "text":"video/x-raw, format=(string)RGB"}]}]}
+```
+
+- `what`: `event` or `query`; `type`: GStreamer's name of it (`caps`,
+  `segment`, `seek`, `qos`, `flush-start`, `allocation`, `latency`…);
+  `dir`: `down` (downstream) or `up`.
+- `ok` (queries): `true` when answered; `false` when not answered, or an
+  `accept-caps` answered "no". A query is listed once answered, or refused
+  after 1 s without an answer.
+- `sticky`: it was on the pad already when watching started.
+- `first`, `last`: when (µs since 1970); `running`: the pipeline's running
+  time then (`null` if unknown); `count`: how many times in a row (QoS:
+  also with other entries between, its latest values).
+- `info`: the values for a summary, by type: caps (`caps`), segment and
+  seek (`format`, `rate`, `start`, `stop`, …), QoS (`type`, `proportion`,
+  `diff`), caps query (`filter`, `caps`), allocation (`caps`, `need_pool`,
+  `pools`, `metas`), latency query (`live`, `min`, `max`), and others.
+- `text`: all of it as GStreamer writes it (caps, or the structure), at
+  most 16 kB.
+- An entry changes when it repeats (`count`, `last`); pages replace it by
+  `id`. Queries pipeline-monitor itself makes (position, latency) are left
+  out.
+
 ### audio
 
 Since 0.14. Levels of the watched pads that carry raw audio, measured over
@@ -555,7 +590,7 @@ Sent over the WebSocket as JSON text, at most 64 KiB:
 
 | Command | Fields | Effect |
 |---|---|---|
-| `watch-pad` / `unwatch-pad` | `pad` | that pad in `pads` messages |
+| `watch-pad` / `unwatch-pad` | `pad` | that pad in `pads` and `pad-events` messages |
 | `watch-property` / `unwatch-property` | `element`, `property` | that property in `properties` messages |
 | `measure-element` / `unmeasure-element` | `element` | that element's latency in `latency` messages |
 | `measure-path` / `unmeasure-path` | `from`, `to` (pads) | the time from one pad to another in `latency` messages |
@@ -620,11 +655,11 @@ version, and readers ignore what they do not know.
    bins), or `null`.
 2. Then messages in the order they were made, as above, each with its
    `type` and `time`: `graph`, `log`, `findings`, `levels`, `properties`,
-   `pads`, `latency`, `performance`. At the start: the graph, the whole
-   log, the findings, the levels and every element's properties; then
-   changes to the graph, new log entries and findings as they come, and
-   once a second the levels, pipeline times, performance and what pages
-   watch or measure. Each graph is followed by the levels of its moment.
+   `pads`, `pad-events`, `latency`, `performance`. At the start: the
+   graph, the whole log, the findings, the levels and every element's
+   properties; then changes to the graph, new log entries and findings as
+   they come, and once a second the levels, pipeline times, performance
+   and what pages watch or measure. Each graph is followed by the levels of its moment.
    An element added later gets its properties once it is in its pipeline.
    A `problem` file starts with that state once or twice (the seconds kept
    are in two parts), and its properties come a little after each.

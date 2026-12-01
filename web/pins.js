@@ -6,6 +6,7 @@
 // back after a reload or when the pad is created again.
 
 import { AudioMeter } from "./meters.js";
+import { PadEvents } from "./padevents.js";
 import { PictureView } from "./picture.js";
 import { selectingIn, tip } from "./tooltip.js";
 import { formatBytes, formatSpan, formatStamp, rawNs } from "./units.js";
@@ -49,7 +50,6 @@ const ROWS = [
   ["totals", "total"],
   ["lists", "lists", "Buffer lists: several buffers pushed at once (RTP, " +
     "network); last values come from the last buffer of a list"],
-  ["events", "events", "Seen since the pad was pinned"],
 ];
 
 // Set by GStreamer for its own bookkeeping, not by the stream.
@@ -140,8 +140,8 @@ export class Pins {
 
   // What is remembered of a pin.
   saved(pin) {
-    const { path, detached, x, y, dx, dy, folded, from } = pin;
-    return { path, detached, x, y, dx, dy, folded, from };
+    const { path, detached, x, y, dx, dy, folded, from, tab, filter } = pin;
+    return { path, detached, x, y, dx, dy, folded, from, tab, filter };
   }
 
   save() {
@@ -157,7 +157,8 @@ export class Pins {
 
   create(saved) {
     const pin = {
-      ...OFFSET, detached: false, x: 0, y: 0, folded: false, ...saved,
+      ...OFFSET, detached: false, x: 0, y: 0, folded: false, tab: "live",
+      filter: "all", ...saved,
       id: null, sent: false, gone: false, stats: null, video: false,
       // A new card gets a place free of other cards when first drawn; a
       // remembered one keeps its own.
@@ -212,6 +213,7 @@ export class Pins {
       pin.sent = false;
       pin.audio?.clear();
       pin.picture?.clear();
+      pin.events?.clear();
     }
   }
 
@@ -219,6 +221,33 @@ export class Pins {
     pin.audio = new AudioMeter(pin.card, head);
     pin.audio.attachMini(pin.summary);
     pin.picture = new PictureView(pin.card, head);
+    pin.events = new PadEvents(pin, head, () => {
+      this.save();
+      this.fill(pin);
+      this.place();
+    });
+  }
+
+  // A "pad-events" message.
+  applyEvents(message) {
+    for (const entry of Array.isArray(message?.pads) ? message.pads : []) {
+      const pin = [...this.pins.values()].find((p) => p.id === entry?.pad);
+      pin?.events?.apply(entry.entries);
+    }
+    this.place();
+  }
+
+  // A recording at one moment: every "pad-events" message up to it.
+  showEvents(messages) {
+    const byPad = new Map();
+    for (const message of messages)
+      for (const entry of Array.isArray(message?.pads) ? message.pads : [])
+        if (Array.isArray(entry?.entries))
+          byPad.set(entry.pad, [...byPad.get(entry.pad) ?? [],
+            ...entry.entries]);
+    for (const pin of this.pins.values())
+      pin.events?.replace(byPad.get(pin.id) ?? []);
+    this.place();
   }
 
   // A "video" message.
@@ -262,6 +291,7 @@ export class Pins {
           this.unwatch(pin);
         pin.audio?.clear();
         pin.picture?.clear();
+        pin.events?.clear();
         pin.id = entry.id;
         pin.sent = false;
       }
@@ -543,9 +573,6 @@ export class Pins {
     set("lists", s.lists ? `${s.lists}, ~${(s.list_buffers / s.lists)
       .toFixed(1)} buffers each` : "—");
     this.fillExtra(pin);
-    const events = Object.entries(s.events).filter(([, n]) => n > 0)
-      .map(([name, n]) => `${name} ${n}`);
-    set("events", events.length ? events.join(", ") : "—");
     pin.summary.textContent = pin.folded
       ? `${w ? w.buffers_per_s.toFixed(1) : "—"}/s · ${l ? late(l.delay, unit)
         : "—"}` : "";

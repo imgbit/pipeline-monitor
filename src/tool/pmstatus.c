@@ -37,8 +37,9 @@ typedef struct
   gint64 seen_at;
   /* Recordings only: the last properties of each element. */
   GHashTable *props;
-  /* Log entries by id, as last seen. */
-  GHashTable *log;
+  /* Log entries by id, as last seen; events and queries at watched pads
+   * by "pad/id". */
+  GHashTable *log, *events;
   gint64 started, at, length;
   gchar *end;
   gboolean recording;
@@ -78,6 +79,7 @@ status_free (Status * s)
   g_clear_pointer (&s->pads, json_node_unref);
   g_clear_pointer (&s->props, g_hash_table_unref);
   g_hash_table_unref (s->log);
+  g_hash_table_unref (s->events);
   g_free (s->end);
   g_clear_object (&s->conn);
   g_clear_pointer (&s->seen, g_hash_table_unref);
@@ -99,6 +101,8 @@ status_new (const gchar * source)
   s->log = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free,
       (GDestroyNotify) json_node_unref);
   s->props = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free,
+      (GDestroyNotify) json_node_unref);
+  s->events = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
       (GDestroyNotify) json_node_unref);
   return s;
 }
@@ -340,6 +344,22 @@ keep (Status * s, JsonNode * node)
 
       *id = inum (obj (e), "element");
       g_hash_table_replace (s->props, id, json_node_ref (e));
+    }
+  } else if (g_str_equal (type, "pad-events")) {
+    JsonArray *pads = arr (m, "pads");
+    guint i, j;
+
+    for (i = 0; pads && i < json_array_get_length (pads); i++) {
+      JsonObject *p = obj (json_array_get_element (pads, i));
+      JsonArray *entries = arr (p, "entries");
+
+      for (j = 0; entries && j < json_array_get_length (entries); j++) {
+        JsonNode *e = json_array_get_element (entries, j);
+
+        g_hash_table_replace (s->events, g_strdup_printf ("%" G_GINT64_FORMAT
+                "/%" G_GINT64_FORMAT, inum (p, "pad"), inum (obj (e), "id")),
+            json_node_ref (e));
+      }
     }
   } else if (g_str_equal (type, "end")) {
     g_free (s->end);
@@ -2248,6 +2268,177 @@ print_one_pad (Status * s, const gchar * name, gboolean json)
   }
 }
 
+/* Caps or a structure in short: without the types of values, at most 100
+ * letters; how many structures when there are more. */
+static gchar *
+short_structure (const gchar * text)
+{
+  static GRegex *types;
+  gchar **parts, *plain, *out;
+  guint n;
+
+  if (text == NULL)
+    return g_strdup ("");
+  if (g_once_init_enter (&types))
+    g_once_init_leave (&types, g_regex_new ("\\((string|int|fraction|"
+            "boolean|uint|double|guint64|gint64|GstFormat|bitmask)\\)", 0, 0,
+            NULL));
+  parts = g_strsplit (text, "; ", -1);
+  n = g_strv_length (parts);
+  /* An event's or query's own name says nothing the line does not. */
+  if (g_str_has_prefix (parts[0], "GstEvent") ||
+      g_str_has_prefix (parts[0], "GstQuery")) {
+    const gchar *comma = strchr (parts[0], ',');
+
+    memmove (parts[0], comma ? comma + 2 : "", strlen (comma ? comma + 2 :
+            "") + 1);
+  }
+  g_strchomp (parts[0]);
+  if (g_str_has_suffix (parts[0], ";"))
+    parts[0][strlen (parts[0]) - 1] = '\0';
+  plain = g_regex_replace_literal (types, parts[0], -1, 0, "", 0, NULL);
+  if (g_utf8_strlen (plain, -1) > 100) {
+    gchar *cut = g_utf8_substring (plain, 0, 99);
+
+    g_free (plain);
+    plain = g_strconcat (cut, "…", NULL);
+    g_free (cut);
+  }
+  out = n > 1 ? g_strdup_printf ("%s … (%u structures)", plain, n) :
+      g_strdup (plain);
+  g_free (plain);
+  g_strfreev (parts);
+  return out;
+}
+
+/* An event or query at a pad, in short. */
+static gchar *
+event_detail (JsonObject * e)
+{
+  JsonObject *i = child_obj (e, "info");
+  const gchar *type = str (e, "type");
+  gboolean query = g_strcmp0 (str (e, "what"), "query") == 0;
+
+  if (g_strcmp0 (type, "segment") == 0 && i) {
+    gchar *start = span_text (num (i, "start")), *stop = has_number (i,
+        "stop") ? span_text (num (i, "stop")) : g_strdup ("∞");
+    gchar *text = g_strdup_printf ("%s, %s – %s", str (i, "format"), start,
+        stop);
+
+    g_free (start);
+    g_free (stop);
+    return text;
+  }
+  if (g_strcmp0 (type, "seek") == 0 && i) {
+    gchar *start = has_number (i, "start") ? span_text (num (i, "start")) :
+        g_strdup ("?");
+    gchar *text = g_strdup_printf ("to %s", start);
+
+    g_free (start);
+    return text;
+  }
+  if (g_strcmp0 (type, "qos") == 0 && i && has_number (i, "diff")) {
+    gdouble diff = num (i, "diff");
+    gchar *span = span_text (fabs (diff));
+    gchar *text = g_strdup_printf ("%s, %s %s", str (i, "type"), span,
+        diff > 0 ? "late" : "early");
+
+    g_free (span);
+    return text;
+  }
+  if (query && g_strcmp0 (type, "latency") == 0 && i &&
+      json_object_has_member (i, "live")) {
+    gchar *min = span_text (num (i, "min")), *max = has_number (i, "max") ?
+        span_text (num (i, "max")) : g_strdup ("∞");
+    gchar *text = g_strdup_printf ("%s, %s – %s",
+        json_object_get_boolean_member_with_default (i, "live", FALSE) ?
+        "live" : "not live", min, max);
+
+    g_free (min);
+    g_free (max);
+    return text;
+  }
+  return short_structure (str (e, "text"));
+}
+
+/* What was on the pad before it was watched, then by the time shown (a
+ * repeat moves to its latest). */
+static gint
+older_entry_first (gconstpointer a, gconstpointer b)
+{
+  JsonObject *x = obj (*(JsonNode **) a), *y = obj (*(JsonNode **) b);
+  gboolean sx = json_object_get_boolean_member_with_default (x, "sticky",
+      FALSE);
+  gboolean sy = json_object_get_boolean_member_with_default (y, "sticky",
+      FALSE);
+  gint64 tx = inum (x, "last"), ty = inum (y, "last");
+
+  if (sx != sy)
+    return sx ? -1 : 1;
+  if (tx != ty)
+    return tx < ty ? -1 : 1;
+  return inum (x, "id") < inum (y, "id") ? -1 : 1;
+}
+
+/* The events and queries seen at the pad (id), oldest first; the last
+ * max of them (0: all). */
+static void
+print_events (Status * s, gint64 pad, gboolean json, guint max)
+{
+  GPtrArray *list = g_ptr_array_new ();
+  gchar *prefix = g_strdup_printf ("%" G_GINT64_FORMAT "/", pad);
+  GHashTableIter iter;
+  gpointer key, value;
+  guint i;
+
+  g_hash_table_iter_init (&iter, s->events);
+  while (g_hash_table_iter_next (&iter, &key, &value))
+    if (g_str_has_prefix (key, prefix))
+      g_ptr_array_add (list, value);
+  g_ptr_array_sort (list, older_entry_first);
+  if (json) {
+    g_print ("{\"type\":\"pad-events\",\"pads\":[{\"pad\":%" G_GINT64_FORMAT
+        ",\"entries\":[", pad);
+    for (i = 0; i < list->len; i++) {
+      gchar *text = node_text (g_ptr_array_index (list, i), FALSE);
+
+      g_print ("%s%s", i ? "," : "", text);
+      g_free (text);
+    }
+    g_print ("]}]}\n");
+  } else if (list->len == 0) {
+    g_print ("Events and queries: none seen\n");
+  } else {
+    g_print ("Events and queries%s:\n", max && list->len > max ?
+        " (the last ones)" : "");
+    for (i = max && list->len > max ? list->len - max : 0; i < list->len;
+        i++) {
+      JsonObject *e = obj (g_ptr_array_index (list, i));
+      gboolean query = g_strcmp0 (str (e, "what"), "query") == 0;
+      gboolean refused = query && json_object_has_member (e, "ok") &&
+          !json_object_get_boolean_member (e, "ok");
+      gint64 at = inum (e, "last");
+      gchar *day = wall_text (at);
+      gchar *when = json_object_get_boolean_member_with_default (e, "sticky",
+          FALSE) ? g_strdup ("before    ") : g_strdup_printf ("%s.%d", day,
+          (gint) (at % G_USEC_PER_SEC / 100000));
+      gchar *detail = event_detail (e);
+      gchar *count = inum (e, "count") > 1 ? g_strdup_printf (" ×%"
+          G_GINT64_FORMAT, inum (e, "count")) : g_strdup ("");
+
+      g_print ("  %s %s %s%s%s%s%s%s\n", when, g_strcmp0 (str (e, "dir"),
+              "up") == 0 ? "↑" : "↓", str (e, "type"), query ? " query" : "",
+          refused ? " refused" : "", *detail ? ": " : "", detail, count);
+      g_free (count);
+      g_free (detail);
+      g_free (when);
+      g_free (day);
+    }
+  }
+  g_ptr_array_unref (list);
+  g_free (prefix);
+}
+
 static void
 print_json (Status * s)
 {
@@ -2286,7 +2477,7 @@ print_json (Status * s)
 
 typedef struct
 {
-  gboolean graph, json, watch;
+  gboolean graph, json, watch, events;
   gint log;
   gint64 for_ms;
   gchar *element, *pad, *url, *at;
@@ -2298,6 +2489,21 @@ show (Status * s, Options * o)
 {
   gint errors = count_errors (s);
 
+  if (o->pad && o->events) {
+    JsonObject *p = find_one_pad (s, o->pad);
+
+    if (p == NULL)
+      return 2;
+    if (!o->json) {
+      print_header (s);
+      g_print ("%s%s\n", str (p, "path"), s->recording ? "" : s->window_ms >
+          0 ? ", watched" : " (until Ctrl+C)");
+    }
+    /* Until stopped the screen shows the newest. */
+    print_events (s, inum (p, "id"), o->json, !s->recording &&
+        s->window_ms == 0 ? 30 : 0);
+    return errors ? 1 : 0;
+  }
   if (o->pad) {
     gint code;
 
@@ -2526,6 +2732,9 @@ pm_status_main (gint argc, gchar ** argv)
           "One pad (element:pad or its path): its flow, audio levels or "
           "what the picture shows, each second until Ctrl+C (or --for)",
         "PAD"},
+    {"events", 0, 0, G_OPTION_ARG_NONE, &o.events,
+          "With --pad: the events and queries that passed it (since it was "
+          "watched)", NULL},
     {"log", 0, 0, G_OPTION_ARG_NONE, &log_flag,
         "The errors and warnings logged", NULL},
     {"last", 0, 0, G_OPTION_ARG_STRING, &log_text,
@@ -2577,7 +2786,7 @@ pm_status_main (gint argc, gchar ** argv)
   if (argc > 2 || (argc == 2 && (o.url || o.watch || for_text)) ||
       (o.at && argc != 2) || (log_text && !log_flag) ||
       (log_text && atoi (log_text) <= 0) || (for_text && o.watch) ||
-      (o.pad && (o.element || o.graph || log_flag))) {
+      (o.pad && (o.element || o.graph || log_flag)) || (o.events && !o.pad)) {
     g_printerr ("pipeline-monitor: see pipeline-monitor status --help\n");
     return 2;
   }

@@ -1267,7 +1267,7 @@ function showRecording(text, name, title = null) {
     }
   }
   const byType = { graph: [], log: [], findings: [], levels: [], latency: [],
-    properties: [], pads: [] };
+    properties: [], pads: [], "pad-events": [] };
   // Only messages of the types shown, with their times.
   for (const message of messages)
     if (Object.hasOwn(byType, message?.type) &&
@@ -1456,6 +1456,7 @@ function seekTo(t) {
     message.elements.filter((e) => !e.gone).forEach(keepProperties);
   }
   pins.showStats(latestAt(v.byType.pads, at));
+  pins.showEvents(v.byType["pad-events"].filter((m) => m.time <= at));
   elementPins.showStats({ time: at, elements: [...v.properties.values()] });
   refreshProperties();
   if (dock.current === "performance")
@@ -1920,6 +1921,8 @@ function handleMessage(message) {
     elementPins.apply(message);
   } else if (message.type === "pads") {
     pins.apply(message);
+  } else if (message.type === "pad-events") {
+    pins.applyEvents(message);
   } else if (message.type === "audio") {
     pins.applyAudio(message);
   } else if (message.type === "video") {

@@ -5,6 +5,7 @@
 #include "pmvideo.h"
 #include "pmjson.h"
 #include "pmlevels.h"
+#include "pmpadlog.h"
 
 #include <math.h>
 #include <string.h>
@@ -81,6 +82,8 @@ struct _PmPadStats
   GstClock *clock;
   GstClockTime base_time;
   GstClockTime refreshed;
+  /* Events and queries that passed. */
+  PmPadLog *log;
   /* Each kind's state, or the reason there is none: replaced at CAPS
    * events by the streaming thread, under the lock; the probe reads it
    * there without the lock (events and buffers of a pad are not probed at
@@ -103,7 +106,10 @@ struct _PmEntry
   GWeakRef pad;
   gulong probe;
   PmPadStats *stats;
+  /* Client -> the newest event log change it was sent (guint64 *). */
   GHashTable *clients;
+  /* The same for recordings. */
+  guint64 recorded;
   PmSlot window[HISTORY_SLOTS];
   guint64 ticks;
   /* Copied from the stats at each media tick, for the messages: each
@@ -138,6 +144,7 @@ stats_unref (PmPadStats * stats)
       kind (k)->free (stats->media[k].state);
     g_free (stats->media[k].reason);
   }
+  pm_pad_log_free (stats->log);
   g_mutex_clear (&stats->lock);
   g_free (stats);
 }
@@ -269,6 +276,20 @@ set_media (PmPadStats * stats, GstCaps * caps)
       kind (k)->free (old[k]);
 }
 
+/* The pipeline's running time now, for an event or query at pad. */
+static GstClockTime
+running_time (GstPad * pad)
+{
+  GstElement *element = gst_pad_get_parent_element (pad);
+  GstClockTime running = GST_CLOCK_TIME_NONE;
+
+  if (element != NULL) {
+    running = gst_element_get_current_running_time (element);
+    gst_object_unref (element);
+  }
+  return running;
+}
+
 /* Runs on the streaming thread for every buffer: keep it short. */
 static GstPadProbeReturn
 on_probe (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
@@ -279,8 +300,18 @@ on_probe (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
   GstBufferList *list = NULL;
   guint k;
 
+  if (info->type & GST_PAD_PROBE_TYPE_QUERY_BOTH) {
+    pm_pad_log_query (stats->log, GST_PAD_PROBE_INFO_QUERY (info),
+        (info->type & GST_PAD_PROBE_TYPE_QUERY_UPSTREAM) != 0,
+        (info->type & GST_PAD_PROBE_TYPE_PULL) != 0, running_time (pad));
+    return GST_PAD_PROBE_OK;
+  }
   if (info->type & GST_PAD_PROBE_TYPE_EVENT_BOTH) {
     GstEvent *event = GST_PAD_PROBE_INFO_EVENT (info);
+
+    pm_pad_log_event (stats->log, event,
+        (info->type & GST_PAD_PROBE_TYPE_EVENT_UPSTREAM) != 0, FALSE,
+        running_time (pad));
 
     if (GST_EVENT_TYPE (event) == GST_EVENT_CAPS) {
       GstCaps *caps;
@@ -335,6 +366,13 @@ on_probe (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
   return GST_PAD_PROBE_OK;
 }
 
+static gboolean
+log_sticky (GstPad * pad, GstEvent ** event, gpointer user_data)
+{
+  pm_pad_log_event (user_data, *event, FALSE, TRUE, GST_CLOCK_TIME_NONE);
+  return TRUE;
+}
+
 static PmPadStats *
 stats_new (GstPad * pad)
 {
@@ -348,6 +386,8 @@ stats_new (GstPad * pad)
   stats->refreshed = GST_CLOCK_TIME_NONE;
   stats->slot.begin = gst_util_get_timestamp ();
   gst_segment_init (&stats->values.segment, GST_FORMAT_UNDEFINED);
+  stats->log = pm_pad_log_new ();
+  gst_pad_sticky_events_foreach (pad, log_sticky, stats->log);
 
   /* A pad watched mid-stream already had its caps and segment. */
   {
@@ -423,7 +463,7 @@ pm_monitor_add (PmMonitor * monitor, gpointer client, guint64 pad_id)
   g_mutex_lock (&monitor->lock);
   entry = g_hash_table_lookup (monitor->entries, &pad_id);
   if (entry != NULL) {
-    g_hash_table_add (entry->clients, client);
+    g_hash_table_insert (entry->clients, client, g_new0 (guint64, 1));
     entry->new_client = TRUE;
     g_mutex_unlock (&monitor->lock);
     return TRUE;
@@ -439,14 +479,15 @@ pm_monitor_add (PmMonitor * monitor, gpointer client, guint64 pad_id)
   entry->pad_id = pad_id;
   entry->pad_path = pm_model_path (monitor->model, pad_id);
   g_weak_ref_init (&entry->pad, pad);
-  entry->clients = g_hash_table_new (NULL, NULL);
-  g_hash_table_add (entry->clients, client);
+  entry->clients = g_hash_table_new_full (NULL, NULL, NULL, g_free);
+  g_hash_table_insert (entry->clients, client, g_new0 (guint64, 1));
   entry->stats = stats_new (pad);
   for (guint k = 0; k < N_KINDS; k++)
     entry->media[k].seq = G_MAXUINT;
   entry->probe = gst_pad_add_probe (pad, GST_PAD_PROBE_TYPE_BUFFER |
-      GST_PAD_PROBE_TYPE_BUFFER_LIST | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM |
-      GST_PAD_PROBE_TYPE_EVENT_FLUSH, on_probe, entry->stats,
+      GST_PAD_PROBE_TYPE_BUFFER_LIST | GST_PAD_PROBE_TYPE_EVENT_BOTH |
+      GST_PAD_PROBE_TYPE_EVENT_FLUSH | GST_PAD_PROBE_TYPE_QUERY_BOTH,
+      on_probe, entry->stats,
       (GDestroyNotify) stats_unref);
   gst_object_unref (pad);
   g_hash_table_insert (monitor->entries, &entry->pad_id, entry);
@@ -546,6 +587,7 @@ pm_monitor_tick (PmMonitor * monitor)
     entry->stats->slot.begin = now;
     g_mutex_unlock (&entry->stats->lock);
     slot->end = now;
+    pm_pad_log_expire (entry->stats->log, g_get_real_time ());
   }
   g_mutex_unlock (&monitor->lock);
 }
@@ -743,6 +785,44 @@ pm_monitor_stats_json (PmMonitor * monitor, gpointer client)
   g_ptr_array_unref (entries);
   g_mutex_unlock (&monitor->lock);
   return g_string_free (json, FALSE);
+}
+
+/* The client's pads' new events and queries as {"pads":[{"pad":…,
+ * "pad_path":…,"entries":[…]}]}, or NULL if there are none; client NULL:
+ * those not recorded yet. */
+gchar *
+pm_monitor_events_json (PmMonitor * monitor, gpointer client)
+{
+  GString *json = g_string_new ("{\"pads\":[");
+  GPtrArray *entries;
+  gboolean any = FALSE;
+  guint i;
+
+  g_mutex_lock (&monitor->lock);
+  entries = entries_of (monitor, client);
+  g_ptr_array_sort (entries, compare_entries);
+  for (i = 0; i < entries->len; i++) {
+    PmEntry *entry = g_ptr_array_index (entries, i);
+    guint64 *since = client ? g_hash_table_lookup (entry->clients, client) :
+        &entry->recorded;
+    gsize start = json->len;
+
+    g_string_append_printf (json, "%s{\"pad\":%" G_GUINT64_FORMAT
+        ",\"pad_path\":", any ? "," : "", entry->pad_id);
+    pm_json_append_string (json, entry->pad_path);
+    g_string_append (json, ",\"entries\":");
+    *since = pm_pad_log_json (entry->stats->log, *since, json);
+    if (g_str_has_suffix (json->str, "[]")) {
+      g_string_truncate (json, start);
+      continue;
+    }
+    g_string_append_c (json, '}');
+    any = TRUE;
+  }
+  g_ptr_array_unref (entries);
+  g_mutex_unlock (&monitor->lock);
+  g_string_append (json, "]}");
+  return g_string_free (json, !any);
 }
 
 /* All watched pads with their number of clients, for GET /api/pads. */

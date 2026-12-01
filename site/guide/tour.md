@@ -34,6 +34,14 @@
   gaps, the last buffer's age and timestamps, its delay against the
   clock. Fold, move or close the card. **time** in the header switches how
   times are shown (auto, ns, ms, s).
+- **Events and queries:** the card's **events** tab lists what passed the
+  pad since it was pinned, newest first: caps, segments, seeks and
+  flushes, QoS, tags, EOS, and queries with their answers (caps,
+  accept-caps, allocation, latency…). A query refused shows in red. A seek
+  with its flush and new segment, and the formats agreed at the start,
+  show as one entry each; repeats are counted. Click an entry for all of
+  it, with **copy**. Filters: events, queries, refused, no QoS. Pin two
+  pads to compare them side by side.
 
 ![A pinned video pad with its picture, and a pinned audio pad with its level meter](images/media.png)
 

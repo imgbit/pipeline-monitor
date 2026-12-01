@@ -22,7 +22,8 @@ variable, without changing your application, and open http://127.0.0.1:8765/.
 - Errors and warnings per element, collapsed when they repeat
 - Negotiated caps on every pad and link
 - Pinned pads: buffers per second, gaps, timestamps, delay; a picture of
-  raw video and a level meter of raw audio
+  raw video and a level meter of raw audio; the events and queries that
+  pass them, with their answers
 - Queue fill, latency per element, which thread runs each element and its
   CPU
 - Sinks against the pipeline clock: how early or late buffers arrive, and
@@ -168,6 +169,7 @@ pipeline-monitor status                  # every program found
 pipeline-monitor status --element queue0 # one element: pads, caps, queue, properties
 pipeline-monitor status --for 30         # 30 s: problems seen, errors meanwhile, highest queue fill
 pipeline-monitor status --pad mixer:src  # one pad each second: flow, audio levels, picture
+pipeline-monitor status --pad mixer:src --events  # the events and queries that pass it
 pipeline-monitor status --graph          # every element, link and caps
 pipeline-monitor status --log            # the errors and warnings logged
 pipeline-monitor status rec.jsonl --at 12.5  # a recording, at 12.5 s

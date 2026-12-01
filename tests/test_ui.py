@@ -2491,6 +2491,7 @@ def check_viewer(browser, rows, url):
     check_dot_viewer(browser)
     check_snapshot(browser, os.path.join(RECORDINGS, name))
     check_problem_recording(browser, os.path.join(RECORDINGS, name))
+    check_pad_events(browser, os.path.join(RECORDINGS, name))
     check_finding_age(browser, os.path.join(RECORDINGS, name))
     check_performance_recording(browser, os.path.join(RECORDINGS, name))
     check_switch_recordings(browser, os.path.join(RECORDINGS, name))
@@ -3497,6 +3498,120 @@ def check_stream_levels(browser, good):
         "the dragged card did not come back where it was"
     browser.click("#viewing-close")
     os.remove(path)
+
+
+# A pinned pad's events tab: newest first, a seek and its flush as one
+# entry, repeats counted, a refused query in red; filters; an entry opened
+# whole; the live tab without the old events row; earlier moments of the
+# recording without later entries.
+def check_pad_events(browser, good):
+    with open(good) as f:
+        lines = [json.loads(line) for line in f.read().splitlines()]
+    header, started = lines[0], lines[0]["started"]
+    graph = next(m for m in lines if m.get("type") == "graph"
+                 and m["pipelines"])
+    path, element = element_path_id(graph, "q-r")
+
+    def find(e):
+        if e["id"] == element:
+            return e
+        for c in e["children"]:
+            found = find(c)
+            if found:
+                return found
+    queue = next(filter(None, (find(p) for p in graph["pipelines"])))
+    pad = next(p for p in queue["pads"] if p["name"] == "src")
+
+    def entry(i, what, type, dir, t, **extra):
+        return {"id": i, "what": what, "type": type, "dir": dir,
+                "first": started + t, "last": started + t,
+                "running": t * 1000, "count": 1, **extra}
+    caps = "video/x-raw, format=(string)I420, width=(int)320, " \
+        "height=(int)240, framerate=(fraction)30/1"
+    first = [
+        entry(1, "event", "caps", "down", 0, sticky=True, running=None,
+              info={"caps": caps}, text=caps),
+        entry(2, "event", "seek", "up", 100000,
+              info={"rate": 1, "format": "time", "flags": ["flush"],
+                    "start": 2000000000, "stop": None}),
+        entry(3, "event", "flush-start", "down", 100100),
+        entry(4, "event", "flush-stop", "down", 100200,
+              info={"reset_time": True}),
+        entry(5, "event", "segment", "down", 100300,
+              info={"format": "time", "rate": 1, "start": 2000000000,
+                    "stop": None, "base": 0}),
+        entry(6, "event", "qos", "up", 200000, count=12,
+              info={"type": "underflow", "proportion": 1.1,
+                    "diff": 18000000}),
+        entry(7, "query", "accept-caps", "down", 300000, ok=False,
+              info={"caps": "video/x-raw, format=(string)RGB"},
+              text="video/x-raw, format=(string)RGB, width=(int)320"),
+    ]
+    later = [entry(8, "query", "latency", "up", 1500000, ok=True,
+                   info={"live": True, "min": 33000000, "max": None})]
+    message = lambda t, entries: {
+        "type": "pad-events", "protocol": 1, "time": started + t,
+        "pads": [{"pad": pad["id"], "pad_path": f"{path}:src",
+                  "entries": entries}]}
+    file = open_messages(browser, {**header, "view": {
+        "pins": [{"path": f"{path}:src", "tab": "events"}]}}, [
+        {**graph, "time": started}, message(500000, first),
+        message(1600000, later),
+        {"type": "end", "protocol": 1, "time": started + 2000000,
+         "reason": "stopped"}], "pad-events.jsonl")
+    card = "document.querySelector('.pin-card')"
+    titles = (f"[...{card}.querySelectorAll('.pin-list > .pin-entry')]"
+              ".map(e => e.querySelector('.pin-entry-title').textContent)")
+    browser.click("#step-next")
+    browser.click("#step-next")
+    assert browser.wait(f"!!{card} && {titles}.includes('latency query')"), \
+        browser.eval(f"JSON.stringify({titles})")
+    assert browser.eval(f"[...{card}.querySelectorAll('.pin-tabs button')]"
+                        ".map(b => b.textContent).join() === 'live,events'")
+    assert json.loads(browser.eval(f"JSON.stringify({titles})")) == [
+        "latency query", "accept-caps query refused", "qos", "seek to 2 s",
+        "caps"], browser.eval(f"JSON.stringify({titles})")
+    rows = f"[...{card}.querySelectorAll('.pin-list > .pin-entry')]"
+    assert browser.eval(f"{rows}[1].classList.contains('refused')")
+    assert browser.eval(f"{rows}[2].querySelector('.pin-entry-count')"
+                        ".textContent === '×12'")
+    assert browser.eval(f"{rows}[3].textContent.includes('flushed')")
+    assert browser.eval(f"{rows}[4].textContent.includes('before') && "
+                        f"{rows}[4].textContent.includes('I420 320×240 30/1')"), \
+        browser.eval(f"{rows}[4].textContent")
+
+    # The seek opened shows its four parts; the refused query its caps.
+    browser.eval("document.querySelector('.pin-list > .pin-entry:nth-child(4) .pin-entry-line').click()")
+    assert browser.wait(f"{card}.querySelectorAll('.pin-entry-members > "
+                        ".pin-entry').length === 4")
+    browser.eval("document.querySelector('.pin-list > .pin-entry:nth-child(2) .pin-entry-line').click()")
+    full = f"{card}.querySelector('.pin-entry-full pre')?.textContent ?? ''"
+    assert browser.wait(f"{full}.includes('format=(string)RGB,\\n')"), \
+        browser.eval(full)
+    assert browser.eval(f"!!{card}.querySelector('.pin-copy')")
+
+    browser.eval("document.querySelector('.pin-filters button:nth-child(4)').click()")
+    assert browser.wait(f"{titles}.join() === 'accept-caps query refused'"), \
+        browser.eval(f"JSON.stringify({titles})")
+    browser.eval("document.querySelector('.pin-filters button:nth-child(5)').click()")
+    assert browser.wait(f"!{titles}.includes('qos') && "
+                        f"{titles}.length === 4")
+    browser.eval("document.querySelector('.pin-filters button:nth-child(1)').click()")
+
+    # An earlier moment: the later entry is not there yet.
+    browser.click("#step-back")
+    assert browser.wait(f"!{titles}.includes('latency query') && "
+                        f"{titles}.includes('qos')"), \
+        browser.eval(f"JSON.stringify({titles})")
+
+    # The live tab has no events row any more.
+    browser.eval("document.querySelector('.pin-tabs button:nth-child(1)').click()")
+    assert browser.wait(f"{card}.querySelector('.pin-events').hidden")
+    assert browser.eval(f"![...{card}.querySelectorAll('.pin-rows dt')]"
+                        ".some(d => d.textContent === 'events')")
+    assert not browser.errors, f"errors in the page: {browser.errors}"
+    browser.click("#viewing-close")
+    os.remove(file)
 
 
 # A recording saved around a problem names it in its title.

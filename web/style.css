@@ -585,6 +585,58 @@ main {
 .pin-rows .group { margin-top: 3px; padding-top: 3px; border-top: 1px solid var(--border); }
 .pin-card.folded .pin-rows, .pin-card.folded .pin-note { display: none; }
 
+/* A pad card's tabs; on "events" the live parts make room for the list. */
+.pin-tabs { display: flex; gap: 4px; padding: 0 8px 4px; }
+.pin-tabs button, .pin-filters button {
+  font-size: 11px;
+  padding: 0 8px;
+  border-radius: 10px;
+  color: var(--muted);
+}
+.pin-tabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.pin-card.folded .pin-tabs, .pin-card.folded .pin-events { display: none; }
+.pin-card.events-on > :not(.pin-head):not(.pin-tabs):not(.pin-events) { display: none !important; }
+.pin-filters { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 6px 4px; }
+.pin-filters button { border: none; background: none; padding: 0 4px; }
+.pin-filters button.on { color: var(--accent); font-weight: 600; }
+.pin-newer { display: block; margin: 0 auto 4px; font-size: 11px; padding: 0 8px; }
+.pin-list { overflow-y: auto; padding: 0 8px 6px; border-top: 1px solid var(--border); }
+.pin-empty { color: var(--muted); padding: 6px 0; }
+.pin-entry { padding: 3px 0; border-bottom: 1px solid var(--border); }
+.pin-entry:last-child { border-bottom: none; }
+.pin-entry-line { display: flex; gap: 6px; align-items: baseline; cursor: pointer; }
+.pin-entry-time { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pin-entry-dir { color: var(--muted); }
+.pin-entry-title { font-weight: 600; }
+.pin-entry.group > .pin-entry-line .pin-entry-title::after { content: " ▸"; color: var(--muted); font-weight: 400; }
+.pin-entry.group.open > .pin-entry-line .pin-entry-title::after { content: " ▾"; }
+.pin-entry-count { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pin-entry-detail {
+  color: var(--muted);
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.pin-entry.open > .pin-entry-detail { display: block; }
+.pin-entry.refused .pin-entry-title, .pin-entry.refused > .pin-entry-detail { color: var(--error); }
+.pin-entry-members { padding-left: 10px; border-left: 2px solid var(--border); margin: 2px 0 0 4px; }
+.pin-entry-full { position: relative; margin: 3px 0 0 16px; }
+.pin-entry-full pre {
+  margin: 0;
+  padding: 4px 6px;
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--bg, rgba(127, 127, 127, 0.08));
+  border-radius: 4px;
+  user-select: text;
+}
+.pin-copy { position: absolute; top: 2px; right: 2px; font-size: 11px; padding: 0 6px; }
+
 #time-unit { min-width: 76px; }
 
 /* Queue levels and pipeline times */
