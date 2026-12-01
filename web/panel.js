@@ -602,12 +602,16 @@ function showPads(aside, element, index) {
   add(aside, "h3", "Pads");
   const table = add(aside, "table");
   const head = add(table, "tr");
-  for (const h of ["pad", "dir", "mode", "presence", "linked to", "caps"])
+  for (const h of ["pad", "mode", "presence", "linked to", "caps"])
     add(head, "th", h);
   for (const pad of element.pads) {
     const tr = add(table, "tr");
-    add(tr, "td", pad.ghost ? `${pad.name} (ghost)` : pad.name);
-    add(tr, "td", pad.direction);
+    // The direction only where the name does not say it (video_0).
+    const said = pad.name.startsWith(pad.direction);
+    const notes = [pad.ghost ? "ghost" : "", said ? "" : pad.direction]
+      .filter(Boolean);
+    add(tr, "td", notes.length ? `${pad.name} (${notes.join(", ")})`
+      : pad.name);
     add(tr, "td", pad.mode || "—");
     add(tr, "td", pad.presence || "—");
     const peers = index.peers.get(pad.id) || [];
@@ -631,7 +635,7 @@ function showPads(aside, element, index) {
     const full = document.createElement("tr");
     full.className = "caps-full";
     const td = add(full, "td");
-    td.colSpan = 6;
+    td.colSpan = 5;
     td.appendChild(capsList(pad.caps));
     const set = (open) => {
       toggle.setAttribute("aria-expanded", String(open));

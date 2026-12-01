@@ -1702,9 +1702,9 @@ def check_pull_mode(browser, serve):
             " === 'fakesink0'"), "could not select the sink"
         cells = ("[...document.querySelectorAll('#details tr')].find(r => "
                  "r.cells[0]?.textContent === 'sink')")
-        assert browser.wait(f"{cells}?.cells[2].textContent === 'pull'"), \
+        assert browser.wait(f"{cells}?.cells[1].textContent === 'pull'"), \
             "no mode in the details panel"
-        assert browser.eval(f"{cells}.cells[5].dataset.tip.includes("
+        assert browser.eval(f"{cells}.cells[4].dataset.tip.includes("
                             "'pulled')")
         close_details(browser)
     finally:
@@ -3444,17 +3444,23 @@ def check_stream_levels(browser, good):
         r.selectNodeContents(cell);
         return new Set([...r.getClientRects()].map(q => Math.round(q.top))).size; };
       const table = [...document.querySelectorAll('#details table')]
-        .find(t => t.rows[0]?.cells[3]?.textContent === 'presence');
+        .find(t => t.rows[0]?.cells[2]?.textContent === 'presence');
       const heads = [...table.rows[0].cells].map(c => { const r =
         document.createRange(); r.selectNodeContents(c);
         return r.getBoundingClientRect(); });
       return {wrapped: [...table.rows].slice(1).flatMap(row =>
-          [...row.cells].slice(0, 4).filter(c => lines(c) > 1)
+          [...row.cells].slice(0, 3).filter(c => lines(c) > 1)
             .map(c => c.textContent)),
         touching: heads.slice(1).filter((h, i) => h.left - heads[i].right < 4)
-          .length};
+          .length,
+        heads: [...table.rows[0].cells].map(c => c.textContent).join(),
+        named: [...table.rows].slice(1).map(r => r.cells[0].textContent)
+          .filter(n => n.includes('('))};
     })())"""))
-    assert table == {"wrapped": [], "touching": 0}, f"the pad table: {table}"
+    # No direction column: the names say it (src_0, sink_0).
+    assert table == {"wrapped": [], "touching": 0,
+                     "heads": "pad,mode,presence,linked to,caps",
+                     "named": []}, f"the pad table: {table}"
     close_details(browser)
 
     # Open and Reload as wide: the next buttons line up.

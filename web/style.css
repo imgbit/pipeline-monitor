@@ -55,6 +55,9 @@
 html, body {
   margin: 0;
   height: 100%;
+  /* Safari on iPhone enlarges long text (an opened caps list) otherwise. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   background: var(--bg);
   color: var(--fg);
   font: 13px var(--font);
