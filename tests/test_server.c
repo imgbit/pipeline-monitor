@@ -2498,6 +2498,16 @@ levels_entry (const gchar * suffix, JsonNode ** root)
  * the counts; what this GStreamer cannot read is null (counts and
  * appsink's level before 1.28). appsrc: buffers timed 10 s ahead wait in
  * it behind a syncing sink; appsink: nobody pulls. */
+/* Its streaming thread has sent a segment (on a slow machine, after the
+ * level is already up). */
+static gboolean
+has_segment (JsonObject * q)
+{
+  JsonNode *segment = json_object_get_member (q, "segment");
+
+  return segment != NULL && JSON_NODE_HOLDS_OBJECT (segment);
+}
+
 static void
 test_app_levels (void)
 {
@@ -2526,7 +2536,8 @@ test_app_levels (void)
   for (tries = 0, q = NULL; tries < 50; tries++) {
     g_clear_pointer (&root, json_node_unref);
     q = levels_entry ("/al-src", &root);
-    if (q && json_array_get_length (json_object_get_array_member (q,
+    if (q && has_segment (q) &&
+        json_array_get_length (json_object_get_array_member (q,
                 "levels")) == 1 && json_object_get_int_member
         (json_array_get_object_element (json_object_get_array_member (q,
                     "levels"), 0), "bytes") >= 5 * 256)
@@ -2554,7 +2565,7 @@ test_app_levels (void)
   for (tries = 0; tries < 50; tries++) {
     g_clear_pointer (&root, json_node_unref);
     q = levels_entry ("/al-sink", &root);
-    if (q && (!new_counts || json_object_get_int_member
+    if (q && has_segment (q) && (!new_counts || json_object_get_int_member
             (json_object_get_object_member (q, "counts"), "in") >= 3))
       break;
     g_usleep (100 * G_TIME_SPAN_MILLISECOND);
