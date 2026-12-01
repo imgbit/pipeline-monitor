@@ -521,8 +521,9 @@ the latest started first.
    "running":true}]}
 ```
 
-`kind`: `recording` or `snapshot` (`null` for a file whose header cannot
-be read); `started` when it began, `last` the last write (µs since 1970);
+`kind`: `recording`, `snapshot` or, since 0.16, `problem` (saved around a
+problem with `record=problems`; then `reason` says which), or `null` for a
+file whose header cannot be read; `started` when it began, `last` the last write (µs since 1970);
 `size` in bytes; `running` while it is being written. `failure`: why the
 last recording ended early (it could not be written, e.g. the disk is
 full), until the next one starts; otherwise `null`.
@@ -612,7 +613,8 @@ version, and readers ignore what they do not know.
     "view":{"pins":[...],"measuring":[...],"selected":"pipeline0/queue0",...}}
    ```
 
-   `kind` is `recording` or `snapshot`; `started` is µs since 1970;
+   `kind` is `recording`, `snapshot` or `problem`; `started` is µs since
+   1970; a `problem` file has `reason`, the problem's text;
    `hello` is the program's [hello](#hello); `view` is what the page that
    started it showed (pins, measurements, the selected element, collapsed
    bins), or `null`.
@@ -624,18 +626,20 @@ version, and readers ignore what they do not know.
    once a second the levels, pipeline times, performance and what pages
    watch or measure. Each graph is followed by the levels of its moment.
    An element added later gets its properties once it is in its pipeline.
+   A `problem` file starts with that state once or twice (the seconds kept
+   are in two parts), and its properties come a little after each.
 3. The last line, `{"type":"end",…,"reason":…}`: `stopped`, `limit` (the
-   file reached its size), `snapshot` (a snapshot is complete),
+   file reached its size), `snapshot` (a snapshot is complete), `problem`,
    `program-ended` or `error` (it could not be written; see `failure` in
    [recordings](#recordings)). After a crash it is missing and the last
    line may be cut off; readers skip lines they cannot read.
 
 Passwords in URIs (`rtsp://user:password@host` becomes
 `rtsp://(hidden)@host`) and the values of properties whose name has a part
-`password`, `passwd`, `passphrase`, `secret`, `token`, `credential(s)` or
-`auth`, or ends in `key`, are replaced by `(hidden)` before writing.
+`password`, `passwd`, `passphrase`, `pw`, `secret`, `token`,
+`credential(s)` or `auth`, or ends in `key`, are replaced by `(hidden)` before writing.
 
-Names: `pipeline-monitor-<program>-<YYYYMMDD-HHMMSS>[-snapshot][-N].jsonl`.
+Names: `pipeline-monitor-<program>-<YYYYMMDD-HHMMSS>[-snapshot|-problem][-N].jsonl`.
 
 ## Example
 

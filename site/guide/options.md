@@ -13,6 +13,9 @@ GST_TRACERS="pipeline-monitor(port=9000,record=on)" ./my-program
 | `flow=false` | on | no data flow tracking: where data stopped, which thread runs each element (saves about 10 ns per push; any GStreamer tracer costs about 90 ns per push on its own) |
 | `wait=true` | off | hold the program at start until a page is open |
 | `record=on` | off | record from the start, also without a page, until the program ends |
+| `record=problems` | off | keep the last seconds in memory; when a problem appears, save them and 5 s more ([below](#problems)) |
+| `record-last=30s` | `30s` | with `record=problems`: how much before the problem is kept (`5s` to `10m`) |
+| `record-problems-max=N` | `5` | with `record=problems`: the most files in one run |
 | `recordings=PATH` | `~/.local/share/pipeline-monitor/recordings` (Windows: `%LOCALAPPDATA%\pipeline-monitor\recordings`) | where recordings go (on Windows write the path with `/`) |
 | `record-file-max=SIZE` | `100M` | a recording ends at this size |
 | `record-total-max=SIZE` | `1G` | above this, the oldest recordings are deleted |
@@ -34,6 +37,23 @@ Sizes take `K`, `M` or `G`.
 | `--no-browser` | only print the address |
 | `pipeline-monitor status` | what the page shows, as text ([below](#status)) |
 | `--version` | the version |
+
+<h3 id="problems">Saving the seconds before a problem</h3>
+
+For a program that runs for hours with no one watching:
+`GST_TRACERS="pipeline-monitor(record=problems)"`. It keeps the last 30 s
+in memory and writes nothing until a problem appears: an error, or data
+that stops moving (a full queue, a blocked push, a stuck or starved
+pipeline). Then it saves those seconds and 5 s more as a recording, and
+prints where:
+
+```
+pipeline-monitor: saved 35 s around "pipeline0/queue1 has been full for 5 s": …/pipeline-monitor-my-program-20261201-031502-problem.jsonl
+```
+
+It opens like any recording. The same problem is saved once per run, at
+most one file a minute, and `record-problems-max` files in all. A crash is
+not saved: for that, use the system's crash dump.
 
 <h3 id="remote">On another machine</h3>
 

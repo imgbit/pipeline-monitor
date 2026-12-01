@@ -53,7 +53,15 @@ typedef struct
   const gchar *dir;
   guint64 file_max, total_max;
   gboolean record;
+  /* record=problems: keep the last last_us in memory, save them around a
+   * problem, at most problems_max times. */
+  gboolean problems;
+  gint64 last_us;
+  guint problems_max;
 } PmRecordOptions;
+
+#define PM_RECORD_LAST_US (30 * G_USEC_PER_SEC)
+#define PM_RECORD_PROBLEMS_MAX 5
 
 #define PM_RECORD_FILE_MAX (100 * 1024 * 1024)
 #define PM_RECORD_TOTAL_MAX (1024 * 1024 * 1024)

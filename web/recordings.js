@@ -35,8 +35,16 @@ function duration(us) {
     : `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
 }
 
-// What a file holds, from its first and last lines: {kind, started, last},
-// or null if it is not a recording.
+// A recording's kind; one saved around a problem names it in its tooltip.
+function kindCell(row, kind, reason) {
+  const cell = add(row, "span", kind ?? "?", "rec-kind");
+  if (typeof reason === "string")
+    tip(cell, `Saved around: ${reason}`);
+  return cell;
+}
+
+// What a file holds, from its first and last lines: {kind, reason, started,
+// last}, or null if it is not a recording.
 async function readSummary(file) {
   const head = (await file.slice(0, 1024 * 1024).text()).split("\n")[0];
   let header;
@@ -59,7 +67,8 @@ async function readSummary(file) {
       // The first line of the tail is cut; a crash may cut the last.
     }
   }
-  return { kind: header.kind, started: header.started, last };
+  return { kind: header.kind, reason: header.reason, started: header.started,
+    last };
 }
 
 // The recordings panel: Record/Stop, Snapshot, Add file… and the list: the
@@ -231,7 +240,7 @@ export class RecordingsView {
     const row = add(fragment, "div", undefined, "rec-row added");
     row.dataset.file = f.file.name;
     add(add(row, "span", undefined, "rec-source"), "span", "file", "rec-tag");
-    add(row, "span", f.dot ? ".dot" : f.kind ?? "?", "rec-kind");
+    kindCell(row, f.dot ? ".dot" : f.kind, f.reason);
     tip(add(row, "span", new Date(f.started / 1000).toLocaleString(),
       "rec-time"), f.link ? `${f.file.name}, opened from ${f.link}`
       : `${f.file.name}, added from this computer (not uploaded)`);
@@ -314,7 +323,7 @@ export class RecordingsView {
         `rec-row${r.running ? " running" : ""}`);
       row.dataset.name = r.name;
       add(row, "span", undefined, "rec-source");
-      add(row, "span", r.kind ?? "?", "rec-kind");
+      kindCell(row, r.kind, r.reason);
       tip(add(row, "span", r.started
         ? new Date(r.started / 1000).toLocaleString() : "?", "rec-time"),
       r.name);

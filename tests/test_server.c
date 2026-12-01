@@ -20,6 +20,7 @@
 
 #include "envelope.h"
 #include "pmrecorder.h"
+#include "pmflight.h"
 #include "pmserver.h"
 
 static gboolean has_elements (const gchar * first, ...);
@@ -2892,6 +2893,53 @@ test_remote_token (void)
   g_free (own);
   g_free (cookie);
   g_free (location);
+}
+
+/* The last seconds: two halves, oldest first; a third drops the oldest;
+ * too much for the limit gives the newest half alone. */
+static void
+test_flight (void)
+{
+  PmFlight *f = pm_flight_new (10 * G_USEC_PER_SEC, 1000);
+  GPtrArray *lines;
+  gint64 since;
+
+  g_assert_true (pm_flight_due (f, 0));
+  pm_flight_add (f, "lost");
+  pm_flight_begin (f, 1000);
+  pm_flight_add (f, "a");
+  g_assert_false (pm_flight_due (f, 5 * G_USEC_PER_SEC));
+  g_assert_true (pm_flight_due (f, 1000 + 10 * G_USEC_PER_SEC));
+  pm_flight_begin (f, 2000);
+  pm_flight_add (f, "b");
+  lines = pm_flight_lines (f, 1000, &since);
+  g_assert_cmpuint (lines->len, ==, 2);
+  g_assert_cmpstr (g_ptr_array_index (lines, 0), ==, "a");
+  g_assert_cmpint (since, ==, 1000);
+  g_ptr_array_unref (lines);
+  pm_flight_begin (f, 3000);
+  pm_flight_add (f, "c");
+  lines = pm_flight_lines (f, 1000, &since);
+  g_assert_cmpuint (lines->len, ==, 2);
+  g_assert_cmpstr (g_ptr_array_index (lines, 0), ==, "b");
+  g_ptr_array_unref (lines);
+  lines = pm_flight_lines (f, 3, &since);
+  g_assert_cmpuint (lines->len, ==, 1);
+  g_assert_cmpstr (g_ptr_array_index (lines, 0), ==, "c");
+  g_assert_cmpint (since, ==, 3000);
+  g_ptr_array_unref (lines);
+  /* A half at half the memory limit is due. */
+  pm_flight_add (f, "0123456789012345678901234567890123456789012345678901234"
+      "56789012345678901234567890123456789012345678901234567890123456789012"
+      "3456789012345678901234567890123456789012345678901234567890123456789"
+      "0123456789012345678901234567890123456789012345678901234567890123456"
+      "7890123456789012345678901234567890123456789012345678901234567890123"
+      "4567890123456789012345678901234567890123456789012345678901234567890"
+      "1234567890123456789012345678901234567890123456789012345678901234567"
+      "8901234567890123456789012345678901234567890123456789");
+  g_assert_cmpuint (pm_flight_size (f), >=, 500);
+  g_assert_true (pm_flight_due (f, 3001));
+  pm_flight_free (f);
 }
 
 /* Which addresses are public, for the warning at start. */
@@ -5836,6 +5884,7 @@ main (int argc, char **argv)
   g_test_add_func ("/server/remote-token", test_remote_token);
   g_test_add_func ("/server/remote-random-token", test_remote_random_token);
   g_test_add_func ("/server/public-address", test_public_address);
+  g_test_add_func ("/server/flight", test_flight);
   g_test_add_func ("/server/remote-links", test_remote_links);
   g_test_add_func ("/server/remote-no-token", test_remote_no_token);
   g_test_add_func ("/server/secrets-hidden", test_secrets_hidden);

@@ -2490,6 +2490,7 @@ def check_viewer(browser, rows, url):
     check_app_compare(browser, os.path.join(RECORDINGS, name))
     check_dot_viewer(browser)
     check_snapshot(browser, os.path.join(RECORDINGS, name))
+    check_problem_recording(browser, os.path.join(RECORDINGS, name))
     check_finding_age(browser, os.path.join(RECORDINGS, name))
     check_performance_recording(browser, os.path.join(RECORDINGS, name))
     check_switch_recordings(browser, os.path.join(RECORDINGS, name))
@@ -3498,6 +3499,24 @@ def check_stream_levels(browser, good):
     os.remove(path)
 
 
+# A recording saved around a problem names it in its title.
+def check_problem_recording(browser, good):
+    with open(good) as f:
+        lines = [json.loads(line) for line in f.read().splitlines()]
+    header, started = lines[0], lines[0]["started"]
+    graph = next(m for m in lines if m.get("type") == "graph"
+                 and m["pipelines"])
+    open_messages(browser, {**header, "kind": "problem",
+                            "reason": "p/q1 has been full for 5 s"}, [
+        {**graph, "time": started},
+        {"type": "end", "protocol": 1, "time": started + 2000000,
+         "reason": "problem"}], "problem.jsonl")
+    title = "document.getElementById('viewing-text').textContent"
+    assert browser.wait(f"{title}.endsWith('around: p/q1 has been full "
+                        "for 5 s')"), browser.eval(title)
+    browser.click("#viewing-close")
+
+
 # A snapshot is one moment: its properties, written a few ms after its
 # graph, are shown; a pad without caps says so, without "yet" (it may be a
 # pipeline stopping).
@@ -3745,6 +3764,22 @@ def check_record_fails(browser, serve):
                                 "started": 1794139542123456}) + "\n")
         browser.set_file("#file-input", added)
         assert browser.wait(f"!!{added_row('added.jsonl')}")
+        # One saved around a problem names it in its tooltip.
+        problem = os.path.join(RECORDINGS, "problem.jsonl")
+        with open(problem, "w") as f:
+            f.write(json.dumps({"format": "pipeline-monitor-recording",
+                                "version": 1, "kind": "problem",
+                                "started": 1794139542123456,
+                                "reason": "p/q1 has been full for 5 s"})
+                    + "\n")
+        browser.set_file("#file-input", problem)
+        kind = f"{added_row('problem.jsonl')}?.querySelector('.rec-kind')"
+        assert browser.wait(f"({kind}?.dataset.tip ?? '').includes("
+                            "'p/q1 has been full')"), browser.eval(
+            f"{kind}?.outerHTML")
+        assert browser.eval(f"!{added_row('added.jsonl')}"
+                            "?.querySelector('.rec-kind').dataset.tip")
+        os.remove(problem)
         server.terminate()
         server.wait()
         assert browser.wait("document.getElementById('connection')"

@@ -1312,7 +1312,10 @@ function showRecording(text, name, title = null) {
   $("viewing-text").textContent = dot
     ? `${header.name ?? "A .dot file"}: GStreamer's graph of one moment`
     : title ?? (header.kind === "snapshot"
-      ? `Snapshot of ${program}, ${when}` : `Recording of ${program}, ${when}`);
+      ? `Snapshot of ${program}, ${when}`
+      : header.kind === "problem" && typeof header.reason === "string"
+        ? `Recording of ${program}, ${when}, around: ${header.reason}`
+        : `Recording of ${program}, ${when}`);
   $("playback").hidden = header.kind === "snapshot";
   $("speed").textContent = "1×";
   $("viewing").hidden = false;

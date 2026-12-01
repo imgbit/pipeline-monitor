@@ -13,6 +13,7 @@
 #include "pmprops.h"
 #include "pmmonitor.h"
 #include "pmrecorder.h"
+#include "pmflight.h"
 #include "pmui.h"
 
 #include <json-glib/json-glib.h>
@@ -37,6 +38,11 @@
 #define AUDIO_TICK_MS 50
 #define CHANGE_US (100 * G_TIME_SPAN_MILLISECOND)
 #define MAX_COMMAND_SIZE 65536
+/* record=problems: what is kept after a problem, the least time between
+ * two saves, and the most memory the last seconds take. */
+#define FLIGHT_AFTER_US (5 * G_USEC_PER_SEC)
+#define FLIGHT_GAP_US (60 * G_USEC_PER_SEC)
+#define FLIGHT_MAX_BYTES (64 * 1024 * 1024)
 #define UI_RESOURCE_PATH "/pipeline-monitor/ui/"
 
 struct _PmServer
@@ -104,6 +110,19 @@ struct _PmServer
   GHashTable *recorded;
   /* Whether a recording was running at the last update to the pages. */
   gboolean was_running;
+  /* record=problems: the last seconds (NULL when off), and a save due at
+   * flight_save_at (monotonic µs; 0: none) for flight_reason. Problems
+   * already saved (or seen while saving or recording) by id; saves so far
+   * and the most per run. flight_thread reads properties for a new half. */
+  PmFlight *flight;
+  guint64 flight_bytes;
+  gint64 flight_save_at;
+  gchar *flight_reason;
+  GHashTable *flight_seen;
+  gint64 flight_last_save;
+  guint flight_saved, flight_max;
+  GThread *flight_thread;
+  gint flight_busy;
   /* Serving recordings only (the pipeline-monitor command), and the file it
    * was given, if any. */
   gboolean viewer;
@@ -1164,6 +1183,8 @@ record (PmServer * self, const gchar * text)
 {
   if (self->tapping && !pm_recorder_write (self->recorder, text))
     self->tapping = FALSE;
+  if (self->flight != NULL)
+    pm_flight_add (self->flight, text);
 }
 
 /* Elements in their pipeline, and pipelines: one not in a bin yet (made by
@@ -1178,6 +1199,7 @@ placed_element (GstElement * element, gboolean top_level)
 typedef struct
 {
   PmRecorder *recorder;
+  PmFlight *flight;
   GPtrArray *elements;
   gboolean snapshot;
   gint *busy;
@@ -1208,7 +1230,10 @@ read_state (gpointer user_data)
   }
   g_string_append (json, "]}");
   text = pm_json_message ("properties", json->str);
-  pm_recorder_write (job->recorder, text);
+  if (job->flight != NULL)
+    pm_flight_add (job->flight, text);
+  else
+    pm_recorder_write (job->recorder, text);
   if (job->snapshot)
     pm_recorder_stop (job->recorder, "snapshot");
   g_free (text);
@@ -1252,6 +1277,31 @@ read_new_elements (PmServer * self, gboolean snapshot)
   self->state_thread = g_thread_new ("pm-record-state", read_state, job);
 }
 
+/* The whole state as it is now, as messages: graph, the whole log,
+ * findings, levels and the last CPU and memory sample. */
+static GPtrArray *
+state_messages (PmServer * self)
+{
+  GPtrArray *out = g_ptr_array_new_with_free_func (g_free);
+  gchar *parts[4];
+  const gchar *types[] = { "graph", "log", "findings", "levels" };
+  guint i;
+
+  parts[0] = pm_model_to_json (self->model);
+  parts[1] = pm_model_log_to_json (self->model, 0, NULL);
+  parts[2] = g_strdup (self->last_findings ? self->last_findings :
+      "{\"findings\":[]}");
+  parts[3] = self->last_levels ? g_strdup (self->last_levels) :
+      pm_levels_to_json (self->model);
+  for (i = 0; i < G_N_ELEMENTS (parts); i++) {
+    g_ptr_array_add (out, pm_json_message (types[i], parts[i]));
+    g_free (parts[i]);
+  }
+  if (self->last_perf != NULL)
+    g_ptr_array_add (out, pm_json_message ("performance", self->last_perf));
+  return out;
+}
+
 /* Starts a recording ("recording" or "snapshot") with the state as it is
  * now: graph, the whole log, findings, levels, and every element's
  * properties (read on another thread). view: the page's, or NULL. */
@@ -1260,8 +1310,8 @@ start_recording (PmServer * self, const gchar * kind, const gchar * view,
     GError ** error)
 {
   gchar *hello = hello_body (self);
-  gchar *parts[4], *text, *program;
-  const gchar *types[] = { "graph", "log", "findings", "levels" };
+  gchar *program;
+  GPtrArray *state;
   guint i;
 
   if (self->state_thread != NULL)
@@ -1276,24 +1326,10 @@ start_recording (PmServer * self, const gchar * kind, const gchar * view,
   }
   g_free (program);
   g_free (hello);
-  parts[0] = pm_model_to_json (self->model);
-  parts[1] = pm_model_log_to_json (self->model, 0, NULL);
-  parts[2] = g_strdup (self->last_findings ? self->last_findings :
-      "{\"findings\":[]}");
-  parts[3] = self->last_levels ? g_strdup (self->last_levels) :
-      pm_levels_to_json (self->model);
-  for (i = 0; i < G_N_ELEMENTS (parts); i++) {
-    text = pm_json_message (types[i], parts[i]);
-    pm_recorder_write (self->recorder, text);
-    g_free (text);
-    g_free (parts[i]);
-  }
-  /* The last CPU and memory sample, so a snapshot has it too. */
-  if (self->last_perf != NULL) {
-    text = pm_json_message ("performance", self->last_perf);
-    pm_recorder_write (self->recorder, text);
-    g_free (text);
-  }
+  state = state_messages (self);
+  for (i = 0; i < state->len; i++)
+    pm_recorder_write (self->recorder, g_ptr_array_index (state, i));
+  g_ptr_array_unref (state);
   self->tapping = g_strcmp0 (kind, "recording") == 0;
   g_hash_table_remove_all (self->recorded);
   read_new_elements (self, !self->tapping);
@@ -1434,6 +1470,173 @@ send_findings (PmServer * self)
 
 static gboolean send_changes (PmServer * self);
 
+/* Kinds of problem that mean data is not moving: they save the last
+ * seconds; of the others only errors do. */
+static gboolean
+flight_worth (const gchar * id, const gchar * severity)
+{
+  static const gchar *const stopped[] = { "full", "blocked", "stuck",
+    "starved", "flow", NULL
+  };
+  const gchar *colon = id ? strchr (id, ':') : NULL;
+  guint i;
+
+  if (g_strcmp0 (severity, "error") == 0)
+    return TRUE;
+  for (i = 0; colon != NULL && stopped[i]; i++)
+    if (strlen (stopped[i]) == (gsize) (colon - id) &&
+        strncmp (id, stopped[i], colon - id) == 0)
+      return TRUE;
+  return FALSE;
+}
+
+/* A problem (key: its id) to save the last seconds for, 5 s from now;
+ * one save per problem in a run, at most one a minute (a problem met
+ * sooner counts when seen again), flight_max in all. While a page records
+ * it has it already. */
+static void
+flight_problem (PmServer * self, const gchar * key, const gchar * reason)
+{
+  gint64 now = g_get_monotonic_time ();
+
+  if (g_hash_table_contains (self->flight_seen, key))
+    return;
+  if (self->flight_save_at == 0 && !self->tapping) {
+    if (self->flight_saved >= self->flight_max)
+      return;
+    if (self->flight_last_save != 0 &&
+        now - self->flight_last_save < FLIGHT_GAP_US)
+      return;
+    self->flight_save_at = now + FLIGHT_AFTER_US;
+    self->flight_reason = g_strndup (reason, 200);
+  }
+  g_hash_table_add (self->flight_seen, g_strdup (key));
+}
+
+/* The problems and errors in findings or log entries (member: the array
+ * in body) that save the last seconds. */
+static void
+flight_check (PmServer * self, const gchar * body, const gchar * member)
+{
+  JsonNode *root;
+  JsonArray *items;
+  guint i;
+
+  if (self->flight == NULL || body == NULL)
+    return;
+  root = json_from_string (body, NULL);
+  if (root == NULL || !JSON_NODE_HOLDS_OBJECT (root) ||
+      !json_object_has_member (json_node_get_object (root), member)) {
+    g_clear_pointer (&root, json_node_unref);
+    return;
+  }
+  items = json_object_get_array_member (json_node_get_object (root), member);
+  for (i = 0; items != NULL && i < json_array_get_length (items); i++) {
+    JsonObject *o = json_array_get_object_element (items, i);
+    const gchar *text, *path;
+    gchar *key, *reason;
+
+    if (o == NULL)
+      continue;
+    text = json_object_get_string_member_with_default (o, "text", "");
+    if (g_strcmp0 (member, "findings") == 0) {
+      const gchar *id = json_object_get_string_member_with_default (o, "id",
+          NULL);
+
+      if (id == NULL || !flight_worth (id, json_object_get_string_member_with_default
+              (o, "severity", NULL)))
+        continue;
+      flight_problem (self, id, text);
+      continue;
+    }
+    if (g_strcmp0 (json_object_get_string_member_with_default (o, "level",
+                NULL), "error") != 0)
+      continue;
+    path = json_object_get_string_member_with_default (o, "path", NULL);
+    key = g_strdup_printf ("log:%" G_GINT64_FORMAT,
+        json_object_get_int_member_with_default (o, "id", 0));
+    reason = path ? g_strdup_printf ("%s: %s", path, text) : g_strdup (text);
+    flight_problem (self, key, reason);
+    g_free (reason);
+    g_free (key);
+  }
+  json_node_unref (root);
+}
+
+/* Writes the last seconds as a recording of kind "problem". */
+static void
+flight_save (PmServer * self)
+{
+  GError *error = NULL;
+  gint64 since;
+  GPtrArray *lines = pm_flight_lines (self->flight, self->flight_bytes,
+      &since);
+  gchar *hello = hello_body (self);
+  gchar *program = g_path_get_basename (g_get_prgname () ? g_get_prgname ()
+      : "");
+  gchar *path = pm_recorder_save (self->recorder, "problem", program, hello,
+      self->flight_reason, since, lines, &error);
+  gchar *reason = pm_recorder_hide_secrets_text (self->flight_reason);
+
+  if (path != NULL) {
+    self->flight_saved++;
+    g_printerr ("pipeline-monitor: saved %d s around \"%s\": %s\n",
+        (gint) ((g_get_real_time () - since) / G_USEC_PER_SEC), reason, path);
+    if (self->flight_saved == self->flight_max)
+      g_printerr ("pipeline-monitor: %u problems saved, no more in this run "
+          "(record-problems-max)\n", self->flight_saved);
+  } else {
+    g_printerr ("pipeline-monitor: cannot save the last seconds: %s\n",
+        error->message);
+    g_error_free (error);
+  }
+  self->flight_last_save = g_get_monotonic_time ();
+  self->flight_save_at = 0;
+  g_clear_pointer (&self->flight_reason, g_free);
+  send_recordings (self, NULL);
+  g_free (reason);
+  g_free (path);
+  g_free (program);
+  g_free (hello);
+  g_ptr_array_unref (lines);
+}
+
+/* Once a second: a save that is due; a new half of the last seconds when
+ * due, started with the whole state and every element's properties (read
+ * on flight_thread); a problem still there after the gap between saves. */
+static void
+flight_tick (PmServer * self)
+{
+  gint64 now = g_get_real_time ();
+
+  if (self->flight == NULL)
+    return;
+  if (self->flight_thread != NULL && !g_atomic_int_get (&self->flight_busy))
+    g_clear_pointer (&self->flight_thread, g_thread_join);
+  if (self->flight_save_at != 0 &&
+      g_get_monotonic_time () >= self->flight_save_at)
+    flight_save (self);
+  flight_check (self, self->last_findings, "findings");
+  if (pm_flight_due (self->flight, now)) {
+    GPtrArray *state = state_messages (self);
+    guint i;
+
+    pm_flight_begin (self->flight, now);
+    for (i = 0; i < state->len; i++)
+      pm_flight_add (self->flight, g_ptr_array_index (state, i));
+    g_ptr_array_unref (state);
+    if (self->flight_thread == NULL) {
+      PmStateJob *job = g_new0 (PmStateJob, 1);
+
+      job->flight = self->flight;
+      job->elements = pm_model_find_elements (self->model, placed_element);
+      job->busy = &self->flight_busy;
+      g_atomic_int_set (&self->flight_busy, 1);
+      self->flight_thread = g_thread_new ("pm-flight-state", read_state, job);
+    }
+  }
+}
+
 /* Sends one moment: the graph and log if a change was reported (or force),
  * then the levels; on a regular tick (sample) also pad stats, properties,
  * findings and latency, whose windows count regular ticks. A recorded
@@ -1443,7 +1646,8 @@ update (PmServer * self, gboolean sample, gboolean force)
 {
   gboolean changed = force || g_atomic_int_get (&self->update_scheduled);
   /* Recordings keep levels, pads, properties and latency once a second. */
-  gboolean to_recording = sample && self->tapping && self->ticks % 4 == 0;
+  gboolean to_recording = sample && (self->tapping || self->flight != NULL)
+      && self->ticks % 4 == 0;
   gboolean graph_sent = FALSE;
   gchar *levels, *latency;
   guint i;
@@ -1469,7 +1673,7 @@ update (PmServer * self, gboolean sample, gboolean force)
   if (to_recording) {
     gchar *stats = pm_monitor_stats_json (self->monitor, NULL);
 
-    if (!g_atomic_int_get (&self->state_busy))
+    if (self->tapping && !g_atomic_int_get (&self->state_busy))
       read_new_elements (self, FALSE);
     record (self, levels);
     if (stats != NULL) {
@@ -1511,6 +1715,7 @@ update (PmServer * self, gboolean sample, gboolean force)
     record (self, text);
     g_free (text);
     send_findings (self);
+    flight_tick (self);
     if (running || self->was_running)
       send_recordings (self, NULL);
     self->was_running = running;
@@ -1701,6 +1906,7 @@ send_changes (PmServer * self)
   /* Only entries added or repeated since the last send. */
   log = pm_model_log_to_json (self->model, self->log_sent, &seq);
   if (seq > self->log_sent) {
+    flight_check (self, log, "entries");
     text = pm_json_message ("log", log);
     send_to_all (self, text);
     record (self, text);
@@ -1778,6 +1984,8 @@ flush_now (gpointer user_data)
     g_free (bye);
     self->tapping = FALSE;
     pm_recorder_stop (self->recorder, "program-ended");
+    if (self->flight_save_at != 0)
+      flight_save (self);
   }
   source = g_timeout_source_new (100);
   g_source_set_callback (source, flush_done, flush,
@@ -2146,6 +2354,8 @@ pm_server_new_full (PmModel * model, guint port, const gchar * ui_dir,
   self->ui_dir = g_strdup (ui_dir);
   self->requested_port = port;
   self->recorded = g_hash_table_new (NULL, NULL);
+  self->flight_seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
+      NULL);
   {
     gchar *dir = pm_recorder_default_dir ();
 
@@ -2198,6 +2408,11 @@ pm_server_free (PmServer * self)
   g_thread_join (self->thread);
   if (self->state_thread != NULL)
     g_thread_join (self->state_thread);
+  if (self->flight_thread != NULL)
+    g_thread_join (self->flight_thread);
+  g_clear_pointer (&self->flight, pm_flight_free);
+  g_hash_table_unref (self->flight_seen);
+  g_free (self->flight_reason);
   pm_recorder_free (self->recorder);
   g_hash_table_unref (self->recorded);
 
@@ -2227,6 +2442,9 @@ typedef struct
   PmServer *server;
   PmRecorder *recorder;
   gboolean record;
+  PmFlight *flight;
+  guint64 flight_bytes;
+  guint flight_max;
 } PmRecordSetup;
 
 static gboolean
@@ -2238,6 +2456,11 @@ apply_recordings (gpointer user_data)
 
   pm_recorder_free (self->recorder);
   self->recorder = setup->recorder;
+  if (setup->flight != NULL) {
+    self->flight = setup->flight;
+    self->flight_bytes = setup->flight_bytes;
+    self->flight_max = setup->flight_max;
+  }
   if (setup->record &&
       !start_recording (self, "recording", NULL, &error)) {
     g_printerr ("pipeline-monitor: cannot record: %s\n", error->message);
@@ -2289,6 +2512,13 @@ pm_server_set_recordings (PmServer * self, const PmRecordOptions * options)
   setup->recorder = pm_recorder_new (dir, options->file_max,
       options->total_max);
   setup->record = options->record;
+  if (options->problems && self->flight == NULL) {
+    setup->flight_bytes = MIN (options->file_max, FLIGHT_MAX_BYTES);
+    setup->flight = pm_flight_new (options->last_us > 0 ? options->last_us :
+        PM_RECORD_LAST_US, setup->flight_bytes);
+    setup->flight_max = options->problems_max > 0 ? options->problems_max :
+        PM_RECORD_PROBLEMS_MAX;
+  }
   g_main_context_invoke (self->context, apply_recordings, setup);
   g_free (dir);
 }

@@ -378,6 +378,183 @@ test_final_state (void)
 
 /* record=on records from the start into the given folder; the program's
  * end closes the recording. */
+/* The recordings in dir saved around a problem: their names, sorted. */
+static GPtrArray *
+problem_files (const gchar * dir)
+{
+  GPtrArray *names = g_ptr_array_new_with_free_func (g_free);
+  GDir *folder = g_dir_open (dir, 0, NULL);
+  const gchar *name;
+
+  while (folder != NULL && (name = g_dir_read_name (folder)) != NULL)
+    if (g_str_has_suffix (name, "-problem.jsonl"))
+      g_ptr_array_add (names, g_strdup (name));
+  if (folder != NULL)
+    g_dir_close (folder);
+  g_ptr_array_sort (names, (GCompareFunc) g_strcmp0);
+  return names;
+}
+
+static void
+remove_dir (const gchar * dir)
+{
+  GDir *folder = g_dir_open (dir, 0, NULL);
+  const gchar *name;
+
+  while (folder != NULL && (name = g_dir_read_name (folder)) != NULL) {
+    gchar *path = g_build_filename (dir, name, NULL);
+
+    g_unlink (path);
+    g_free (path);
+  }
+  if (folder != NULL)
+    g_dir_close (folder);
+  g_rmdir (dir);
+}
+
+static gchar *
+problems_tracers (const gchar * dir)
+{
+  /* In GST_TRACERS a backslash escapes: Windows paths use "/". */
+  gchar *option = g_strdelimit (g_strdup (dir), "\\", '/');
+  gchar *tracers = g_strdup_printf ("pipeline-monitor(port=0,"
+      "record=problems,record-last=5s,recordings=\"%s\")", option);
+
+  g_free (option);
+  return tracers;
+}
+
+/* record=problems: a queue that stays full saves the seconds around it,
+ * once, as a recording that starts with the whole state; a sink that is
+ * only late saves nothing. */
+static void
+test_record_problems (void)
+{
+  if (g_test_subprocess ()) {
+    gchar *dir = g_dir_make_tmp ("pm-flight-XXXXXX", NULL);
+    gchar *tracers = problems_tracers (dir);
+    GstElement *pipeline, *late;
+    GPtrArray *files;
+    gchar *path, *text;
+    gint i;
+
+    g_free (start_tracer (tracers));
+    /* Late only: behind its time, data still moving. */
+    late = gst_parse_launch ("videotestsrc is-live=true ! "
+        "video/x-raw,framerate=30/1 ! identity sleep-time=50000 ! "
+        "fakesink name=fr-late sync=true", NULL);
+    gst_element_set_state (late, GST_STATE_PLAYING);
+    g_usleep (12 * G_USEC_PER_SEC);
+    files = problem_files (dir);
+    g_assert_cmpuint (files->len, ==, 0);
+    g_ptr_array_unref (files);
+    gst_element_set_state (late, GST_STATE_NULL);
+    gst_object_unref (late);
+
+    pipeline = gst_parse_launch ("videotestsrc is-live=true ! "
+        "video/x-raw,framerate=30/1 ! queue name=fr-queue "
+        "max-size-buffers=5 ! identity sleep-time=100000 ! "
+        "fakesink sync=true", NULL);
+    gst_element_set_state (pipeline, GST_STATE_PLAYING);
+    /* Full for 5 s, then 5 s more; slower under sanitizers. */
+    for (i = 0; i < 60; i++) {
+      files = problem_files (dir);
+      if (files->len > 0)
+        break;
+      g_ptr_array_unref (files);
+      files = NULL;
+      g_usleep (G_USEC_PER_SEC / 2);
+    }
+    g_assert_nonnull (files);
+    g_ptr_array_unref (files);
+    /* The same problem again: no second file. */
+    g_usleep (4 * G_USEC_PER_SEC);
+    files = problem_files (dir);
+    g_assert_cmpuint (files->len, ==, 1);
+    gst_element_set_state (pipeline, GST_STATE_NULL);
+    gst_object_unref (pipeline);
+
+    path = g_build_filename (dir, g_ptr_array_index (files, 0), NULL);
+    g_assert_true (g_file_get_contents (path, &text, NULL, NULL));
+    g_assert_true (g_str_has_prefix (text, "{\"format\":"
+            "\"pipeline-monitor-recording\",\"version\":1,"
+            "\"protocol\":1,\"kind\":\"problem\","));
+    g_assert_nonnull (strstr (text, "\"reason\":\"pipeline1/fr-queue "));
+    /* It starts with the whole state, the properties too. */
+    g_assert_nonnull (strstr (text, "}\n{\"type\":\"graph\","));
+    g_assert_nonnull (strstr (text, "\n{\"type\":\"properties\","));
+    g_assert_nonnull (strstr (text, "\"id\":\"full:pipeline1/fr-queue\""));
+    g_assert_true (g_str_has_suffix (text, "\"reason\":\"problem\"}\n"));
+    g_free (text);
+    g_free (path);
+    g_ptr_array_unref (files);
+    gst_deinit ();
+    remove_dir (dir);
+    g_free (tracers);
+    g_free (dir);
+    return;
+  }
+  run_in_subprocess ();
+}
+
+/* An error just before the program ends: saved at its end, not lost. */
+static void
+test_record_problems_at_end (void)
+{
+  if (g_test_subprocess ()) {
+    gchar *dir = g_dir_make_tmp ("pm-flight-XXXXXX", NULL);
+    gchar *tracers = problems_tracers (dir);
+    gchar *missing = g_build_filename (dir, "missing.raw", NULL);
+    gchar *launch, *path, *text;
+    GstElement *pipeline;
+    GPtrArray *files;
+
+    g_free (start_tracer (tracers));
+    launch = g_strdup_printf ("filesrc name=fr-file location=\"%s\" ! "
+        "fakesink", missing);
+    g_strdelimit (launch, "\\", '/');
+    pipeline = gst_parse_launch (launch, NULL);
+    g_assert_cmpint (gst_element_set_state (pipeline, GST_STATE_PLAYING), ==,
+        GST_STATE_CHANGE_FAILURE);
+    /* Two ticks: the error is seen, its save waits. */
+    g_usleep (2 * G_USEC_PER_SEC);
+    gst_element_set_state (pipeline, GST_STATE_NULL);
+    gst_object_unref (pipeline);
+    gst_deinit ();
+
+    files = problem_files (dir);
+    g_assert_cmpuint (files->len, ==, 1);
+    path = g_build_filename (dir, g_ptr_array_index (files, 0), NULL);
+    g_assert_true (g_file_get_contents (path, &text, NULL, NULL));
+    g_assert_nonnull (strstr (text, "\"reason\":\"pipeline0/fr-file: "));
+    g_free (text);
+    g_free (path);
+    g_ptr_array_unref (files);
+    remove_dir (dir);
+    g_free (launch);
+    g_free (missing);
+    g_free (tracers);
+    g_free (dir);
+    return;
+  }
+  run_in_subprocess ();
+}
+
+/* record-last outside 5 s to 10 min: the default, with a warning. */
+static void
+test_record_last_invalid (void)
+{
+  if (g_test_subprocess ()) {
+    g_free (start_tracer ("pipeline-monitor(port=0,record=problems,"
+            "record-last=2s)"));
+    gst_deinit ();
+    return;
+  }
+  g_test_trap_subprocess (NULL, 0, G_TEST_SUBPROCESS_DEFAULT);
+  g_test_trap_assert_passed ();
+  g_test_trap_assert_stderr ("*invalid record-last, using 30 s*");
+}
+
 static void
 test_record (void)
 {
@@ -472,6 +649,10 @@ main (int argc, char **argv)
   g_test_add_func ("/options/wait", test_wait);
   g_test_add_func ("/options/final-state", test_final_state);
   g_test_add_func ("/options/record", test_record);
+  g_test_add_func ("/options/record-problems", test_record_problems);
+  g_test_add_func ("/options/record-problems-at-end",
+      test_record_problems_at_end);
+  g_test_add_func ("/options/record-last-invalid", test_record_last_invalid);
 
   return g_test_run ();
 }

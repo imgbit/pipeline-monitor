@@ -1022,6 +1022,43 @@ get_size_option (const GstStructure * s, const gchar * name, guint64 def)
   return size;
 }
 
+/* A time such as 30s, 2m or 45 (seconds), within min and max (µs). */
+static gint64
+get_time_option (const GstStructure * s, const gchar * name, gint64 def,
+    gint64 min, gint64 max)
+{
+  const gchar *str = gst_structure_get_string (s, name);
+  gchar *end = NULL;
+  gint seconds;
+  gdouble value;
+
+  if (str == NULL) {
+    if (!gst_structure_has_field (s, name))
+      return def;
+    if (!gst_structure_get_int (s, name, &seconds))
+      goto invalid;
+    value = seconds;
+  } else {
+    value = g_ascii_strtod (str, &end);
+    if (end == str)
+      goto invalid;
+    if (g_ascii_strcasecmp (end, "m") == 0 ||
+        g_ascii_strcasecmp (end, "min") == 0)
+      value *= 60;
+    else if (*end != '\0' && g_ascii_strcasecmp (end, "s") != 0)
+      goto invalid;
+  }
+  if (value * G_USEC_PER_SEC < min || value * G_USEC_PER_SEC > max)
+    goto invalid;
+  return (gint64) (value * G_USEC_PER_SEC);
+
+invalid:
+  g_printerr ("pipeline-monitor: invalid %s, using %" G_GINT64_FORMAT
+      " s (from %" G_GINT64_FORMAT " s to %" G_GINT64_FORMAT " min)\n", name,
+      def / G_USEC_PER_SEC, min / G_USEC_PER_SEC, max / G_USEC_PER_SEC / 60);
+  return def;
+}
+
 /* Options come from
  * GST_TRACERS="pipeline-monitor(port=9000,ui-dir=web,log=false)". */
 static guint
@@ -1038,6 +1075,9 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
   record->file_max = PM_RECORD_FILE_MAX;
   record->total_max = PM_RECORD_TOTAL_MAX;
   record->record = FALSE;
+  record->problems = FALSE;
+  record->last_us = PM_RECORD_LAST_US;
+  record->problems_max = PM_RECORD_PROBLEMS_MAX;
   g_object_get (self, "params", &params, NULL);
   if (params == NULL)
     return DEFAULT_PORT;
@@ -1063,7 +1103,23 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
         PM_RECORD_FILE_MAX);
     record->total_max = get_size_option (s, "record-total-max",
         PM_RECORD_TOTAL_MAX);
-    record->record = get_bool_option (s, "record", FALSE);
+    /* record=on: everything from the start; record=problems: the last
+     * seconds, saved around a problem. */
+    record->problems = g_strcmp0 (gst_structure_get_string (s, "record"),
+        "problems") == 0;
+    record->record = !record->problems && get_bool_option (s, "record",
+        FALSE);
+    record->last_us = get_time_option (s, "record-last", PM_RECORD_LAST_US,
+        5 * G_USEC_PER_SEC, 600 * G_USEC_PER_SEC);
+    if (gst_structure_has_field (s, "record-problems-max")) {
+      gint max;
+
+      if (gst_structure_get_int (s, "record-problems-max", &max) && max > 0)
+        record->problems_max = max;
+      else
+        g_printerr ("pipeline-monitor: invalid record-problems-max, using "
+            "%d\n", PM_RECORD_PROBLEMS_MAX);
+    }
     /* Beyond this machine: address=0.0.0.0 (a token is then needed:
      * token=... or a random one; token=none for none). */
     access->address = g_strdup (gst_structure_get_string (s, "address"));

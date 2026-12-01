@@ -46,12 +46,14 @@ typedef struct
   gint64 modified;
   gchar *kind;
   gint64 started;
+  gchar *reason;
 } PmHeader;
 
 static void
 header_free (PmHeader * h)
 {
   g_free (h->kind);
+  g_free (h->reason);
   g_free (h);
 }
 
@@ -293,7 +295,8 @@ new_name (PmRecorder * self, const gchar * kind, const gchar * program)
     g_string_append_c (base, g_ascii_isalnum (*c) || *c == '-' ||
         *c == '_' ? *c : '_');
   g_string_append_printf (base, "-%s%s", stamp,
-      g_strcmp0 (kind, "snapshot") == 0 ? "-snapshot" : "");
+      g_strcmp0 (kind, "snapshot") == 0 ? "-snapshot" :
+      g_strcmp0 (kind, "problem") == 0 ? "-problem" : "");
   for (n = 1; name == NULL; n++) {
     gchar *candidate = n == 1 ?
         g_strconcat (base->str, NAME_SUFFIX, NULL) :
@@ -431,6 +434,60 @@ write_failed (PmRecorder * self)
 
 /* Creates a recording (kind "recording" or "snapshot") and writes its
  * header with hello and view (JSON objects, or NULL). */
+/* A new file in the folder, only the user may read it: it shows what the
+ * program does. A name taken since new_name looked is tried again. */
+static FILE *
+open_new (PmRecorder * self, const gchar * kind, const gchar * program,
+    gchar ** name, GError ** error)
+{
+  gchar *path = NULL;
+  FILE *file = NULL;
+  gint fd = -1, tries;
+
+  for (tries = 0; tries < 5; tries++) {
+    *name = new_name (self, kind, program);
+    path = g_build_filename (self->dir, *name, NULL);
+    fd = g_open (path, O_WRONLY | O_CREAT | O_EXCL | O_BINARY, 0600);
+    if (fd >= 0 || errno != EEXIST)
+      break;
+    g_clear_pointer (name, g_free);
+    g_clear_pointer (&path, g_free);
+  }
+  if (fd >= 0 && (file = fdopen (fd, "wb")) == NULL)
+    g_close (fd, NULL);
+  if (file == NULL) {
+    gint err = errno;
+
+    g_set_error (error, G_FILE_ERROR, g_file_error_from_errno (err),
+        "Cannot write in %s: %s", self->dir, g_strerror (err));
+    if (path != NULL && fd >= 0)
+      g_unlink (path);
+    g_clear_pointer (name, g_free);
+  }
+  g_free (path);
+  return file;
+}
+
+static GString *
+header_line (const gchar * kind, gint64 started, const gchar * hello,
+    const gchar * view, const gchar * reason)
+{
+  GString *header = g_string_new ("{\"format\":\"pipeline-monitor-recording\",");
+
+  g_string_append_printf (header, "\"version\":%d,\"protocol\":%d,"
+      "\"kind\":", PM_RECORDING_FORMAT_VERSION, PM_PROTOCOL);
+  pm_json_append_string (header, kind);
+  g_string_append_printf (header, ",\"started\":%" G_GINT64_FORMAT
+      ",\"hello\":%s,\"view\":%s", started, hello ? hello : "null",
+      view ? view : "null");
+  if (reason != NULL) {
+    g_string_append (header, ",\"reason\":");
+    pm_json_append_string (header, reason);
+  }
+  g_string_append_c (header, '}');
+  return header;
+}
+
 gboolean
 pm_recorder_start (PmRecorder * self, const gchar * kind,
     const gchar * program, const gchar * hello, const gchar * view,
@@ -439,7 +496,6 @@ pm_recorder_start (PmRecorder * self, const gchar * kind,
   GString *header;
   gchar *path = NULL, *hidden;
   gboolean ok = FALSE;
-  gint fd = -1, tries;
 
   g_mutex_lock (&self->lock);
   if (self->file != NULL) {
@@ -457,42 +513,14 @@ pm_recorder_start (PmRecorder * self, const gchar * kind,
   keep_total (self);
   g_clear_pointer (&self->failure, g_free);
 
-  /* Only the user may read it: it shows what the program does. A name
-   * taken since new_name looked is tried again. */
-  for (tries = 0; tries < 5; tries++) {
-    self->name = new_name (self, kind, program);
-    path = g_build_filename (self->dir, self->name, NULL);
-    fd = g_open (path, O_WRONLY | O_CREAT | O_EXCL | O_BINARY, 0600);
-    if (fd >= 0 || errno != EEXIST)
-      break;
-    g_clear_pointer (&self->name, g_free);
-    g_clear_pointer (&path, g_free);
-  }
-  if (fd >= 0 && (self->file = fdopen (fd, "wb")) == NULL)
-    g_close (fd, NULL);
-  if (self->file == NULL) {
-    gint err = errno;
-
-    g_set_error (error, G_FILE_ERROR, g_file_error_from_errno (err),
-        "Cannot write in %s: %s", self->dir, g_strerror (err));
-    if (path != NULL && fd >= 0)
-      g_unlink (path);
-    g_clear_pointer (&self->name, g_free);
-    g_free (path);
+  self->file = open_new (self, kind, program, &self->name, error);
+  if (self->file == NULL)
     goto done;
-  }
-  g_free (path);
   self->kind = g_strdup (kind);
   self->started = g_get_real_time ();
   self->size = 0;
 
-  header = g_string_new ("{\"format\":\"pipeline-monitor-recording\",");
-  g_string_append_printf (header, "\"version\":%d,\"protocol\":%d,"
-      "\"kind\":", PM_RECORDING_FORMAT_VERSION, PM_PROTOCOL);
-  pm_json_append_string (header, kind);
-  g_string_append_printf (header, ",\"started\":%" G_GINT64_FORMAT
-      ",\"hello\":%s,\"view\":%s}", self->started, hello ? hello : "null",
-      view ? view : "null");
+  header = header_line (kind, self->started, hello, view, NULL);
   hidden = pm_recorder_hide_secrets (header->str);
   ok = write_line (self, hidden);
   if (!ok) {
@@ -552,6 +580,65 @@ pm_recorder_stop (PmRecorder * self, const gchar * reason)
     keep_total (self);
   }
   g_mutex_unlock (&self->lock);
+}
+
+/* A whole recording at once, beside a running one: the header, the
+ * messages (secrets hidden) and the end. Returns the file's path. */
+gchar *
+pm_recorder_save (PmRecorder * self, const gchar * kind,
+    const gchar * program, const gchar * hello, const gchar * reason,
+    gint64 started, GPtrArray * messages, GError ** error)
+{
+  gchar *name = NULL, *path = NULL, *end, *body;
+  GString *header;
+  FILE *file;
+  gboolean ok;
+  guint i;
+
+  g_mutex_lock (&self->lock);
+  if (g_mkdir_with_parents (self->dir, 0700) != 0) {
+    gint err = errno;
+
+    g_set_error (error, G_FILE_ERROR, g_file_error_from_errno (err),
+        "Cannot create %s: %s", self->dir, g_strerror (err));
+    goto done;
+  }
+  file = open_new (self, kind, program, &name, error);
+  if (file == NULL)
+    goto done;
+  header = header_line (kind, started, hello, NULL, reason);
+  messages = g_ptr_array_ref (messages);
+  g_ptr_array_insert (messages, 0, g_string_free (header, FALSE));
+  body = g_strdup_printf ("{\"reason\":\"%s\"}", kind);
+  end = pm_json_message ("end", body);
+  g_free (body);
+  g_ptr_array_add (messages, end);
+  ok = TRUE;
+  for (i = 0; ok && i < messages->len; i++) {
+    gchar *hidden = pm_recorder_hide_secrets (g_ptr_array_index (messages,
+            i));
+
+    ok = fputs (hidden, file) >= 0 && fputc ('\n', file) != EOF;
+    g_free (hidden);
+  }
+  g_free (g_ptr_array_steal_index (messages, messages->len - 1));
+  g_free (g_ptr_array_steal_index (messages, 0));
+  g_ptr_array_unref (messages);
+  path = g_build_filename (self->dir, name, NULL);
+  if (fclose (file) != 0 || !ok) {
+    gint err = errno;
+
+    g_set_error (error, G_FILE_ERROR, g_file_error_from_errno (err),
+        "Cannot write %s: %s", name, g_strerror (err));
+    g_unlink (path);
+    g_clear_pointer (&path, g_free);
+  }
+  keep_total (self);
+
+done:
+  g_mutex_unlock (&self->lock);
+  g_free (name);
+  return path;
 }
 
 gboolean
@@ -629,7 +716,7 @@ header_int (JsonObject * header, const gchar * name)
 
 typedef struct
 {
-  gchar *name, *kind;
+  gchar *name, *kind, *reason;
   gint64 started, last;
   guint64 size;
   gboolean running;
@@ -640,6 +727,7 @@ listed_free (PmListed * l)
 {
   g_free (l->name);
   g_free (l->kind);
+  g_free (l->reason);
   g_free (l);
 }
 
@@ -694,12 +782,14 @@ pm_recorder_list_json (PmRecorder * self)
         h->modified = f->modified;
         h->kind = g_strdup (header_string (header, "kind"));
         h->started = header_int (header, "started");
+        h->reason = g_strdup (header_string (header, "reason"));
         g_hash_table_insert (self->headers, g_strdup (f->name), h);
         if (header != NULL)
           json_object_unref (header);
         g_free (path);
       }
       l->kind = g_strdup (h->kind);
+      l->reason = g_strdup (h->reason);
       l->started = h->started;
       l->last = f->modified;
     }
@@ -733,6 +823,10 @@ pm_recorder_list_json (PmRecorder * self)
     pm_json_append_string (json, l->name);
     g_string_append (json, ",\"kind\":");
     pm_json_append_string (json, l->kind);
+    if (l->reason != NULL) {
+      g_string_append (json, ",\"reason\":");
+      pm_json_append_string (json, l->reason);
+    }
     g_string_append_printf (json, ",\"started\":%" G_GINT64_FORMAT
         ",\"last\":%" G_GINT64_FORMAT ",\"size\":%" G_GUINT64_FORMAT
         ",\"running\":%s}", l->started, l->last, l->size,
