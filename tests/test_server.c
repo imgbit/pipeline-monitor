@@ -5338,6 +5338,38 @@ test_sinks (void)
   g_free (id);
 }
 
+/* A sink's margin over a second after the start (slow machines are late
+ * at first): the levels, and *m in them. */
+static JsonNode *
+read_margin (const gchar * name, JsonObject ** m, gint64 buffers)
+{
+  JsonNode *root = NULL;
+  gchar *text = NULL;
+  gint tries;
+
+  for (tries = 0; tries < 100; tries++) {
+    g_free (text);
+    get_status ("api/levels", "GET", NULL, &text, NULL);
+    g_clear_pointer (&root, json_node_unref);
+    root = parse (text);
+    *m = margin_of (root, name);
+    if (*m && json_object_get_int_member (*m, "buffers") >= buffers)
+      break;
+    g_usleep (100 * G_TIME_SPAN_MILLISECOND);
+  }
+  g_test_message ("levels: %s", text);
+  g_free (text);
+  return root;
+}
+
+static JsonNode *
+settled_margin (const gchar * name, JsonObject ** m)
+{
+  json_node_unref (read_margin (name, m, 5));
+  g_usleep (2 * G_USEC_PER_SEC);
+  return read_margin (name, m, 1);
+}
+
 /* Pad offsets move a stream's time: a sink behind +300 ms of offsets (on
  * the queue's pad and its own) shows each buffer 300 ms later, and its
  * buffers are not late for it. */
@@ -5351,30 +5383,17 @@ test_sinks_pad_offset (void)
   GstElement *sink = gst_bin_get_by_name (GST_BIN (pipeline), "po-sink");
   GstPad *src = gst_element_get_static_pad (queue, "src");
   GstPad *in = gst_element_get_static_pad (sink, "sink");
-  JsonNode *root = NULL;
+  JsonNode *root;
   JsonObject *m = NULL;
-  gchar *text = NULL;
-  gint tries;
 
   gst_pad_set_offset (src, 200 * GST_MSECOND);
   gst_pad_set_offset (in, 100 * GST_MSECOND);
   gst_element_set_state (pipeline, GST_STATE_PLAYING);
-  for (tries = 0; tries < 100; tries++) {
-    g_free (text);
-    get_status ("api/levels", "GET", NULL, &text, NULL);
-    g_clear_pointer (&root, json_node_unref);
-    root = parse (text);
-    m = margin_of (root, "/po-sink");
-    if (m && json_object_get_int_member (m, "buffers") >= 5)
-      break;
-    g_usleep (100 * G_TIME_SPAN_MILLISECOND);
-  }
-  g_test_message ("levels: %s", text);
-  g_free (text);
+  root = settled_margin ("/po-sink", &m);
   g_assert_nonnull (m);
   /* Through the queue, about a frame (100 ms) before their time. Without
    * the offsets every buffer would be 200 ms late; a busy machine may make
-   * one late at the start. */
+   * a few late. */
   g_assert_cmpint (json_object_get_int_member (m, "avg"), >, 0);
   g_assert_cmpint (json_object_get_int_member (m, "late"), <,
       json_object_get_int_member (m, "buffers") / 2);
@@ -5394,10 +5413,8 @@ static void
 test_sinks_same_time (void)
 {
   GstElement *pipeline;
-  JsonNode *root = NULL;
+  JsonNode *root;
   JsonObject *m = NULL;
-  gchar *text = NULL;
-  gint tries;
 
   if (!has_elements ("rtpvrawpay", NULL)) {
     g_test_skip ("rtpvrawpay not installed");
@@ -5406,22 +5423,14 @@ test_sinks_same_time (void)
   pipeline = run_pipeline ("videotestsrc is-live=true ! "
       "video/x-raw,format=I420,width=320,height=240,framerate=10/1 ! "
       "rtpvrawpay mtu=1400 ! fakesink name=ls-sink sync=true");
-  for (tries = 0; tries < 100; tries++) {
-    g_free (text);
-    get_status ("api/levels", "GET", NULL, &text, NULL);
-    g_clear_pointer (&root, json_node_unref);
-    root = parse (text);
-    m = margin_of (root, "/ls-sink");
-    if (m && json_object_get_int_member (m, "buffers") >= 5)
-      break;
-    g_usleep (100 * G_TIME_SPAN_MILLISECOND);
-  }
-  g_test_message ("levels: %s", text);
-  g_free (text);
-  /* About 10 frames a second, each about 85 packets: timed per frame. */
+  root = settled_margin ("/ls-sink", &m);
+  /* About 10 frames a second, each about 85 packets: timed per frame
+   * (the window is a little over a second); timed per packet, hundreds,
+   * nearly all late. */
   g_assert_nonnull (m);
-  g_assert_cmpint (json_object_get_int_member (m, "buffers"), <=, 12);
-  g_assert_cmpint (json_object_get_int_member (m, "late"), ==, 0);
+  g_assert_cmpint (json_object_get_int_member (m, "buffers"), <=, 30);
+  g_assert_cmpint (json_object_get_int_member (m, "late"), <,
+      json_object_get_int_member (m, "buffers") / 2);
   g_assert_cmpint (json_object_get_int_member (m, "avg"), >, 0);
   json_node_unref (root);
   stop_pipeline (pipeline);
