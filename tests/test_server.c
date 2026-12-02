@@ -955,6 +955,57 @@ test_pad_events (void)
   g_free (url);
 }
 
+/* A password in a URI an element answers with (its location) is hidden in
+ * pad events, as everywhere in the page. */
+static void
+test_pad_events_secret (void)
+{
+  SoupSession *session = soup_session_new ();
+  gchar *url = server_url ("ws");
+  GstElement *pipeline, *sink;
+  GHashTable *entries;
+  GstPad *in;
+  GstQuery *q;
+  JsonObject *e;
+  WsClient c;
+  gint64 pad;
+
+  if (!has_elements ("souphttpsrc", NULL)) {
+    g_test_skip ("souphttpsrc not installed");
+    g_object_unref (session);
+    g_free (url);
+    return;
+  }
+  /* Not started: it would try to connect. */
+  pipeline = gst_parse_launch ("souphttpsrc name=ps-src "
+      "location=http://bob:pa55@127.0.0.1:1/x ! fakesink name=ps-sink", NULL);
+  sink = gst_bin_get_by_name (GST_BIN (pipeline), "ps-sink");
+  in = gst_element_get_static_pad (sink, "sink");
+  pad = pad_id ("ps-src", "src");
+  entries = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free,
+      (GDestroyNotify) json_object_unref);
+  ws_connect (&c, session, url, NULL);
+  ws_send (&c, "{\"type\":\"watch-pad\",\"pad\":%" G_GINT64_FORMAT "}", pad);
+  collect_pad_events (&c, pad, entries, 0.5);
+  q = gst_query_new_uri ();
+  g_assert_true (gst_pad_peer_query (in, q));
+  gst_query_unref (q);
+  collect_pad_events (&c, pad, entries, 1.0);
+  e = pad_event (entries, "query", "uri", "up");
+  g_assert_nonnull (e);
+  g_assert_null (strstr (json_object_get_string_member (e, "text"), "pa55"));
+  g_assert_nonnull (strstr (json_object_get_string_member (e, "text"),
+          "http://(hidden)@127.0.0.1:1/x"));
+
+  ws_disconnect (&c);
+  g_hash_table_unref (entries);
+  gst_object_unref (in);
+  gst_object_unref (sink);
+  gst_object_unref (pipeline);
+  g_object_unref (session);
+  g_free (url);
+}
+
 /* One pad's log on its own: a long text is cut; QoS repeats as one entry
  * with the latest values; what pipeline-monitor's own threads do is left
  * out. */
@@ -2011,6 +2062,69 @@ next_recording (WsClient * client, gchar ** name, gchar ** kind,
   json_node_unref (root);
   g_free (message);
   return any;
+}
+
+/* Records for about a second; the file's text. */
+static gchar *
+record_once (WsClient * client)
+{
+  gchar *name = NULL, *path, *body = NULL;
+  gboolean running = FALSE;
+
+  ws_send (client, "{\"type\":\"record-start\"}");
+  do {
+    g_clear_pointer (&name, g_free);
+    g_assert_true (next_recording (client, &name, NULL, &running));
+  } while (!running);
+  g_usleep (1500 * G_TIME_SPAN_MILLISECOND);
+  ws_send (client, "{\"type\":\"record-stop\"}");
+  do {
+    g_clear_pointer (&name, g_free);
+    g_assert_true (next_recording (client, &name, NULL, &running));
+  } while (running);
+  path = g_strconcat ("api/recordings/", name, NULL);
+  g_assert_cmpuint (get_status (path, "GET", NULL, &body, NULL), ==,
+      SOUP_STATUS_OK);
+  g_free (path);
+  g_free (name);
+  return body;
+}
+
+/* Each recording has a pinned pad's events from the start (its caps), also
+ * the second one in a run. */
+static void
+test_recording_pad_events (void)
+{
+  SoupSession *session = soup_session_new ();
+  gchar *url = server_url ("ws");
+  GstElement *pipeline = start_pipeline ("videotestsrc is-live=true ! "
+      "video/x-raw,width=64,height=48 ! fakesink name=rp-sink");
+  gint64 pad = pad_id ("rp-sink", "sink");
+  WsClient client;
+  guint i;
+
+  ws_connect (&client, session, url, NULL);
+  g_assert_cmpuint (count_messages (&client, "recordings", 300), >=, 1);
+  ws_send (&client, "{\"type\":\"watch-pad\",\"pad\":%" G_GINT64_FORMAT "}",
+      pad);
+  for (i = 0; i < 2; i++) {
+    gchar *body = record_once (&client);
+    gchar **lines = g_strsplit (body, "\n", -1);
+    gboolean caps = FALSE;
+    guint j;
+
+    for (j = 0; lines[j] != NULL; j++)
+      caps |= g_str_has_prefix (lines[j], "{\"type\":\"pad-events\",") &&
+          strstr (lines[j], "\"type\":\"caps\"") != NULL &&
+          strstr (lines[j], "width=(int)64") != NULL;
+    g_assert_true (caps);
+    g_strfreev (lines);
+    g_free (body);
+  }
+  ws_disconnect (&client);
+  stop_pipeline (pipeline);
+  g_object_unref (session);
+  g_free (url);
 }
 
 /* Queues added while recording: no levels message may name a queue that
@@ -6238,6 +6352,8 @@ main (int argc, char **argv)
   g_test_add_func ("/server/pad-log", test_pad_log);
   g_test_add_func ("/server/pad-log-kinds", test_pad_log_kinds);
   g_test_add_func ("/server/pad-events", test_pad_events);
+  g_test_add_func ("/server/pad-events-secret", test_pad_events_secret);
+  g_test_add_func ("/server/recording-pad-events", test_recording_pad_events);
   g_test_add_func ("/server/remote-links", test_remote_links);
   g_test_add_func ("/server/remote-no-token", test_remote_no_token);
   g_test_add_func ("/server/secrets-hidden", test_secrets_hidden);

@@ -21,6 +21,7 @@ void pm_monitor_remove_client (PmMonitor * monitor, gpointer client);
 void pm_monitor_tick (PmMonitor * monitor);
 gchar *pm_monitor_stats_json (PmMonitor * monitor, gpointer client);
 gchar *pm_monitor_events_json (PmMonitor * monitor, gpointer client);
+void pm_monitor_events_rewind (PmMonitor * monitor);
 gchar *pm_monitor_list_json (PmMonitor * monitor);
 
 guint pm_monitor_count (PmMonitor * monitor);

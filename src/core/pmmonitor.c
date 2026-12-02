@@ -276,17 +276,21 @@ set_media (PmPadStats * stats, GstCaps * caps)
       kind (k)->free (old[k]);
 }
 
-/* The pipeline's running time now, for an event or query at pad. */
+/* The pipeline's running time now, for an event or query: from the clock
+ * and base time last read for a buffer. Not the element's own: it may be
+ * holding its lock while it queries. */
 static GstClockTime
-running_time (GstPad * pad)
+running_time (PmPadStats * stats)
 {
-  GstElement *element = gst_pad_get_parent_element (pad);
-  GstClockTime running = GST_CLOCK_TIME_NONE;
+  GstClockTime running = GST_CLOCK_TIME_NONE, now;
 
-  if (element != NULL) {
-    running = gst_element_get_current_running_time (element);
-    gst_object_unref (element);
+  g_mutex_lock (&stats->lock);
+  if (stats->clock != NULL && GST_CLOCK_TIME_IS_VALID (stats->base_time)) {
+    now = gst_clock_get_time (stats->clock);
+    if (now >= stats->base_time)
+      running = now - stats->base_time;
   }
+  g_mutex_unlock (&stats->lock);
   return running;
 }
 
@@ -303,7 +307,7 @@ on_probe (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
   if (info->type & GST_PAD_PROBE_TYPE_QUERY_BOTH) {
     pm_pad_log_query (stats->log, GST_PAD_PROBE_INFO_QUERY (info),
         (info->type & GST_PAD_PROBE_TYPE_QUERY_UPSTREAM) != 0,
-        (info->type & GST_PAD_PROBE_TYPE_PULL) != 0, running_time (pad));
+        (info->type & GST_PAD_PROBE_TYPE_PULL) != 0, running_time (stats));
     return GST_PAD_PROBE_OK;
   }
   if (info->type & GST_PAD_PROBE_TYPE_EVENT_BOTH) {
@@ -311,7 +315,7 @@ on_probe (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
 
     pm_pad_log_event (stats->log, event,
         (info->type & GST_PAD_PROBE_TYPE_EVENT_UPSTREAM) != 0, FALSE,
-        running_time (pad));
+        running_time (stats));
 
     if (GST_EVENT_TYPE (event) == GST_EVENT_CAPS) {
       GstCaps *caps;
@@ -823,6 +827,21 @@ pm_monitor_events_json (PmMonitor * monitor, gpointer client)
   g_mutex_unlock (&monitor->lock);
   g_string_append (json, "]}");
   return g_string_free (json, !any);
+}
+
+/* A recording starts (or the last seconds a new half): it gets every
+ * event and query of the watched pads again, not only the new ones. */
+void
+pm_monitor_events_rewind (PmMonitor * monitor)
+{
+  GHashTableIter iter;
+  gpointer value;
+
+  g_mutex_lock (&monitor->lock);
+  g_hash_table_iter_init (&iter, monitor->entries);
+  while (g_hash_table_iter_next (&iter, NULL, &value))
+    ((PmEntry *) value)->recorded = 0;
+  g_mutex_unlock (&monitor->lock);
 }
 
 /* All watched pads with their number of clients, for GET /api/pads. */

@@ -407,13 +407,15 @@ set_json_response (SoupServerMessage * msg, gchar * json)
       json, strlen (json));
 }
 
-/* Messages that can hold secrets: property values, and texts with URIs. */
+/* Messages that can hold secrets: property values, and texts with URIs
+ * (an answer to a URI query is the element's location). */
 static gboolean
 may_hold_secrets (const gchar * text)
 {
   return g_str_has_prefix (text, "{\"type\":\"properties\"") ||
       g_str_has_prefix (text, "{\"type\":\"log\"") ||
-      g_str_has_prefix (text, "{\"type\":\"findings\"");
+      g_str_has_prefix (text, "{\"type\":\"findings\"") ||
+      g_str_has_prefix (text, "{\"type\":\"pad-events\"");
 }
 
 /* text as it may be shown: secrets hidden unless secrets=show. Takes it. */
@@ -1332,6 +1334,7 @@ start_recording (PmServer * self, const gchar * kind, const gchar * view,
   for (i = 0; i < state->len; i++)
     pm_recorder_write (self->recorder, g_ptr_array_index (state, i));
   g_ptr_array_unref (state);
+  pm_monitor_events_rewind (self->monitor);
   self->tapping = g_strcmp0 (kind, "recording") == 0;
   g_hash_table_remove_all (self->recorded);
   read_new_elements (self, !self->tapping);
@@ -1510,7 +1513,9 @@ flight_problem (PmServer * self, const gchar * key, const gchar * reason)
         now - self->flight_last_save < FLIGHT_GAP_US)
       return;
     self->flight_save_at = now + FLIGHT_AFTER_US;
-    self->flight_reason = g_strndup (reason, 200);
+    /* At most 200 letters, cut at a whole one: the header must be UTF-8. */
+    self->flight_reason = g_utf8_substring (reason, 0, MIN (200,
+            g_utf8_strlen (reason, -1)));
   }
   g_hash_table_add (self->flight_seen, g_strdup (key));
 }
@@ -1627,6 +1632,7 @@ flight_tick (PmServer * self)
     for (i = 0; i < state->len; i++)
       pm_flight_add (self->flight, g_ptr_array_index (state, i));
     g_ptr_array_unref (state);
+    pm_monitor_events_rewind (self->monitor);
     if (self->flight_thread == NULL) {
       PmStateJob *job = g_new0 (PmStateJob, 1);
 
