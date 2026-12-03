@@ -324,7 +324,7 @@ class Browser:
         return bool(point)
 
     # Drags the element a selector matches by (dx, dy) in small steps.
-    def drag(self, selector, dx, dy):
+    def drag(self, selector, dx, dy, steps=10):
         point = self.eval(
             f"(() => {{ const n = document.querySelector({json.dumps(selector)});"
             " if (!n) return null; const r = n.getBoundingClientRect();"
@@ -333,10 +333,10 @@ class Browser:
         x, y = point
         self.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y,
                   button="left", clickCount=1)
-        for i in range(1, 11):
+        for i in range(1, steps + 1):
             self.call("Input.dispatchMouseEvent", type="mouseMoved",
-                      x=x + dx * i / 10, y=y + dy * i / 10, button="left",
-                      buttons=1)
+                      x=x + dx * i / steps, y=y + dy * i / steps,
+                      button="left", buttons=1)
         self.call("Input.dispatchMouseEvent", type="mouseReleased",
                   x=x + dx, y=y + dy, button="left", clickCount=1)
 
@@ -3502,6 +3502,19 @@ def check_stream_levels(browser, good):
     assert browser.wait(f"!{card}.hidden && {card}.style.left + ' ' + "
                         f"{card}.style.top === {json.dumps(where)}"), \
         "the dragged card did not come back where it was"
+    # Back at its pad, then dragged off in one move and let go at once: it
+    # is where it was dragged to, not in the corner or its old place.
+    browser.eval(f"{card}.querySelector('.pin-anchor').click()")
+    assert browser.wait(f"!{card}.classList.contains('detached')")
+    before = json.loads(browser.eval(
+        f"JSON.stringify([{card}.offsetLeft, {card}.offsetTop])"))
+    browser.drag(".pin-card .pin-head", 160, 40, steps=1)
+    after = json.loads(browser.eval(
+        f"JSON.stringify([{card}.offsetLeft, {card}.offsetTop, "
+        f"{card}.classList.contains('detached')])"))
+    assert after[2] and abs(after[0] - before[0] - 160) < 25 and \
+        abs(after[1] - before[1] - 40) < 25, \
+        f"the card jumped when let go off its pad: {before} -> {after}"
     browser.click("#viewing-close")
     os.remove(path)
 

@@ -485,6 +485,11 @@ export class Pins {
         pin.dx = drag.dx + mx;
         pin.dy = drag.dy + my;
         if (Math.hypot(pin.dx - OFFSET.dx, pin.dy - OFFSET.dy) > DETACH) {
+          // Stays where this move put it: from here on its place is on the
+          // screen.
+          this.place();
+          pin.x = pin.card.offsetLeft;
+          pin.y = pin.card.offsetTop;
           pin.detached = true;
           // Carries on from where the card is now.
           drag = { ...drag, x: e.clientX, y: e.clientY,
