@@ -3,9 +3,8 @@ name: Release
 # Builds the packages, then installs each one on a fresh machine the way a
 # user would and checks that the tracer serves its page. On a version tag,
 # and only if every check passed, attaches them to the tag's draft release.
-# The Docker image likewise: built and checked; on a version tag published
-# as ghcr.io/imgbit/pipeline-monitor (the version and latest) once the
-# release files are attached.
+# The Docker image (packaging/docker) is built and checked too, never
+# published: users build it themselves.
 on:
   push:
     tags: ['v*']
@@ -467,8 +466,7 @@ jobs:
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           }
 
-  # Built and checked on each machine type; at a version tag pushed as
-  # VERSION-ARCH, joined by docker-publish.
+  # Built and checked on each machine type, as a user builds it.
   docker:
     name: Docker image (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
@@ -481,47 +479,12 @@ jobs:
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
-    permissions:
-      contents: read
-      packages: write
     steps:
       - uses: actions/checkout@v4
       - name: Build
         run: docker build -f packaging/docker/Dockerfile -t pipeline-monitor:check .
       - name: Check
         run: packaging/docker/check.sh pipeline-monitor:check
-      - name: Push for this machine type
-        if: github.ref_type == 'tag'
-        env:
-          TOKEN: ${{ github.token }}
-          ACTOR: ${{ github.actor }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          image="ghcr.io/imgbit/pipeline-monitor:${GITHUB_REF_NAME#v}-$ARCH"
-          docker tag pipeline-monitor:check "$image"
-          docker push "$image"
-
-  # Only when the image and every package passed: the version and latest.
-  docker-publish:
-    name: Publish the Docker image
-    if: github.ref_type == 'tag'
-    needs: [docker, release]
-    runs-on: ubuntu-24.04
-    permissions:
-      packages: write
-    env:
-      TOKEN: ${{ github.token }}
-      ACTOR: ${{ github.actor }}
-    steps:
-      - name: Join amd64 and arm64
-        run: |
-          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          base=ghcr.io/imgbit/pipeline-monitor
-          version=${GITHUB_REF_NAME#v}
-          docker buildx imagetools create -t "$base:$version" -t "$base:latest" \
-            "$base:$version-amd64" "$base:$version-arm64"
-          docker buildx imagetools inspect "$base:$version"
 
   release:
     name: Attach to the draft release

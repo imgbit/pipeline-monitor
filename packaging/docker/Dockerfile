@@ -3,6 +3,8 @@
 #
 # pipeline-monitor with GStreamer, to try it without installing anything.
 #   docker build -f packaging/docker/Dockerfile -t pipeline-monitor .
+#   (or straight from GitHub: docker build -f packaging/docker/Dockerfile
+#    -t pipeline-monitor https://github.com/imgbit/pipeline-monitor.git#vX.Y.Z)
 #   docker run --rm -p 127.0.0.1:8765:8765 pipeline-monitor
 #   docker run --rm -p 127.0.0.1:8765:8765 pipeline-monitor \
 #     gst-launch-1.0 videotestsrc is-live=true ! queue ! fakesink sync=true
