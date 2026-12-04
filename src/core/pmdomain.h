@@ -35,11 +35,22 @@ typedef struct
   void (*free_values) (gpointer values);
 } PmPadDomain;
 
+/* A provider's version, comparable as a number: PM_VERSION (1, 3, 0). */
+#define PM_VERSION(major, minor, micro) \
+    ((major) * 1000000 + (minor) * 1000 + (micro))
+
 typedef struct
 {
+  /* sizeof (PmPadProvider) it was built with: later versions add fields
+   * at the end only. */
+  gsize size;
   /* "levels-stereo", "picture". */
   const gchar *name;
-  const PmPadDomain *(*domain) (void);
+  guint version;
+  /* The domain it fills: "audio", "video". */
+  const gchar *domain;
+  /* The name of a provider it replaces, or NULL. */
+  const gchar *replaces;
   /* For these caps a state, or NULL with a reason (NULL: nothing to
    * say). */
   gpointer (*start) (GstCaps * caps, gchar ** reason);
@@ -107,6 +118,8 @@ void pm_picture_free (PmPicture * picture);
 
 const PmPadDomain *pm_levels_domain (void);
 const PmPadDomain *pm_picture_domain (void);
+/* A domain by its name, or NULL. */
+const PmPadDomain *pm_pad_domain (const gchar * name);
 
 /* An element's domain: what the core shows in its details and the
  * "transport" list of "levels" (its entry after "element" and "path"). */
@@ -122,8 +135,13 @@ typedef struct
  * thread. */
 typedef struct
 {
+  gsize size;
+  /* "srt", "rtp". */
   const gchar *name;
-  const PmElementDomain *(*domain) (void);
+  guint version;
+  /* The domain it fills: "srt", "rtp". */
+  const gchar *domain;
+  const gchar *replaces;
   gboolean (*matches) (GstElement * element);
   /* The values now (owned by the caller), or NULL. */
   gpointer (*read) (GstElement * element);
@@ -153,14 +171,11 @@ typedef struct
 
 const PmElementDomain *pm_srt_domain (void);
 const PmElementDomain *pm_rtp_domain (void);
+const PmElementDomain *pm_element_domain (const gchar * name);
 
-/* The element providers, in order; NULL after the last. */
-const PmElementProvider *pm_element_provider (guint index);
-
-/* The domains of a pinned pad, in message order, and the provider that
- * fills each. */
+/* The domains of a pinned pad, in message order. */
 #define PM_PAD_DOMAINS 2
-const PmPadProvider *pm_pad_provider (guint domain);
+const gchar *pm_pad_domain_name (guint index);
 
 G_END_DECLS
 

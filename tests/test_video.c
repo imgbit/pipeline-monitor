@@ -202,7 +202,7 @@ video_message (const gchar * const *patterns, const gchar * caps_text,
     gboolean as_list)
 {
   const PmPadProvider *p = pm_picture_provider ();
-  const PmPadDomain *d = p->domain ();
+  const PmPadDomain *d = pm_pad_domain (p->domain);
   guint n = g_strv_length ((gchar **) patterns), i;
   GstBuffer **frames = g_new (GstBuffer *, n);
   GstCaps *caps = NULL;

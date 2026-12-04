@@ -41,6 +41,9 @@ PmSrtStats *pm_srt_stats_from (const GstStructure * stats,
     gboolean receive);
 PmRtpStats *pm_rtp_stats_from (const GstStructure * stats);
 
+const PmElementProvider *pm_srt_provider (void);
+const PmElementProvider *pm_rtp_provider (void);
+
 G_END_DECLS
 
 #endif

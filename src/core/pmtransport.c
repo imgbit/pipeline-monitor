@@ -3,6 +3,7 @@
 #include "pmtransport.h"
 #include "pmjson.h"
 #include "pmdomain.h"
+#include "pmaddons.h"
 
 #include <string.h>
 
@@ -174,12 +175,14 @@ rtp_read (GstElement * element)
 
 /* Reached by functions, not globals: the tests load the plugin and also
  * build this file in, and a global would be defined twice. */
-static const PmElementProvider *
-srt_provider (void)
+const PmElementProvider *
+pm_srt_provider (void)
 {
   static const PmElementProvider provider = {
+    .size = sizeof (PmElementProvider),
     .name = "srt",
-    .domain = pm_srt_domain,
+    .version = PM_VERSION (1, 0, 0),
+    .domain = "srt",
     .matches = srt_matches,
     .read = srt_read,
   };
@@ -187,12 +190,14 @@ srt_provider (void)
   return &provider;
 }
 
-static const PmElementProvider *
-rtp_provider (void)
+const PmElementProvider *
+pm_rtp_provider (void)
 {
   static const PmElementProvider provider = {
+    .size = sizeof (PmElementProvider),
     .name = "rtp",
-    .domain = pm_rtp_domain,
+    .version = PM_VERSION (1, 0, 0),
+    .domain = "rtp",
     .matches = rtp_matches,
     .read = rtp_read,
   };
@@ -200,28 +205,14 @@ rtp_provider (void)
   return &provider;
 }
 
-/* The built-in element providers; modules may add or replace (later). */
-const PmElementProvider *
-pm_element_provider (guint index)
-{
-  switch (index) {
-    case 0:
-      return srt_provider ();
-    case 1:
-      return rtp_provider ();
-    default:
-      return NULL;
-  }
-}
-
-/* The provider for element, or NULL. */
+/* The provider for element (modules' first), or NULL. */
 static const PmElementProvider *
 provider_for (GstElement * element)
 {
   const PmElementProvider *p;
   guint i;
 
-  for (i = 0; (p = pm_element_provider (i)) != NULL; i++)
+  for (i = 0; (p = pm_addons_element_provider (i)) != NULL; i++)
     if (p->matches (element))
       return p;
   return NULL;
@@ -232,10 +223,11 @@ pm_transport_kind (GstElement * element)
 {
   const PmElementProvider *p = provider_for (element);
 
-  if (p == srt_provider ())
+  if (p != NULL && g_strcmp0 (p->domain, "srt") == 0)
     return is_type (element, "GstSRTSrc") ? PM_TRANSPORT_SRT_RECEIVE :
         PM_TRANSPORT_SRT_SEND;
-  return p == rtp_provider ()? PM_TRANSPORT_RTP : PM_TRANSPORT_NONE;
+  return p != NULL && g_strcmp0 (p->domain, "rtp") == 0 ? PM_TRANSPORT_RTP :
+      PM_TRANSPORT_NONE;
 }
 
 /* What the problems need, from the domains' values. */
@@ -251,7 +243,7 @@ pm_transport_totals (GstElement * element, PmTransportTotals * t)
   t->latency_ms = -1;
   if (p == NULL || !(values = p->read (element)))
     return FALSE;
-  if (p == rtp_provider ()) {
+  if (g_strcmp0 (p->domain, "rtp") == 0) {
     const PmRtpStats *r = values;
 
     t->lost = MAX (r->lost, 0);
@@ -266,7 +258,7 @@ pm_transport_totals (GstElement * element, PmTransportTotals * t)
         t->latency_ms = s->links[i].latency_ms;
     }
   }
-  p->domain ()->free (values);
+  pm_element_domain (p->domain)->free (values);
   return TRUE;
 }
 
@@ -305,8 +297,8 @@ pm_transport_append_json (GString * json, PmModel * model)
     g_string_append_printf (json, "{\"element\":%" G_GUINT64_FORMAT ",",
         ref->id);
     pm_json_append_member_string (json, "path", ref->path);
-    p->domain ()->write (json, values);
-    p->domain ()->free (values);
+    pm_element_domain (p->domain)->write (json, values);
+    pm_element_domain (p->domain)->free (values);
     pm_json_close (json, '}');
     g_string_append_c (json, ',');
   }

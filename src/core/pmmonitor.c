@@ -2,8 +2,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "pmmonitor.h"
 #include "pmdomain.h"
-#include "pmaudio.h"
-#include "pmvideo.h"
+#include "pmaddons.h"
 #include "pmjson.h"
 #include "pmlevels.h"
 #include "pmpadlog.h"
@@ -22,25 +21,18 @@
 /* What a watched pad's media is shown as: one message type each. */
 #define N_KINDS PM_PAD_DOMAINS
 
-/* The built-in providers, one per domain; modules may replace them
- * (later). */
-const PmPadProvider *
-pm_pad_provider (guint k)
-{
-  return k == 0 ? pm_levels_stereo_provider () : pm_picture_provider ();
-}
-
-/* The provider filling domain k, and the domain. */
+/* The provider filling domain k (built in, or a module's), and the
+ * domain. */
 static const PmPadProvider *
 provider (guint k)
 {
-  return pm_pad_provider (k);
+  return pm_addons_pad_provider (pm_pad_domain_name (k));
 }
 
 static const PmPadDomain *
 domain (guint k)
 {
-  return pm_pad_provider (k)->domain ();
+  return pm_pad_domain (pm_pad_domain_name (k));
 }
 
 /* Counts between two ticks. Times are arrival times at the pad. */

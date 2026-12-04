@@ -259,3 +259,31 @@ pm_rtp_domain (void)
 
   return &domain;
 }
+
+const gchar *
+pm_pad_domain_name (guint index)
+{
+  static const gchar *names[PM_PAD_DOMAINS] = { "audio", "video" };
+
+  return index < PM_PAD_DOMAINS ? names[index] : NULL;
+}
+
+const PmPadDomain *
+pm_pad_domain (const gchar * name)
+{
+  if (g_strcmp0 (name, "audio") == 0)
+    return pm_levels_domain ();
+  if (g_strcmp0 (name, "video") == 0)
+    return pm_picture_domain ();
+  return NULL;
+}
+
+const PmElementDomain *
+pm_element_domain (const gchar * name)
+{
+  if (g_strcmp0 (name, "srt") == 0)
+    return pm_srt_domain ();
+  if (g_strcmp0 (name, "rtp") == 0)
+    return pm_rtp_domain ();
+  return NULL;
+}

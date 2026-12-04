@@ -332,7 +332,7 @@ audio_message (GstAudioFormat format, guint channels,
     gdouble (*value) (guint, guint), guint n, gboolean as_list)
 {
   const PmPadProvider *p = pm_levels_stereo_provider ();
-  const PmPadDomain *d = p->domain ();
+  const PmPadDomain *d = pm_pad_domain (p->domain);
   GstAudioInfo info;
   GstBuffer **buffers = g_new (GstBuffer *, n);
   GstCaps *caps;

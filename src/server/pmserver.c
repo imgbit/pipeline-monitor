@@ -4,6 +4,7 @@
 #ifdef _WIN32
 #define _CRT_RAND_S
 #endif
+#include "pmaddons.h"
 #include "pmserver.h"
 #include "pmfindings.h"
 #include "pmjson.h"
@@ -465,8 +466,15 @@ hello_body (PmServer * self)
   program = g_get_prgname () ? g_path_get_basename (g_get_prgname ()) : NULL;
   pm_json_append_string (json, program);
   g_free (program);
-  g_string_append_printf (json, ",\"pid\":%d%s}", (gint) getpid (),
+  g_string_append_printf (json, ",\"pid\":%d%s", (gint) getpid (),
       self->viewer ? ",\"viewer\":true" : "");
+  if (!self->viewer) {
+    gchar *providers = pm_addons_json ();
+
+    g_string_append_printf (json, ",\"providers\":%s", providers);
+    g_free (providers);
+  }
+  g_string_append_c (json, '}');
   return g_string_free (json, FALSE);
 }
 

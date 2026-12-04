@@ -411,8 +411,10 @@ const PmPadProvider *
 pm_levels_stereo_provider (void)
 {
   static const PmPadProvider provider = {
+    .size = sizeof (PmPadProvider),
     .name = "levels-stereo",
-    .domain = pm_levels_domain,
+    .version = PM_VERSION (1, 0, 0),
+    .domain = "audio",
     .start = levels_start,
     .stop = levels_stop,
     .buffer = levels_buffer,

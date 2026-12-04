@@ -253,8 +253,10 @@ const PmPadProvider *
 pm_picture_provider (void)
 {
   static const PmPadProvider provider = {
+    .size = sizeof (PmPadProvider),
     .name = "picture",
-    .domain = pm_picture_domain,
+    .version = PM_VERSION (1, 0, 0),
+    .domain = "video",
     .start = picture_start,
     .stop = picture_stop,
     .buffer = picture_buffer,

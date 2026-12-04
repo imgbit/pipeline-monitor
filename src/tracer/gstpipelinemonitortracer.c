@@ -3,6 +3,7 @@
 #include "gstpipelinemonitortracer.h"
 #include <gst/base/gstbasesink.h>
 
+#include "pmaddons.h"
 #include "pmlevels.h"
 #include "pmsinks.h"
 #include "pmmodel.h"
@@ -1098,6 +1099,16 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
     self->log = get_bool_option (s, "log", TRUE);
     self->flow = get_bool_option (s, "flow", TRUE);
     self->wait = get_bool_option (s, "wait", FALSE);
+    /* addons=none: no modules; addons=NAME+NAME: these providers where
+     * several fill a domain. */
+    {
+      const gchar *addons = gst_structure_get_string (s, "addons");
+      gchar **prefer = addons ? g_strsplit (addons, "+", -1) : NULL;
+
+      pm_addons_load (g_strcmp0 (addons, "none") != 0,
+          (const gchar * const *) prefer);
+      g_strfreev (prefer);
+    }
     record->dir = g_strdup (gst_structure_get_string (s, "recordings"));
     record->file_max = get_size_option (s, "record-file-max",
         PM_RECORD_FILE_MAX);
@@ -1163,6 +1174,8 @@ gst_pipeline_monitor_tracer_constructed (GObject * object)
   self->log = TRUE;
   self->flow = TRUE;
   port = parse_options (self, &ui_dir, &record, &access);
+  /* Without options: the installed modules. */
+  pm_addons_load (TRUE, NULL);
   pm_model_set_log_enabled (self->model, self->log);
   if (self->flow) {
     GstTracer *tracer = GST_TRACER (self);
