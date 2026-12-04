@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "pmvideo.h"
+#include "pmjson.h"
 
 static void
 on_handoff (GstElement * sink, GstBuffer * buffer, GstPad * pad,
@@ -193,6 +194,116 @@ test_reasons (void)
   check_reason ("audio/x-raw, format=S16LE, rate=48000, channels=2", NULL);
 }
 
+/* The "video" message's format and picture for fixed frames, as pages
+ * and recordings read them; the picture's pixels as a checksum. Frames
+ * arrive 400 ms apart (one picture per second), or as one list. */
+static gchar *
+video_message (const gchar * const *patterns, const gchar * caps_text,
+    gboolean as_list)
+{
+  const PmPadProvider *p = pm_picture_provider ();
+  const PmPadDomain *d = p->domain ();
+  guint n = g_strv_length ((gchar **) patterns), i;
+  GstBuffer **frames = g_new (GstBuffer *, n);
+  GstCaps *caps = NULL;
+  GString *json = g_string_new (NULL);
+  gchar *reason = NULL, *rgb, *end, *sum;
+  gpointer state, format, taken;
+  GstClockTime arrival = 10 * GST_SECOND;
+
+  for (i = 0; i < n; i++) {
+    if (caps)
+      gst_caps_unref (caps);
+    frames[i] = frame_of (patterns[i], caps_text, &caps);
+  }
+  state = p->start (caps, &reason);
+  g_assert_nonnull (state);
+  if (as_list) {
+    /* As the pad monitor gives a list: each buffer, the last marked. */
+    for (i = 0; i < n; i++)
+      p->buffer (state, frames[i], arrival, i + 1 == n);
+  } else {
+    for (i = 0; i < n; i++) {
+      p->buffer (state, frames[i], arrival, TRUE);
+      arrival += 400 * GST_MSECOND;
+    }
+  }
+  taken = p->take (state, arrival + 50 * GST_MSECOND);
+  format = p->describe (state);
+  d->write_format (json, format);
+  d->write_values (json, taken, arrival + 50 * GST_MSECOND);
+  /* "rgb":"<base64>" becomes "rgb":"sha256:<sum>". */
+  rgb = strstr (json->str, "\"rgb\":\"");
+  if (rgb != NULL) {
+    rgb += strlen ("\"rgb\":\"");
+    end = strchr (rgb, '"');
+    sum = g_compute_checksum_for_data (G_CHECKSUM_SHA256, (guchar *) rgb,
+        end - rgb);
+    g_string_erase (json, rgb - json->str, end - rgb);
+    g_string_insert (json, rgb - json->str, sum);
+    g_string_insert (json, rgb - json->str, "sha256:");
+    g_free (sum);
+  }
+  if (taken)
+    d->free_values (taken);
+  d->free_format (format);
+  p->stop (state);
+  for (i = 0; i < n; i++)
+    gst_buffer_unref (frames[i]);
+  g_free (frames);
+  gst_caps_unref (caps);
+  return g_string_free (json, FALSE);
+}
+
+/* Golden: what 0.16 sends. The conversion to domains and providers must
+ * not change a character. */
+static void
+test_messages (void)
+{
+  static const gchar *one[] = { "smpte", NULL };
+  static const gchar *list[] = { "black", "white", NULL };
+  static const gchar *same[] = { "ball", "ball", "ball", "ball", NULL };
+  struct
+  {
+    const gchar *const *patterns;
+    const gchar *caps;
+    gboolean as_list;
+  } cases[] = {
+    {one, "video/x-raw,format=I420,width=320,height=240", FALSE},
+    /* A list: the newest frame, white. */
+    {list, "video/x-raw,format=NV12,width=640,height=360", TRUE},
+    /* The same frame each time: unchanged since the first picture. */
+    {same, "video/x-raw,format=RGBA,width=64,height=48", FALSE},
+  };
+  static const gchar *expected[] = {
+      "\"format\":\"I420\",\"width\":320,\"height\":240,\"picture\":{\"widt"
+      "h\":160,\"height\":120,\"pts\":0,\"brightness_avg\":0.488,\"brightne"
+      "ss_max\":0.992,\"black\":false,\"unchanged_for\":450000000,\"rgb\":"
+      "\"sha256:44cce52008a388ace112ac8477b43b95ad7d1a9c921173c955d68c5a326"
+      "8415d\"},",
+      "\"format\":\"NV12\",\"width\":640,\"height\":360,\"picture\":{\"widt"
+      "h\":160,\"height\":90,\"pts\":0,\"brightness_avg\":0.992,\"brightnes"
+      "s_max\":0.992,\"black\":false,\"unchanged_for\":50000000,\"rgb\":\"s"
+      "ha256:cbe9bfe15c21493d991b695a35deff44416bc3e45d6eb0ef88585cb22ceb3c"
+      "63\"},",
+      "\"format\":\"RGBA\",\"width\":64,\"height\":48,\"picture\":{\"width"
+      "\":160,\"height\":120,\"pts\":0,\"brightness_avg\":0.369,\"brightnes"
+      "s_max\":1.000,\"black\":false,\"unchanged_for\":1650000000,\"rgb\":"
+      "\"sha256:4b8e8b670255f17365ef5fa18b0ffbc7ad7dabcc8b7e54a47fc9ca5d09e"
+      "2c02d\"},"
+  };
+  guint i;
+
+  G_STATIC_ASSERT (G_N_ELEMENTS (expected) == G_N_ELEMENTS (cases));
+  for (i = 0; i < G_N_ELEMENTS (cases); i++) {
+    gchar *json = video_message (cases[i].patterns, cases[i].caps,
+        cases[i].as_list);
+
+    g_assert_cmpstr (json, ==, expected[i]);
+    g_free (json);
+  }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -204,5 +315,6 @@ main (int argc, char **argv)
   g_test_add_func ("/video/sizes", test_sizes);
   g_test_add_func ("/video/unchanged", test_unchanged);
   g_test_add_func ("/video/reasons", test_reasons);
+  g_test_add_func ("/video/messages", test_messages);
   return g_test_run ();
 }

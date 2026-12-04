@@ -6,7 +6,7 @@
 #include <gst/gst.h>
 #include <gst/audio/audio.h>
 
-#include "pmmedia.h"
+#include "pmdomain.h"
 
 G_BEGIN_DECLS
 
@@ -26,18 +26,6 @@ typedef struct
   /* Samples that were not exactly 0. */
   guint64 nonzero;
 } PmAudioSum;
-
-/* One channel over one window, as sent. */
-typedef struct
-{
-  /* -INFINITY for no signal at all. */
-  gdouble peak_db, rms_db;
-  guint64 clipped, clipped_total;
-  /* Since when the channel is silent (arrival time), or NONE. */
-  GstClockTime silent_since;
-  /* Whether every sample since then was exactly 0. */
-  gboolean digital_silence;
-} PmAudioLevel;
 
 typedef struct _PmAudioMeter PmAudioMeter;
 
@@ -62,8 +50,8 @@ gboolean pm_audio_meter_take (PmAudioMeter * meter, GstClockTime now,
 
 gdouble pm_audio_db (gdouble value);
 
-/* Levels of a watched pad, for the pad monitor ("audio" messages). */
-const PmMediaKind *pm_audio_kind (void);
+/* Fills the audio levels domain: the first PM_AUDIO_SHOWN channels. */
+const PmPadProvider *pm_levels_stereo_provider (void);
 
 G_END_DECLS
 

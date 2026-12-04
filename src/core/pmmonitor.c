@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Łukasz Huńczak */
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "pmmonitor.h"
+#include "pmdomain.h"
 #include "pmaudio.h"
 #include "pmvideo.h"
 #include "pmjson.h"
@@ -19,12 +20,27 @@
 #define CLOCK_REFRESH (100 * GST_MSECOND)
 
 /* What a watched pad's media is shown as: one message type each. */
-#define N_KINDS 2
+#define N_KINDS PM_PAD_DOMAINS
 
-static const PmMediaKind *
-kind (guint k)
+/* The built-in providers, one per domain; modules may replace them
+ * (later). */
+const PmPadProvider *
+pm_pad_provider (guint k)
 {
-  return k == 0 ? pm_audio_kind () : pm_video_kind ();
+  return k == 0 ? pm_levels_stereo_provider () : pm_picture_provider ();
+}
+
+/* The provider filling domain k, and the domain. */
+static const PmPadProvider *
+provider (guint k)
+{
+  return pm_pad_provider (k);
+}
+
+static const PmPadDomain *
+domain (guint k)
+{
+  return pm_pad_provider (k)->domain ();
 }
 
 /* Counts between two ticks. Times are arrival times at the pad. */
@@ -84,15 +100,17 @@ struct _PmPadStats
   GstClockTime refreshed;
   /* Events and queries that passed. */
   PmPadLog *log;
-  /* Each kind's state, or the reason there is none: replaced at CAPS
-   * events by the streaming thread, under the lock; the probe reads it
-   * there without the lock (events and buffers of a pad are not probed at
-   * the same time). */
+  /* Each domain's provider state, or the reason there is none: replaced at
+   * CAPS events by the streaming thread, under the lock; the probe reads
+   * it there without the lock (events and buffers of a pad are not probed
+   * at the same time). lock: the provider's buffer and take never at the
+   * same time; not the stats' lock, so measuring never holds it. */
   struct
   {
     gpointer state;
     gchar *reason;
     guint seq;
+    GMutex lock;
   } media[N_KINDS];
 };
 
@@ -120,7 +138,8 @@ struct _PmEntry
   {
     guint seq;
     gboolean shown, fresh, announce;
-    gchar *reason, *format;
+    gchar *reason;
+    gpointer format;
     gpointer taken;
   } media[N_KINDS];
   gboolean new_client;
@@ -141,8 +160,9 @@ stats_unref (PmPadStats * stats)
   gst_clear_object (&stats->clock);
   for (guint k = 0; k < N_KINDS; k++) {
     if (stats->media[k].state)
-      kind (k)->free (stats->media[k].state);
+      provider (k)->stop (stats->media[k].state);
     g_free (stats->media[k].reason);
+    g_mutex_clear (&stats->media[k].lock);
   }
   pm_pad_log_free (stats->log);
   g_mutex_clear (&stats->lock);
@@ -261,7 +281,7 @@ set_media (PmPadStats * stats, GstCaps * caps)
   guint k;
 
   for (k = 0; k < N_KINDS; k++)
-    state[k] = kind (k)->setup (caps, &reason[k]);
+    state[k] = provider (k)->start (caps, &reason[k]);
   g_mutex_lock (&stats->lock);
   for (k = 0; k < N_KINDS; k++) {
     old[k] = stats->media[k].state;
@@ -273,7 +293,7 @@ set_media (PmPadStats * stats, GstCaps * caps)
   g_mutex_unlock (&stats->lock);
   for (k = 0; k < N_KINDS; k++)
     if (old[k])
-      kind (k)->free (old[k]);
+      provider (k)->stop (old[k]);
 }
 
 /* The pipeline's running time now, for an event or query: from the clock
@@ -300,7 +320,6 @@ on_probe (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
 {
   PmPadStats *stats = user_data;
   GstClockTime arrival;
-  gpointer measured[N_KINDS] = { NULL, }, done[N_KINDS] = { NULL, };
   GstBufferList *list = NULL;
   guint k;
 
@@ -332,16 +351,28 @@ on_probe (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
   arrival = gst_util_get_timestamp ();
   if (info->type & GST_PAD_PROBE_TYPE_BUFFER_LIST)
     list = GST_PAD_PROBE_INFO_BUFFER_LIST (info);
-  /* Measured without the lock: a picture can take a while. */
-  for (k = 0; k < N_KINDS; k++)
-    if (stats->media[k].state)
-      measured[k] = kind (k)->measure (stats->media[k].state,
-          list ? NULL : GST_PAD_PROBE_INFO_BUFFER (info), list, arrival);
+  /* Measured under each provider's own lock, not the stats': a picture
+   * can take a while. */
+  for (k = 0; k < N_KINDS; k++) {
+    gpointer state = stats->media[k].state;
+
+    if (state == NULL)
+      continue;
+    g_mutex_lock (&stats->media[k].lock);
+    if (list) {
+      guint i, n = gst_buffer_list_length (list);
+
+      for (i = 0; i < n; i++)
+        provider (k)->buffer (state, gst_buffer_list_get (list, i), arrival,
+            i + 1 == n);
+    } else {
+      provider (k)->buffer (state, GST_PAD_PROBE_INFO_BUFFER (info), arrival,
+          TRUE);
+    }
+    g_mutex_unlock (&stats->media[k].lock);
+  }
 
   g_mutex_lock (&stats->lock);
-  for (k = 0; k < N_KINDS; k++)
-    if (measured[k])
-      done[k] = kind (k)->add (stats->media[k].state, measured[k]);
   stats->values.arrival = arrival;
   if (!GST_CLOCK_TIME_IS_VALID (stats->refreshed) ||
       arrival - stats->refreshed >= CLOCK_REFRESH)
@@ -364,9 +395,6 @@ on_probe (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
     set_last (stats, buffer);
   }
   g_mutex_unlock (&stats->lock);
-  for (k = 0; k < N_KINDS; k++)
-    if (done[k])
-      kind (k)->free_measured (done[k]);
   return GST_PAD_PROBE_OK;
 }
 
@@ -391,6 +419,8 @@ stats_new (GstPad * pad)
   stats->slot.begin = gst_util_get_timestamp ();
   gst_segment_init (&stats->values.segment, GST_FORMAT_UNDEFINED);
   stats->log = pm_pad_log_new ();
+  for (guint k = 0; k < N_KINDS; k++)
+    g_mutex_init (&stats->media[k].lock);
   gst_pad_sticky_events_foreach (pad, log_sticky, stats->log);
 
   /* A pad watched mid-stream already had its caps and segment. */
@@ -399,7 +429,7 @@ stats_new (GstPad * pad)
 
     if (caps != NULL) {
       for (guint k = 0; k < N_KINDS; k++)
-        stats->media[k].state = kind (k)->setup (caps,
+        stats->media[k].state = provider (k)->start (caps,
             &stats->media[k].reason);
       gst_caps_unref (caps);
     }
@@ -430,9 +460,10 @@ entry_free (PmEntry * entry)
   stats_unref (entry->stats);
   for (guint k = 0; k < N_KINDS; k++) {
     g_free (entry->media[k].reason);
-    g_free (entry->media[k].format);
+    if (entry->media[k].format)
+      domain (k)->free_format (entry->media[k].format);
     if (entry->media[k].taken)
-      kind (k)->free_taken (entry->media[k].taken);
+      domain (k)->free_values (entry->media[k].taken);
   }
   g_free (entry);
 }
@@ -909,21 +940,28 @@ pm_monitor_media_tick (PmMonitor * monitor)
       if (stats->media[k].seq != entry->media[k].seq) {
         entry->media[k].seq = stats->media[k].seq;
         entry->media[k].shown = state != NULL;
-        g_free (entry->media[k].format);
-        entry->media[k].format = state ? kind (k)->describe (state) : NULL;
+        if (entry->media[k].format)
+          domain (k)->free_format (entry->media[k].format);
+        entry->media[k].format = state ? provider (k)->describe (state) :
+            NULL;
         g_free (entry->media[k].reason);
         entry->media[k].reason = g_strdup (stats->media[k].reason);
         old[k] = entry->media[k].taken;
         entry->media[k].taken = NULL;
         entry->media[k].announce = TRUE;
       }
-      taken = state ? kind (k)->take (state, now) : NULL;
+      taken = NULL;
+      if (state) {
+        g_mutex_lock (&stats->media[k].lock);
+        taken = provider (k)->take (state, now);
+        g_mutex_unlock (&stats->media[k].lock);
+      }
       entry->media[k].fresh = taken != NULL;
-      if (taken != NULL || !kind (k)->keep_taken) {
+      if (taken != NULL || !domain (k)->keep_values) {
         if (old[k] == NULL)
           old[k] = entry->media[k].taken;
         else if (entry->media[k].taken)
-          kind (k)->free_taken (entry->media[k].taken);
+          domain (k)->free_values (entry->media[k].taken);
         entry->media[k].taken = taken;
       }
     }
@@ -931,7 +969,7 @@ pm_monitor_media_tick (PmMonitor * monitor)
     entry->new_client = FALSE;
     for (k = 0; k < N_KINDS; k++)
       if (old[k])
-        kind (k)->free_taken (old[k]);
+        domain (k)->free_values (old[k]);
   }
   g_mutex_unlock (&monitor->lock);
 }
@@ -958,7 +996,7 @@ media_json (PmMonitor * monitor, gpointer client, guint k)
       continue;
     if (json == NULL)
       json = g_string_new (NULL), g_string_printf (json, "{\"%s\":[",
-          kind (k)->name);
+          domain (k)->name);
     else
       g_string_append_c (json, ',');
     g_string_append_c (json, '{');
@@ -968,8 +1006,8 @@ media_json (PmMonitor * monitor, gpointer client, guint k)
       pm_json_append_member_string (json, "unavailable",
           entry->media[k].reason);
     } else {
-      g_string_append (json, entry->media[k].format);
-      kind (k)->write (json, entry->media[k].taken, now);
+      domain (k)->write_format (json, entry->media[k].format);
+      domain (k)->write_values (json, entry->media[k].taken, now);
     }
     pm_json_close (json, '}');
   }

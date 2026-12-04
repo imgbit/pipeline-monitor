@@ -22,6 +22,7 @@
 #include "pmrecorder.h"
 #include "pmflight.h"
 #include "pmpadlog.h"
+#include "pmtransport.h"
 
 #include <gst/video/video.h>
 #include "pmserver.h"
@@ -3350,6 +3351,119 @@ test_remote_token (void)
   g_free (location);
 }
 
+/* SRT and RTP statistics as the "transport" entries send them, for fixed
+ * stats as srtsrc, srtsink and rtpjitterbuffer report them; and the totals
+ * the problems use. Golden: what 0.16 sends. */
+static gchar *
+transport_text (PmTransportKind kind, const gchar * stats_text)
+{
+  GstStructure *stats = gst_structure_from_string (stats_text, NULL);
+  GString *json = g_string_new (NULL);
+  gpointer values;
+
+  g_assert_nonnull (stats);
+  if (kind == PM_TRANSPORT_RTP) {
+    values = pm_rtp_stats_from (stats);
+    pm_rtp_domain ()->write (json, values);
+  } else {
+    values = pm_srt_stats_from (stats, kind == PM_TRANSPORT_SRT_RECEIVE);
+    pm_srt_domain ()->write (json, values);
+  }
+  g_free (values);
+  gst_structure_free (stats);
+  return g_string_free (json, FALSE);
+}
+
+static const gchar *transport_expected[] = {
+      "\"kind\":\"srt-receive\",\"links\":[{\"packets\":1200,\"lost\":12,"
+      "\"retransmitted\":11,\"dropped\":3,\"rtt_ms\":18.250,\"rate_mbps\""
+      ":4.500,\"latency_ms\":120}],",
+      "\"kind\":\"srt-send\",\"links\":[{\"packets\":900,\"lost\":4,\"ret"
+      "ransmitted\":5,\"dropped\":0,\"rtt_ms\":20.000,\"rate_mbps\":3.250"
+      ",\"latency_ms\":null}],",
+      "\"kind\":\"rtp\",\"pushed\":5000,\"lost\":7,\"late\":2,\"duplicate"
+      "s\":1,\"jitter\":350000,\"rtx_requests\":9,\"rtx_success\":8,\"rtx"
+      "_rtt\":40000000,",
+      "\"kind\":\"rtp\",\"pushed\":10,\"lost\":null,\"late\":null,\"dupli"
+      "cates\":null,\"jitter\":null,\"rtx_requests\":null,\"rtx_success\""
+      ":null,\"rtx_rtt\":null,",
+      "\"kind\":\"srt-receive\",\"links\":[{\"packets\":100,\"lost\":null"
+      ",\"retransmitted\":null,\"dropped\":0,\"rtt_ms\":5.000,\"rate_mbps"
+      "\":null,\"latency_ms\":null},{\"packets\":200,\"lost\":null,\"retr"
+      "ansmitted\":null,\"dropped\":1,\"rtt_ms\":6.000,\"rate_mbps\":null"
+      ",\"latency_ms\":null}],"
+};
+
+static void
+test_transport_messages (void)
+{
+  struct
+  {
+    PmTransportKind kind;
+    const gchar *stats;
+  } cases[] = {
+    {PM_TRANSPORT_SRT_RECEIVE, "application/x-srt-statistics, "
+          "packets-received=(gint64)1200, packets-received-lost=(int)12, "
+          "packets-received-retransmitted=(gint64)11, "
+          "packets-received-dropped=(gint64)3, rtt-ms=(double)18.25, "
+          "receive-rate-mbps=(double)4.5, negotiated-latency-ms=(int)120"},
+    {PM_TRANSPORT_SRT_SEND, "application/x-srt-statistics, "
+          "packets-sent=(gint64)900, packets-sent-lost=(int)4, "
+          "packets-retransmitted=(int)5, packets-sent-dropped=(gint64)0, "
+          "rtt-ms=(double)20.0, send-rate-mbps=(double)3.25"},
+    {PM_TRANSPORT_RTP, "application/x-rtp-jitterbuffer-stats, "
+          "num-pushed=(guint64)5000, num-lost=(guint64)7, "
+          "num-late=(guint64)2, num-duplicates=(guint64)1, "
+          "avg-jitter=(guint64)350000, rtx-count=(guint64)9, "
+          "rtx-success-count=(guint64)8, rtx-rtt=(guint64)40000000"},
+    /* Fields missing: -1 is not sent as a count. */
+    {PM_TRANSPORT_RTP, "application/x-rtp-jitterbuffer-stats, "
+          "num-pushed=(guint64)10"},
+  };
+  guint i;
+
+  for (i = 0; i < G_N_ELEMENTS (cases); i++) {
+    gchar *json = transport_text (cases[i].kind, cases[i].stats);
+
+    g_assert_cmpstr (json, ==, transport_expected[i]);
+    g_free (json);
+  }
+  /* A listener: one link per caller, in "callers". */
+  {
+    GstStructure *stats = gst_structure_new_empty ("application/x-srt-statistics");
+    GValueArray *callers;
+    GValue v = G_VALUE_INIT;
+    GString *json = g_string_new (NULL);
+
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS;
+    callers = g_value_array_new (2);
+    g_value_init (&v, GST_TYPE_STRUCTURE);
+    for (i = 0; i < 2; i++) {
+      GstStructure *link = gst_structure_new ("caller",
+          "packets-received", G_TYPE_INT64, (gint64) (100 * (i + 1)),
+          "packets-received-dropped", G_TYPE_INT64, (gint64) i,
+          "rtt-ms", G_TYPE_DOUBLE, 5.0 + i, NULL);
+
+      gst_value_set_structure (&v, link);
+      g_value_array_append (callers, &v);
+      gst_structure_free (link);
+    }
+    g_value_unset (&v);
+    gst_structure_take_value (stats, "callers", (g_value_init (&v,
+                g_value_array_get_type ()), g_value_take_boxed (&v, callers), &v));
+    G_GNUC_END_IGNORE_DEPRECATIONS;
+    {
+      PmSrtStats *s = pm_srt_stats_from (stats, TRUE);
+
+      pm_srt_domain ()->write (json, s);
+      g_free (s);
+    }
+    g_assert_cmpstr (json->str, ==, transport_expected[4]);
+    g_string_free (json, TRUE);
+    gst_structure_free (stats);
+  }
+}
+
 /* The last seconds: two halves, oldest first; a third drops the oldest;
  * too much for the limit gives the newest half alone. */
 static void
@@ -6349,6 +6463,7 @@ main (int argc, char **argv)
   g_test_add_func ("/server/remote-random-token", test_remote_random_token);
   g_test_add_func ("/server/public-address", test_public_address);
   g_test_add_func ("/server/flight", test_flight);
+  g_test_add_func ("/server/transport-messages", test_transport_messages);
   g_test_add_func ("/server/pad-log", test_pad_log);
   g_test_add_func ("/server/pad-log-kinds", test_pad_log_kinds);
   g_test_add_func ("/server/pad-events", test_pad_events);

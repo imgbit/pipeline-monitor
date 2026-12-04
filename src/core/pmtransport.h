@@ -6,6 +6,7 @@
 #include <gst/gst.h>
 
 #include "pmmodel.h"
+#include "pmdomain.h"
 
 G_BEGIN_DECLS
 
@@ -35,6 +36,10 @@ gboolean pm_transport_totals (GstElement * element, PmTransportTotals * t);
 
 /* "transport":[...] for the levels message, with a comma after. */
 void pm_transport_append_json (GString * json, PmModel * model);
+/* A domain's values from an element's stats (for the tests too). */
+PmSrtStats *pm_srt_stats_from (const GstStructure * stats,
+    gboolean receive);
+PmRtpStats *pm_rtp_stats_from (const GstStructure * stats);
 
 G_END_DECLS
 

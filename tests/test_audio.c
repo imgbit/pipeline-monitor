@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "pmaudio.h"
+#include "pmjson.h"
 
 #define RATE 48000
 #define FRAMES 4800
@@ -323,6 +324,128 @@ test_reasons (void)
   check_reason ("application/x-rtp", NULL);
 }
 
+/* The "audio" message's format and levels for fixed buffers, exactly as
+ * pages and recordings read them: arrivals, the moment taken, and whether
+ * the buffers come as one list. */
+static gchar *
+audio_message (GstAudioFormat format, guint channels,
+    gdouble (*value) (guint, guint), guint n, gboolean as_list)
+{
+  const PmPadProvider *p = pm_levels_stereo_provider ();
+  const PmPadDomain *d = p->domain ();
+  GstAudioInfo info;
+  GstBuffer **buffers = g_new (GstBuffer *, n);
+  GstCaps *caps;
+  GString *json = g_string_new (NULL);
+  gchar *reason = NULL;
+  gpointer state, described, taken = NULL;
+  GstClockTime arrival = 10 * GST_SECOND;
+  guint i;
+
+  for (i = 0; i < n; i++)
+    buffers[i] = make_buffer (&info, format, channels, FALSE, value);
+  caps = gst_audio_info_to_caps (&info);
+  state = p->start (caps, &reason);
+  g_assert_nonnull (state);
+  if (as_list) {
+    /* As the pad monitor gives a list: each buffer, the last marked. */
+    for (i = 0; i < n; i++)
+      p->buffer (state, buffers[i], arrival, i + 1 == n);
+  } else {
+    /* Taken after each, as the server does every 50 ms: silence is
+     * judged when taken. */
+    for (i = 0; i + 1 < n; i++) {
+      p->buffer (state, buffers[i], arrival, TRUE);
+      arrival += 100 * GST_MSECOND;
+      taken = p->take (state, arrival);
+      if (taken)
+        d->free_values (taken);
+    }
+    p->buffer (state, buffers[i], arrival, TRUE);
+  }
+  taken = p->take (state, arrival + 50 * GST_MSECOND);
+  described = p->describe (state);
+  d->write_format (json, described);
+  d->write_values (json, taken, arrival + 50 * GST_MSECOND);
+  if (taken)
+    d->free_values (taken);
+  d->free_format (described);
+  p->stop (state);
+  for (i = 0; i < n; i++)
+    gst_buffer_unref (buffers[i]);
+  g_free (buffers);
+  gst_caps_unref (caps);
+  return g_string_free (json, FALSE);
+}
+
+static gdouble
+full_left (guint channel, guint frame)
+{
+  return channel == 0 ? (frame % 2 ? 1.0 : -1.0) : 0.0;
+}
+
+/* Golden: what 0.16 sends. The conversion to domains and providers must
+ * not change a character. */
+static void
+test_messages (void)
+{
+  struct
+  {
+    GstAudioFormat format;
+    guint channels;
+    gdouble (*value) (guint, guint);
+    guint n;
+    gboolean as_list;
+  } cases[] = {
+    {GST_AUDIO_FORMAT_S16, 2, sines, 2, FALSE},
+    {GST_AUDIO_FORMAT_S16, 2, full_left, 1, FALSE},
+    {GST_AUDIO_FORMAT_F32, 6, sines, 3, TRUE},
+    {GST_AUDIO_FORMAT_S32, 1, sines, 1, FALSE},
+    /* 3 s of zeros, 100 ms apart: silent for 1.05 s. */
+    {GST_AUDIO_FORMAT_S16, 2, zero, 30, FALSE},
+  };
+  static const gchar *expected[] = {
+      "\"format\":\"S16LE\",\"rate\":48000,\"channels\":2,\"interleaved\":t"
+      "rue,\"positions\":[\"FL\",\"FR\"],\"shown\":2,\"levels\":[{\"peak\":"
+      "[-6.02],\"rms\":[-9.03],\"clipped\":0,\"clipped_total\":0,\"silent_f"
+      "or\":null,\"digital_silence\":false},{\"peak\":[-12.04],\"rms\":[-15"
+      ".05],\"clipped\":0,\"clipped_total\":0,\"silent_for\":null,\"digital"
+      "_silence\":false}],",
+      "\"format\":\"S16LE\",\"rate\":48000,\"channels\":2,\"interleaved\":t"
+      "rue,\"positions\":[\"FL\",\"FR\"],\"shown\":2,\"levels\":[{\"peak\":"
+      "[0.00],\"rms\":[-0.00],\"clipped\":4800,\"clipped_total\":4800,\"sil"
+      "ent_for\":null,\"digital_silence\":false},{\"peak\":[null],\"rms\":["
+      "null],\"clipped\":0,\"clipped_total\":0,\"silent_for\":null,\"digita"
+      "l_silence\":false}],",
+      "\"format\":\"F32LE\",\"rate\":48000,\"channels\":6,\"interleaved\":t"
+      "rue,\"positions\":[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"],\"shown\":2,"
+      "\"levels\":[{\"peak\":[-6.02],\"rms\":[-9.03],\"clipped\":0,\"clippe"
+      "d_total\":0,\"silent_for\":null,\"digital_silence\":false},{\"peak\""
+      ":[-12.04],\"rms\":[-15.05],\"clipped\":0,\"clipped_total\":0,\"silen"
+      "t_for\":null,\"digital_silence\":false}],",
+      "\"format\":\"S32LE\",\"rate\":48000,\"channels\":1,\"interleaved\":t"
+      "rue,\"positions\":[\"mono\"],\"shown\":1,\"levels\":[{\"peak\":[-6.0"
+      "2],\"rms\":[-9.03],\"clipped\":0,\"clipped_total\":0,\"silent_for\":"
+      "null,\"digital_silence\":false}],",
+      "\"format\":\"S16LE\",\"rate\":48000,\"channels\":2,\"interleaved\":t"
+      "rue,\"positions\":[\"FL\",\"FR\"],\"shown\":2,\"levels\":[{\"peak\":"
+      "[null],\"rms\":[null],\"clipped\":0,\"clipped_total\":0,\"silent_for"
+      "\":2850000000,\"digital_silence\":true},{\"peak\":[null],\"rms\":[nu"
+      "ll],\"clipped\":0,\"clipped_total\":0,\"silent_for\":2850000000,\"di"
+      "gital_silence\":true}],"
+  };
+  guint i;
+
+  G_STATIC_ASSERT (G_N_ELEMENTS (expected) == G_N_ELEMENTS (cases));
+  for (i = 0; i < G_N_ELEMENTS (cases); i++) {
+    gchar *json = audio_message (cases[i].format, cases[i].channels,
+        cases[i].value, cases[i].n, cases[i].as_list);
+
+    g_assert_cmpstr (json, ==, expected[i]);
+    g_free (json);
+  }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -335,5 +458,6 @@ main (int argc, char **argv)
   g_test_add_func ("/audio/clipped-total", test_clipped_total);
   g_test_add_func ("/audio/channels", test_channels);
   g_test_add_func ("/audio/reasons", test_reasons);
+  g_test_add_func ("/audio/messages", test_messages);
   return g_test_run ();
 }

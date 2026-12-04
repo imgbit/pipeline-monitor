@@ -37,7 +37,7 @@ endif
 
 test_core = executable('test_core',
   'test_core.c', '../src/core/pmjson.c', '../src/core/pmmodel.c', '../src/core/pmthread.c', '../src/core/pmperf.c',
-  '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmvideo.c',
+  '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmvideo.c',
   '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
   '../src/core/pmfindings.c',
   c_args : core_args,
@@ -47,7 +47,7 @@ test_core = executable('test_core',
 test('core', test_core, timeout : 60)
 
 test_audio = executable('test_audio',
-  'test_audio.c', '../src/core/pmaudio.c', '../src/core/pmjson.c',
+  'test_audio.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmjson.c',
   include_directories : include_directories('../src/core'),
   dependencies : [gst_dep, gst_audio_dep, m_dep])
 
@@ -61,7 +61,7 @@ if host_machine.system() == 'windows'
 endif
 
 test_video = executable('test_video',
-  'test_video.c', '../src/core/pmvideo.c', '../src/core/pmjson.c',
+  'test_video.c', '../src/core/pmvideo.c', '../src/core/pmdomain.c', '../src/core/pmjson.c',
   include_directories : include_directories('../src/core'),
   dependencies : [gst_dep, gst_video_dep, m_dep])
 
@@ -69,7 +69,7 @@ test('video', test_video, timeout : 120)
 
 test_server = executable('test_server',
   'test_server.c', '../src/core/pmjson.c', '../src/core/pmmodel.c', '../src/core/pmthread.c', '../src/core/pmperf.c',
-  '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmvideo.c',
+  '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmvideo.c',
   '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
   '../src/core/pmfindings.c',
   '../src/server/pmrecorder.c', '../src/server/pmflight.c',
@@ -116,7 +116,7 @@ fuzz_main = get_option('fuzz') ? [] : ['fuzz/standalone.c']
 fuzz_command = executable('fuzz_command',
   'fuzz/fuzz_command.c', fuzz_main,
   '../src/core/pmjson.c', '../src/core/pmmodel.c', '../src/core/pmthread.c', '../src/core/pmperf.c',
-  '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmvideo.c',
+  '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmvideo.c',
   '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
   '../src/core/pmfindings.c', '../src/server/pmrecorder.c',
   '../src/server/pmflight.c',

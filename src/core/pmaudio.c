@@ -300,72 +300,40 @@ pm_audio_meter_take (PmAudioMeter * meter, GstClockTime now,
   return TRUE;
 }
 
-/* As a media kind of the pad monitor: "audio" messages. */
-
-typedef struct
-{
-  guint n;
-  PmAudioSum sums[];
-} PmAudioMeasured;
+/* As a provider of the audio levels domain. */
 
 static gpointer
-audio_setup (GstCaps * caps, gchar ** reason)
+levels_start (GstCaps * caps, gchar ** reason)
 {
   return pm_audio_meter_new (caps, reason);
 }
 
 static void
-audio_free (gpointer state)
+levels_stop (gpointer state)
 {
   pm_audio_meter_free (state);
 }
 
-/* The sums of each buffer (of a list too); NULL if none could be read. */
-static gpointer
-audio_measure (gpointer state, GstBuffer * buffer, GstBufferList * list,
-    GstClockTime arrival)
+static void
+levels_buffer (gpointer state, GstBuffer * buffer, GstClockTime arrival,
+    gboolean last_of_list)
 {
   PmAudioMeter *meter = state;
-  guint n = list ? gst_buffer_list_length (list) : 1, i;
-  PmAudioMeasured *m = g_malloc0 (sizeof (PmAudioMeasured) +
-      sizeof (PmAudioSum) * n * PM_AUDIO_SHOWN);
-  gboolean measured = FALSE;
+  PmAudioSum sums[PM_AUDIO_SHOWN];
 
-  m->n = n;
-  for (i = 0; i < n; i++)
-    measured |= pm_audio_measure (&meter->info, meter->shown,
-        list ? gst_buffer_list_get (list, i) : buffer,
-        m->sums + i * PM_AUDIO_SHOWN);
-  if (!measured)
-    g_clear_pointer (&m, g_free);
-  return m;
+  if (pm_audio_measure (&meter->info, meter->shown, buffer, sums))
+    pm_audio_meter_add (meter, sums);
 }
 
 static gpointer
-audio_add (gpointer state, gpointer measured)
+levels_take (gpointer state, GstClockTime now)
 {
-  PmAudioMeasured *m = measured;
-  guint i;
+  PmAudioMeter *meter = state;
+  PmLevels *t = g_malloc0 (sizeof (PmLevels) + sizeof (PmAudioLevel) *
+      meter->shown);
 
-  for (i = 0; i < m->n; i++)
-    pm_audio_meter_add (state, m->sums + i * PM_AUDIO_SHOWN);
-  return m;
-}
-
-/* A window's levels, of the channels shown. */
-typedef struct
-{
-  guint shown;
-  PmAudioLevel levels[PM_AUDIO_SHOWN];
-} PmAudioTaken;
-
-static gpointer
-audio_take (gpointer state, GstClockTime now)
-{
-  PmAudioTaken *t = g_new0 (PmAudioTaken, 1);
-
-  t->shown = ((PmAudioMeter *) state)->shown;
-  if (!pm_audio_meter_take (state, now, t->levels))
+  t->shown = meter->shown;
+  if (!pm_audio_meter_take (meter, now, t->levels))
     g_clear_pointer (&t, g_free);
   return t;
 }
@@ -413,95 +381,44 @@ channel_label (GstAudioChannelPosition position, guint index, gchar * buf)
   return buf;
 }
 
-static gchar *
-audio_describe (gpointer state)
+static gpointer
+levels_describe (gpointer state)
 {
   PmAudioMeter *meter = state;
   const GstAudioInfo *info = &meter->info;
-  GString *json = g_string_new (NULL);
+  PmLevelsFormat *f = g_new0 (PmLevelsFormat, 1);
   gchar buf[16];
   guint c;
 
-  pm_json_append_member_string (json, "format",
-      gst_audio_format_to_string (GST_AUDIO_INFO_FORMAT (info)));
-  pm_json_append_value (json, "rate", GST_AUDIO_INFO_RATE (info));
-  pm_json_append_value (json, "channels", GST_AUDIO_INFO_CHANNELS (info));
-  g_string_append_printf (json, "\"interleaved\":%s,",
-      GST_AUDIO_INFO_LAYOUT (info) == GST_AUDIO_LAYOUT_INTERLEAVED ?
-      "true" : "false");
-  g_string_append (json, "\"positions\":[");
-  for (c = 0; c < (guint) GST_AUDIO_INFO_CHANNELS (info); c++) {
-    if (c > 0)
-      g_string_append_c (json, ',');
-    pm_json_append_string (json, GST_AUDIO_INFO_IS_UNPOSITIONED (info) ?
+  f->format = g_strdup (gst_audio_format_to_string (GST_AUDIO_INFO_FORMAT
+          (info)));
+  f->rate = GST_AUDIO_INFO_RATE (info);
+  f->channels = GST_AUDIO_INFO_CHANNELS (info);
+  f->interleaved = GST_AUDIO_INFO_LAYOUT (info) ==
+      GST_AUDIO_LAYOUT_INTERLEAVED;
+  f->positions = g_new0 (gchar *, f->channels + 1);
+  for (c = 0; c < f->channels; c++)
+    f->positions[c] = g_strdup (GST_AUDIO_INFO_IS_UNPOSITIONED (info) ?
         (g_snprintf (buf, sizeof (buf), "%u", c + 1), buf) :
         channel_label (info->position[c], c, buf));
-  }
-  g_string_append (json, "],");
-  pm_json_append_value (json, "shown", meter->shown);
-  return g_string_free (json, FALSE);
+  f->shown = meter->shown;
+  return f;
 }
 
-static void
-append_db (GString * json, gdouble db)
+/* Reached by a function, not a global: the tests load the plugin and also
+ * build this file in, and a global would be defined twice. */
+const PmPadProvider *
+pm_levels_stereo_provider (void)
 {
-  if (isfinite (db))
-    g_string_append_printf (json, "%.2f", db);
-  else
-    g_string_append (json, "null");
-}
-
-static void
-audio_write (GString * json, gpointer taken, GstClockTime now)
-{
-  const PmAudioTaken *t = taken;
-  guint c;
-
-  if (t == NULL) {
-    g_string_append (json, "\"levels\":null,");
-    return;
-  }
-  /* One window per value; a recording may hold several. */
-  g_string_append (json, "\"levels\":[");
-  for (c = 0; c < t->shown; c++) {
-    const PmAudioLevel *l = &t->levels[c];
-
-    g_string_append (json, c ? ",{\"peak\":[" : "{\"peak\":[");
-    append_db (json, l->peak_db);
-    g_string_append (json, "],\"rms\":[");
-    append_db (json, l->rms_db);
-    g_string_append (json, "],");
-    pm_json_append_value (json, "clipped", l->clipped);
-    pm_json_append_value (json, "clipped_total", l->clipped_total);
-    if (GST_CLOCK_TIME_IS_VALID (l->silent_since))
-      g_string_append_printf (json, "\"silent_for\":%" G_GUINT64_FORMAT ","
-          "\"digital_silence\":%s}", now - l->silent_since,
-          l->digital_silence ? "true" : "false");
-    else
-      g_string_append (json, "\"silent_for\":null,"
-          "\"digital_silence\":false}");
-  }
-  g_string_append (json, "],");
-}
-
-/* One table, reached by a function: the tests load the plugin and also
- * build these files in, and a global would be defined twice. */
-const PmMediaKind *
-pm_audio_kind (void)
-{
-  static const PmMediaKind kind = {
-    .name = "audio",
-    .setup = audio_setup,
-    .free = audio_free,
-    .measure = audio_measure,
-    .add = audio_add,
-    .free_measured = g_free,
-    .take = audio_take,
-    .free_taken = g_free,
-    .describe = audio_describe,
-    .write = audio_write,
-    .keep_taken = FALSE,
+  static const PmPadProvider provider = {
+    .name = "levels-stereo",
+    .domain = pm_levels_domain,
+    .start = levels_start,
+    .stop = levels_stop,
+    .buffer = levels_buffer,
+    .describe = levels_describe,
+    .take = levels_take,
   };
 
-  return &kind;
+  return &provider;
 }

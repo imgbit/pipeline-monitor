@@ -6,7 +6,7 @@
 #include <gst/gst.h>
 #include <gst/video/video.h>
 
-#include "pmmedia.h"
+#include "pmdomain.h"
 
 G_BEGIN_DECLS
 
@@ -16,19 +16,6 @@ G_BEGIN_DECLS
 #define PM_VIDEO_EVERY GST_SECOND
 /* Brighter than this nowhere: a black picture (luma, 0..1). */
 #define PM_VIDEO_BLACK 0.1
-
-/* A small copy of one frame, RGB, and what it shows. */
-typedef struct
-{
-  gint width, height;
-  guint8 *rgb;
-  GstClockTime pts;
-  /* Luma 0..1 over the picture. */
-  gdouble brightness_avg, brightness_max;
-  gboolean black;
-  /* Since when the picture is the same (arrival time). */
-  GstClockTime unchanged_since;
-} PmPicture;
 
 typedef struct _PmVideoThumb PmVideoThumb;
 
@@ -43,10 +30,9 @@ const GstVideoInfo *pm_video_thumb_info (PmVideoThumb * thumb);
  * if it cannot be read. */
 PmPicture *pm_video_thumb_take (PmVideoThumb * thumb, GstBuffer * buffer,
     GstClockTime now);
-void pm_picture_free (PmPicture * picture);
 
-/* Pictures of a watched pad, for the pad monitor ("video" messages). */
-const PmMediaKind *pm_video_kind (void);
+/* Fills the picture domain: at most one picture per PM_VIDEO_EVERY. */
+const PmPadProvider *pm_picture_provider (void);
 
 G_END_DECLS
 
