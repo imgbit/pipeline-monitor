@@ -112,7 +112,8 @@ pm_srt_stats_from (const GstStructure * stats, gboolean receive)
   s = g_malloc (sizeof (PmSrtStats) + sizeof (PmSrtLink) * links->len);
   s->receive = receive;
   s->n_links = links->len;
-  memcpy (s->links, links->data, sizeof (PmSrtLink) * links->len);
+  if (links->len > 0)
+    memcpy (s->links, links->data, sizeof (PmSrtLink) * links->len);
   g_array_free (links, TRUE);
   return s;
 }

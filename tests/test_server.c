@@ -3462,6 +3462,26 @@ test_transport_messages (void)
     g_string_free (json, TRUE);
     gst_structure_free (stats);
   }
+  /* A listener nobody called yet: no links. */
+  {
+    GstStructure *stats = gst_structure_new_empty ("application/x-srt-statistics");
+    GValue v = G_VALUE_INIT;
+    GString *json = g_string_new (NULL);
+    PmSrtStats *s;
+
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS;
+    g_value_init (&v, g_value_array_get_type ());
+    g_value_take_boxed (&v, g_value_array_new (0));
+    gst_structure_take_value (stats, "callers", &v);
+    G_GNUC_END_IGNORE_DEPRECATIONS;
+    s = pm_srt_stats_from (stats, TRUE);
+    g_assert_cmpuint (s->n_links, ==, 0);
+    pm_srt_domain ()->write (json, s);
+    g_assert_cmpstr (json->str, ==, "\"kind\":\"srt-receive\",\"links\":[],");
+    g_free (s);
+    g_string_free (json, TRUE);
+    gst_structure_free (stats);
+  }
 }
 
 /* The last seconds: two halves, oldest first; a third drops the oldest;
