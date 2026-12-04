@@ -234,7 +234,10 @@ export class PadEvents {
     const tabs = document.createElement("div");
     tabs.className = "pin-tabs";
     head.after(tabs);
+    this.bar = tabs;
     this.tabs = {};
+    // Tabs added by others (metadata): name -> {view, render, available}.
+    this.extra = {};
     for (const name of ["live", "events"]) {
       const b = add(tabs, "button", undefined, name);
       b.type = "button";
@@ -269,14 +272,41 @@ export class PadEvents {
     this.mark();
   }
 
+  // Another tab after these, shown once available.
+  addTab(name, view, render) {
+    const b = add(this.bar, "button", undefined, name);
+    b.type = "button";
+    b.hidden = true;
+    b.addEventListener("click", () => this.show(name));
+    this.tabs[name] = b;
+    this.extra[name] = { view, render, available: false };
+    this.mark();
+  }
+
+  setAvailable(name, available) {
+    const extra = this.extra[name];
+    if (!extra || extra.available === available)
+      return;
+    extra.available = available;
+    this.tabs[name].hidden = !available;
+    // Its pad no longer has it: back to the live tab.
+    if (!available && this.pin.tab === name)
+      this.show("live");
+    this.mark();
+  }
+
   mark() {
-    const events = this.pin.tab === "events";
-    this.tabs.live.classList.toggle("on", !events);
-    this.tabs.events.classList.toggle("on", events);
-    this.tabs.live.setAttribute("aria-pressed", String(!events));
-    this.tabs.events.setAttribute("aria-pressed", String(events));
-    this.view.hidden = !events;
-    this.pin.card.classList.toggle("events-on", events);
+    // A tab that is not there (yet): the live one.
+    const tab = this.pin.tab === "live" || this.pin.tab === "events" ||
+      this.extra[this.pin.tab]?.available ? this.pin.tab : "live";
+    for (const [name, b] of Object.entries(this.tabs)) {
+      b.classList.toggle("on", name === tab);
+      b.setAttribute("aria-pressed", String(name === tab));
+    }
+    this.view.hidden = tab !== "events";
+    for (const [name, extra] of Object.entries(this.extra))
+      extra.view.hidden = tab !== name;
+    this.pin.card.classList.toggle("events-on", tab !== "live");
     for (const [key, b] of Object.entries(this.filters))
       b.classList.toggle("on", (this.pin.filter ?? "all") === key);
   }
@@ -284,23 +314,25 @@ export class PadEvents {
   show(tab) {
     if (tab === this.pin.tab)
       return;
-    // The list takes the card's live height: switching does not move it.
-    if (tab === "events" && !this.pin.folded)
+    // A list takes the card's live height: switching does not move it.
+    if (this.pin.tab === "live" && !this.pin.folded)
       this.liveHeight = this.pin.card.offsetHeight;
     this.pin.tab = tab;
     this.mark();
     if (tab === "events")
       this.render(true);
+    this.extra[tab]?.render();
     this.changed();
   }
 
-  // The list's height, from the card's height on the live tab.
-  size() {
+  // A list's height (this one's, or another tab's), from the card's height
+  // on the live tab.
+  size(list = this.list) {
     const card = this.pin.card;
     const live = this.liveHeight ?? DEFAULT_HEIGHT;
-    const above = this.list.getBoundingClientRect().top -
+    const above = list.getBoundingClientRect().top -
       card.getBoundingClientRect().top;
-    this.list.style.height = `${Math.max(MIN_LIST, live - above - 6)}px`;
+    list.style.height = `${Math.max(MIN_LIST, live - above - 6)}px`;
   }
 
   clear() {

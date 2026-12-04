@@ -157,6 +157,45 @@ typedef struct
       rtx_rtt;
 } PmRtpStats;
 
+/* A field's state: UNKNOWN (not looked at or cannot tell: not shown) is
+ * the zero value; ABSENT: looked, not there; PRESENT: with its value. */
+typedef enum
+{
+  PM_UNKNOWN = 0,
+  PM_ABSENT = 1,
+  PM_PRESENT = 2,
+} PmState;
+
+/* "metadata" (collecting: every provider's items are shown side by side):
+ * what the pad's buffers carried, one item per kind, with its newest
+ * fields (key and value g_strdup'ed; value NULL unless PRESENT). describe
+ * returns NULL; take returns NULL when nothing came. */
+typedef struct
+{
+  gchar *key;
+  PmState state;
+  gchar *value;
+} PmMetaField;
+
+typedef struct
+{
+  gchar *kind;
+  /* Buffers with it since watching started; of the buffers since the
+   * last take, how many had it. */
+  guint64 count;
+  guint recent, recent_of;
+  /* Arrival of the last buffer with it. */
+  GstClockTime last_seen;
+  guint n_fields;
+  PmMetaField *fields;
+} PmMetaItem;
+
+typedef struct
+{
+  guint n_items;
+  PmMetaItem items[];
+} PmMetaItems;
+
 /* ---- The module ---- */
 
 /* What pm_addon_module_info returns; static, it lives as long as the

@@ -13,6 +13,7 @@
     <file>tooltip.js</file>
     <file>pins.js</file>
     <file>padevents.js</file>
+    <file>padmeta.js</file>
     <file>meters.js</file>
     <file>picture.js</file>
     <file>units.js</file>

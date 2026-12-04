@@ -36,6 +36,14 @@
   O (PmRtpStats, late), O (PmRtpStats, duplicates), O (PmRtpStats, jitter), \
   O (PmRtpStats, rtx_requests), O (PmRtpStats, rtx_success), \
   O (PmRtpStats, rtx_rtt), \
+  S (PmState), \
+  S (PmMetaField), O (PmMetaField, key), O (PmMetaField, state), \
+  O (PmMetaField, value), \
+  S (PmMetaItem), O (PmMetaItem, kind), O (PmMetaItem, count), \
+  O (PmMetaItem, recent), O (PmMetaItem, recent_of), \
+  O (PmMetaItem, last_seen), O (PmMetaItem, n_fields), \
+  O (PmMetaItem, fields), \
+  S (PmMetaItems), O (PmMetaItems, n_items), O (PmMetaItems, items), \
   S (PmAddonInfo), O (PmAddonInfo, api_version), O (PmAddonInfo, name), \
   O (PmAddonInfo, version), O (PmAddonInfo, pad_providers), \
   O (PmAddonInfo, element_providers)

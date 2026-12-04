@@ -7,6 +7,7 @@
 
 import { AudioMeter } from "./meters.js";
 import { PadEvents } from "./padevents.js";
+import { PadMeta } from "./padmeta.js";
 import { PictureView } from "./picture.js";
 import { selectingIn, tip } from "./tooltip.js";
 import { formatBytes, formatSpan, formatStamp, rawNs } from "./units.js";
@@ -214,6 +215,7 @@ export class Pins {
       pin.audio?.clear();
       pin.picture?.clear();
       pin.events?.clear();
+      pin.meta?.clear();
     }
   }
 
@@ -226,6 +228,24 @@ export class Pins {
       this.fill(pin);
       this.place();
     });
+    pin.meta = new PadMeta(pin, pin.events);
+  }
+
+  // A "metadata" message.
+  applyMeta(message) {
+    for (const entry of Array.isArray(message?.metadata) ? message.metadata
+      : []) {
+      const pin = [...this.pins.values()].find((p) => p.id === entry?.pad);
+      pin?.meta?.apply(entry);
+    }
+    this.place();
+  }
+
+  // Ages ("last 12 s ago") on the metadata tabs shown.
+  tickMeta() {
+    for (const pin of this.pins.values())
+      if (pin.tab === "metadata")
+        pin.meta?.render();
   }
 
   // A "pad-events" message.
@@ -292,6 +312,7 @@ export class Pins {
         pin.audio?.clear();
         pin.picture?.clear();
         pin.events?.clear();
+        pin.meta?.clear();
         pin.id = entry.id;
         pin.sent = false;
       }

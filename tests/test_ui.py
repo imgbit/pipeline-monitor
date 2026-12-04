@@ -1672,6 +1672,66 @@ def check_pictures(browser, serve):
         server.wait()
 
 
+# Timecodes on one pad, none on another: a "metadata" tab only where the
+# buffers carry something; it stays chosen across a reload.
+META_PIPELINE = (
+    "videotestsrc is-live=true ! video/x-raw,width=64,height=48,"
+    "framerate=30000/1001 ! timecodestamper drop-frame=true ! "
+    "identity name=md-tc ! fakesink sync=true "
+    "videotestsrc is-live=true ! video/x-raw,width=64,height=48 ! "
+    "identity name=md-plain ! fakesink sync=true")
+
+
+def check_metadata(browser, serve):
+    server, url = start_server(serve, META_PIPELINE)
+
+    def card(name):
+        return ("[...document.querySelectorAll('.pin-card')].find(c => "
+                "c.querySelector('.pin-title').textContent === "
+                f"{json.dumps(name)})")
+
+    def tab(name):
+        return (f"[...{card(name)}.querySelectorAll('.pin-tabs button')]"
+                ".find(b => b.textContent === 'metadata')")
+
+    def pin(element):
+        port = browser.eval(pad_id_expression(element, "src"))
+        cards = "document.querySelectorAll('.pin-card').length"
+        n = browser.eval(cards)
+        assert browser.click_until(f"#graph [data-port=\"p{port}\"]",
+                                   f"{cards} === {n + 1}"), \
+            f"click did not pin {element}"
+
+    try:
+        browser.call("Page.navigate", url=url)
+        assert browser.wait(f"!!{element_selector('md-plain')}", timeout=10)
+        pin("md-tc")
+        pin("md-plain")
+        assert browser.wait(f"!!{tab('md-tc:src')} && "
+                            f"!{tab('md-tc:src')}.hidden"), "no metadata tab"
+        browser.eval(f"{tab('md-tc:src')}.click()")
+        text = f"{card('md-tc:src')}.querySelector('.pin-meta').innerText"
+        assert browser.wait(f"/timecode\\s+every buffer\\s+"
+                            f"\\d\\d:\\d\\d:\\d\\d;\\d\\d · 29.97 fps · "
+                            f"drop-frame/.test({text})"), browser.eval(text)
+        # The live tab's content is hidden meanwhile.
+        assert browser.eval(f"getComputedStyle({card('md-tc:src')}"
+                            ".querySelector('.pin-meta')).display") != "none"
+        time.sleep(1.5)
+        assert browser.eval(f"{tab('md-plain:src')}.hidden"), \
+            "metadata tab on a pad without metadata"
+
+        browser.call("Page.reload")
+        assert browser.wait(f"!!{tab('md-tc:src')} && "
+                            f"!{tab('md-tc:src')}.hidden", timeout=10)
+        assert browser.wait(f"{tab('md-tc:src')}.classList.contains('on')"
+                            f" && /timecode/.test({text})"), \
+            "the metadata tab was not kept"
+    finally:
+        server.terminate()
+        server.wait()
+
+
 # Negotiation fails when the source starts: the finding compares what each
 # side handles, and a press on its place selects the element.
 FORMAT_PIPELINE = "videotestsrc ! capsfilter name=cf ! fakesink"
@@ -3614,7 +3674,8 @@ def check_pad_events(browser, good):
     assert browser.wait(f"!!{card} && {titles}.includes('latency query')"), \
         browser.eval(f"JSON.stringify({titles})")
     assert browser.eval(f"[...{card}.querySelectorAll('.pin-tabs button')]"
-                        ".map(b => b.textContent).join() === 'live,events'")
+                        ".filter(b => !b.hidden).map(b => b.textContent)"
+                        ".join() === 'live,events'")
     assert json.loads(browser.eval(f"JSON.stringify({titles})")) == [
         "latency query", "accept-caps query refused", "qos", "seek to 2 s",
         "caps"], browser.eval(f"JSON.stringify({titles})")
@@ -5055,6 +5116,7 @@ def main():
             check_dot_reading(browser, serve)
             check_audio_meters(browser, serve)
             check_pictures(browser, serve)
+            check_metadata(browser, serve)
             check_warn_often(browser, serve)
     finally:
         if browser:

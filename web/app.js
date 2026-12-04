@@ -262,6 +262,7 @@ const log = new LogView({
     update();
   },
 });
+setInterval(() => pins.tickMeta(), 1000);
 
 // What this page shows, saved with a recording.
 function pageView() {
@@ -1927,6 +1928,8 @@ function handleMessage(message) {
     pins.applyAudio(message);
   } else if (message.type === "video") {
     pins.applyVideo(message);
+  } else if (message.type === "metadata") {
+    pins.applyMeta(message);
   } else if (message.type === "log") {
     log.apply(message);
     if (state.selected !== null)

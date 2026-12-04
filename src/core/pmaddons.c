@@ -3,6 +3,7 @@
 #include "pmaddons.h"
 #include "pmaudio.h"
 #include "pmvideo.h"
+#include "pmmeta.h"
 #include "pmtransport.h"
 #include "pmjson.h"
 
@@ -25,7 +26,8 @@ static gint ready;
 static GPtrArray *candidates;
 /* Chosen: one per pad domain (index as pm_pad_domain_name), and the
  * element providers in order. */
-static const Candidate *chosen_pad[PM_PAD_DOMAINS];
+/* One for an exclusive domain; for a collecting one, all. */
+static GPtrArray *chosen_pad[PM_PAD_DOMAINS];
 static GPtrArray *chosen_elements;
 /* The module being loaded, for its providers' entries. */
 static gchar *loading;
@@ -255,6 +257,17 @@ by_rank (gconstpointer a, gconstpointer b)
   return g_strcmp0 (candidate_name (x), candidate_name (y));
 }
 
+static gboolean
+pad_chosen (const Candidate * c)
+{
+  guint k;
+
+  for (k = 0; k < PM_PAD_DOMAINS; k++)
+    if (chosen_pad[k] && g_ptr_array_find (chosen_pad[k], c, NULL))
+      return TRUE;
+  return FALSE;
+}
+
 static void
 choose (const gchar * const *prefer, gboolean say)
 {
@@ -277,6 +290,11 @@ choose (const gchar * const *prefer, gboolean say)
       if (c->pad && g_strcmp0 (c->pad->domain, domain) == 0)
         g_ptr_array_add (these, (gpointer) c);
     }
+    g_clear_pointer (&chosen_pad[k], g_ptr_array_unref);
+    if (pm_pad_domain (domain)->collecting) {
+      chosen_pad[k] = these;
+      continue;
+    }
     for (i = 0; i < these->len && pick == NULL; i++)
       if (preferred (g_ptr_array_index (these, i), prefer))
         pick = g_ptr_array_index (these, i);
@@ -286,8 +304,10 @@ choose (const gchar * const *prefer, gboolean say)
         g_printerr ("pipeline-monitor: %s: %u providers, using %s; choose "
             "with addons=NAME\n", domain, these->len, candidate_name (pick));
     }
-    chosen_pad[k] = pick;
-    g_ptr_array_unref (these);
+    g_ptr_array_set_size (these, 0);
+    if (pick != NULL)
+      g_ptr_array_add (these, (gpointer) pick);
+    chosen_pad[k] = these;
   }
 
   g_ptr_array_set_size (chosen_elements, 0);
@@ -304,8 +324,7 @@ choose (const gchar * const *prefer, gboolean say)
       const Candidate *c = g_ptr_array_index (left, i);
       gchar *v;
 
-      if (c->module == NULL || (c->pad && chosen_pad[0] != c &&
-              chosen_pad[1] != c))
+      if (c->module == NULL || (c->pad && !pad_chosen (c)))
         continue;
       v = version_text (candidate_version (c));
       g_printerr ("pipeline-monitor: %s: %s %s (add-on %s%s%s)\n",
@@ -323,6 +342,7 @@ register_builtins (void)
 {
   add_pad_provider (pm_levels_stereo_provider ());
   add_pad_provider (pm_picture_provider ());
+  add_pad_provider (pm_metadata_provider ());
   add_element_provider (pm_srt_provider ());
   add_element_provider (pm_rtp_provider ());
 }
@@ -393,6 +413,126 @@ ensure (void)
   g_mutex_unlock (&lock);
 }
 
+/* A collecting domain with several providers: one that runs them all
+ * and merges what they take. start has no state to tell the domain, so
+ * one per domain. */
+typedef struct
+{
+  guint k, n;
+  const PmPadProvider **providers;
+  gpointer states[];
+} Combined;
+
+static gpointer
+combined_start (guint k, GstCaps * caps, gchar ** reason)
+{
+  GPtrArray *list = chosen_pad[k];
+  Combined *c = g_malloc0 (sizeof (Combined) + list->len * sizeof (gpointer));
+  guint i;
+
+  c->k = k;
+  c->n = list->len;
+  c->providers = g_new (const PmPadProvider *, list->len);
+  for (i = 0; i < list->len; i++) {
+    c->providers[i] = ((const Candidate *) g_ptr_array_index (list,
+            i))->pad;
+    c->states[i] = c->providers[i]->start (caps, NULL);
+  }
+  if (reason)
+    *reason = NULL;
+  return c;
+}
+
+static void
+combined_stop (gpointer state)
+{
+  Combined *c = state;
+  guint i;
+
+  for (i = 0; i < c->n; i++)
+    if (c->states[i])
+      c->providers[i]->stop (c->states[i]);
+  g_free (c->providers);
+  g_free (c);
+}
+
+static void
+combined_buffer (gpointer state, GstBuffer * buffer, GstClockTime arrival,
+    gboolean last_of_list)
+{
+  Combined *c = state;
+  guint i;
+
+  for (i = 0; i < c->n; i++)
+    if (c->states[i])
+      c->providers[i]->buffer (c->states[i], buffer, arrival, last_of_list);
+}
+
+/* Collecting domains have no format. */
+static gpointer
+combined_describe (gpointer state)
+{
+  return NULL;
+}
+
+static gpointer
+combined_take (gpointer state, GstClockTime now)
+{
+  Combined *c = state;
+  gpointer *taken = g_new0 (gpointer, c->n), merged = NULL;
+  guint i, any = 0;
+
+  for (i = 0; i < c->n; i++)
+    if (c->states[i] && (taken[i] = c->providers[i]->take (c->states[i],
+                now)) != NULL)
+      any++;
+  if (any > 0)
+    merged = pm_pad_domain (pm_pad_domain_name (c->k))->merge (taken, c->n);
+  g_free (taken);
+  return merged;
+}
+
+#define COMBINED(k) \
+static gpointer combined_start_##k (GstCaps * caps, gchar ** reason) \
+{ return combined_start (k, caps, reason); }
+COMBINED (0)
+COMBINED (1)
+COMBINED (2)
+G_STATIC_ASSERT (PM_PAD_DOMAINS == 3);
+
+static const PmPadProvider *
+combined (guint k)
+{
+  static gpointer (*starts[PM_PAD_DOMAINS]) (GstCaps *, gchar **) = {
+    combined_start_0, combined_start_1, combined_start_2
+  };
+  static PmPadProvider providers[PM_PAD_DOMAINS];
+
+  if (providers[k].start == NULL) {
+    providers[k].size = sizeof (PmPadProvider);
+    providers[k].name = "combined";
+    providers[k].domain = pm_pad_domain_name (k);
+    providers[k].stop = combined_stop;
+    providers[k].buffer = combined_buffer;
+    providers[k].describe = combined_describe;
+    providers[k].take = combined_take;
+    providers[k].start = starts[k];
+  }
+  return &providers[k];
+}
+
+static const PmPadProvider *
+chosen_provider (guint k)
+{
+  GPtrArray *list = chosen_pad[k];
+
+  if (list == NULL || list->len == 0)
+    return NULL;
+  if (list->len == 1)
+    return ((const Candidate *) g_ptr_array_index (list, 0))->pad;
+  return combined (k);
+}
+
 const PmPadProvider *
 pm_addons_pad_provider (const gchar * domain)
 {
@@ -401,7 +541,7 @@ pm_addons_pad_provider (const gchar * domain)
   ensure ();
   for (k = 0; k < PM_PAD_DOMAINS; k++)
     if (g_strcmp0 (pm_pad_domain_name (k), domain) == 0)
-      return chosen_pad[k] ? chosen_pad[k]->pad : NULL;
+      return chosen_provider (k);
   return NULL;
 }
 
@@ -435,11 +575,20 @@ pm_addons_json (void)
 
   ensure ();
   for (k = 0; k < PM_PAD_DOMAINS; k++) {
-    if (chosen_pad[k] == NULL)
+    GPtrArray *list = chosen_pad[k];
+    gboolean many = pm_pad_domain (pm_pad_domain_name (k))->collecting;
+
+    if (list == NULL || list->len == 0)
       continue;
-    g_string_append_printf (json, "%s\"%s\":", json->len > 1 ? "," : "",
-        pm_pad_domain_name (k));
-    append_entry (json, chosen_pad[k]);
+    g_string_append_printf (json, "%s\"%s\":%s", json->len > 1 ? "," : "",
+        pm_pad_domain_name (k), many ? "[" : "");
+    for (i = 0; i < list->len; i++) {
+      if (i > 0)
+        g_string_append_c (json, ',');
+      append_entry (json, g_ptr_array_index (list, i));
+    }
+    if (many)
+      g_string_append_c (json, ']');
   }
   /* An element domain: the first provider in use for it. */
   for (i = 0; i < chosen_elements->len; i++) {
@@ -465,7 +614,8 @@ pm_addons_reset_for_tests (const gchar * dir, const gchar * const *prefer)
   if (ready) {
     g_ptr_array_unref (candidates);
     g_ptr_array_unref (chosen_elements);
-    memset (chosen_pad, 0, sizeof (chosen_pad));
+    for (guint k = 0; k < PM_PAD_DOMAINS; k++)
+      g_clear_pointer (&chosen_pad[k], g_ptr_array_unref);
     ready = FALSE;
   }
   setup (dir != NULL, dirs, prefer);

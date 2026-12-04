@@ -122,6 +122,7 @@ belongs to that connection only. A new connection starts with nothing.
 | `pads` | every 250 ms, for watched pads | that connection | – |
 | `audio` | every 50 ms, for watched pads of raw audio (since 0.14; not recorded) | that connection | – |
 | `video` | about once a second, for watched pads of raw video (since 0.14; not recorded) | that connection | – |
+| `metadata` | up to 4 times a second, for watched pads whose buffers carry metadata (since 0.17; not recorded) | that connection | – |
 | `properties` | every 250 ms, for watched properties | that connection | `GET /api/properties?element=ID` |
 | `latency` | every 250 ms, while measuring | that connection | – |
 | `performance` | once per second | all | `GET /api/performance` (since 0.13) |
@@ -140,6 +141,15 @@ belongs to that connection only. A new connection starts with nothing.
 `version` is pipeline-monitor's, `program` the program's name (or `null`).
 When the `pipeline-monitor` command serves recordings without a program,
 hello also has `"viewer":true`, and the graph is empty.
+
+Since 0.17, `providers` says what fills each kind of data, built in or
+from an add-on module (`module`: its name and version, or `null`); kinds
+filled by several side by side (`metadata`) have a list:
+
+```json
+"providers":{"audio":{"provider":"levels-stereo","version":"1.0.0","module":null},
+ "metadata":[{"provider":"metadata","version":"1.0.0","module":null}],…}
+```
 
 ### graph
 
@@ -446,6 +456,39 @@ most one a second, sent within 50 ms of being taken. Not recorded.
   starts watching.
 - `unavailable`: why a pad of raw video has no picture (its frames are in
   GPU or other device memory). Compressed video is not listed.
+
+### metadata
+
+Since 0.17. What the buffers of watched pads carry besides the media
+(GStreamer's buffer metadata: timecodes, captions, AFD, SEI user data,
+the sender's address, …), one item per kind, sent when buffers came, at
+most 4 times a second. Not recorded.
+
+```json
+{"type":"metadata","protocol":1,"time":…,
+ "metadata":[{"pad":7,"pad_path":"pipeline0/h264parse0:src",
+   "items":[{"kind":"timecode","count":1520,"recent":8,"recent_of":8,
+     "seen_ago":12000000,
+     "fields":{"timecode":"00:00:50;20","rate":"30000/1001",
+       "drop_frame":"yes"}},
+    {"kind":"sei-unregistered","count":1,"recent":0,"recent_of":8,
+     "seen_ago":50660000000,
+     "fields":{"uuid":"dc45e9bd-e6d9-48b7-962c-d820d923eeef",
+       "bytes":"680","text":"x264 - core 164 r14 979674b - H.264/MPEG…"}}]}]}
+```
+
+- `kind`: `timecode`, `captions`, `afd`, `bar`, `sei-unregistered`,
+  `reference-timestamp`, `net-address`, `region-of-interest`,
+  `protection`, a custom meta's name, or another meta's name (without
+  `Gst` and `MetaAPI`); add-on modules may add kinds.
+- `count`: buffers with it since watching started; `recent` of
+  `recent_of`: since the previous message; `seen_ago`: nanoseconds since
+  the last buffer with it. An item stays when it stops coming.
+- `fields`: its newest values, as text. A field that was looked at and is
+  not there is `null`; one that cannot be told is left out.
+- Captions: their type and size, not the text. Protection: the scheme and
+  system, never keys.
+- Pads whose buffers carry nothing are not listed.
 
 ### properties
 

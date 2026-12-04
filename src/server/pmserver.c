@@ -1793,6 +1793,7 @@ audio_tick (gpointer user_data)
     SoupWebsocketConnection *conn = g_ptr_array_index (self->clients, i);
     gchar *audio = pm_monitor_audio_json (self->monitor, conn);
     gchar *video = pm_monitor_video_json (self->monitor, conn);
+    gchar *metadata = pm_monitor_metadata_json (self->monitor, conn);
 
     if (audio != NULL) {
       gchar *text = pm_json_message ("audio", audio);
@@ -1807,6 +1808,13 @@ audio_tick (gpointer user_data)
       send_text (conn, text);
       g_free (text);
       g_free (video);
+    }
+    if (metadata != NULL) {
+      gchar *text = pm_json_message ("metadata", metadata);
+
+      send_text (conn, text);
+      g_free (text);
+      g_free (metadata);
     }
   }
   return G_SOURCE_CONTINUE;

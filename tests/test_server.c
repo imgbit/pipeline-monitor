@@ -1355,6 +1355,90 @@ test_counts_burst (void)
   g_object_unref (session);
 }
 
+/* The next "metadata" entry for a watched pad. */
+static JsonObject *
+next_metadata (WsClient * client, gint64 pad)
+{
+  for (;;) {
+    gchar *message = ws_next (client, "metadata");
+    JsonNode *root = parse (message);
+    JsonArray *list = json_object_get_array_member (json_node_get_object
+        (root), "metadata");
+    JsonObject *found = NULL;
+    guint i;
+
+    for (i = 0; i < json_array_get_length (list); i++) {
+      JsonObject *v = json_array_get_object_element (list, i);
+
+      if (json_object_get_int_member (v, "pad") == pad)
+        found = json_object_ref (v);
+    }
+    json_node_unref (root);
+    g_free (message);
+    if (found != NULL)
+      return found;
+  }
+}
+
+/* A watched pad's timecodes as "metadata", about 4 times a second; a pad
+ * without metadata sends none. */
+static void
+test_metadata_messages (void)
+{
+  SoupSession *session = soup_session_new ();
+  gchar *url = server_url ("ws");
+  GstElement *pipeline = start_pipeline ("videotestsrc is-live=true ! "
+      "video/x-raw,framerate=30/1,width=64,height=48 ! timecodestamper ! "
+      "fakesink name=md-sink audiotestsrc is-live=true ! "
+      "fakesink name=md-audio");
+  gint64 pad = pad_id ("md-sink", "sink");
+  gint64 audio = pad_id ("md-audio", "sink");
+  WsClient a, b;
+  JsonObject *entry, *item, *fields;
+  gchar *first;
+  gint64 start, took;
+
+  ws_connect (&a, session, url, NULL);
+  ws_connect (&b, session, url, NULL);
+  ws_send (&b, "{\"type\":\"watch-pad\",\"pad\":%" G_GINT64_FORMAT "}",
+      audio);
+  g_assert_cmpuint (count_messages (&b, "metadata", 1500), ==, 0);
+
+  ws_send (&a, "{\"type\":\"watch-pad\",\"pad\":%" G_GINT64_FORMAT "}", pad);
+  entry = next_metadata (&a, pad);
+  item = json_array_get_object_element (json_object_get_array_member (entry,
+          "items"), 0);
+  g_assert_cmpstr (json_object_get_string_member (item, "kind"), ==,
+      "timecode");
+  g_assert_cmpint (json_object_get_int_member (item, "count"), >, 0);
+  fields = json_object_get_object_member (item, "fields");
+  g_assert_cmpstr (json_object_get_string_member (fields, "rate"), ==, "30");
+  first = g_strdup (json_object_get_string_member (fields, "timecode"));
+  json_object_unref (entry);
+
+  start = g_get_monotonic_time ();
+  entry = next_metadata (&a, pad);
+  entry = (json_object_unref (entry), next_metadata (&a, pad));
+  took = g_get_monotonic_time () - start;
+  /* Two more at 4 a second: about half a second. */
+  g_assert_cmpint (took, >, 350 * G_TIME_SPAN_MILLISECOND);
+  item = json_array_get_object_element (json_object_get_array_member (entry,
+          "items"), 0);
+  fields = json_object_get_object_member (item, "fields");
+  g_assert_cmpstr (json_object_get_string_member (fields, "timecode"), !=,
+      first);
+  g_assert_cmpint (json_object_get_int_member (item, "recent"), ==,
+      json_object_get_int_member (item, "recent_of"));
+  json_object_unref (entry);
+  g_free (first);
+
+  ws_disconnect (&a);
+  ws_disconnect (&b);
+  stop_pipeline (pipeline);
+  g_free (url);
+  g_object_unref (session);
+}
+
 /* The next "video" entry for a watched pad. */
 static JsonObject *
 next_video (WsClient * client, gint64 pad)
@@ -2526,7 +2610,7 @@ test_recordings (void)
 
 /* The rules every message follows (docs/protocol.md). */
 static const gchar *message_types[] = { "hello", "graph", "log", "findings",
-  "levels", "pads", "pad-events", "audio", "video", "properties", "latency",
+  "levels", "pads", "pad-events", "audio", "video", "metadata", "properties", "latency",
   "performance",
   "error", "bye", "watched-pads", "recordings", NULL
 };
@@ -6543,6 +6627,7 @@ main (int argc, char **argv)
   g_test_add_func ("/server/audio-levels", test_audio_levels);
   g_test_add_func ("/server/counts-burst", test_counts_burst);
   g_test_add_func ("/server/video-pictures", test_video_pictures);
+  g_test_add_func ("/server/metadata-messages", test_metadata_messages);
   g_test_add_func ("/server/pages-latency", test_pages_latency);
   g_test_add_func ("/server/pages-all-stopped", test_pages_all_stopped);
   g_test_add_func ("/server/pages-properties", test_pages_properties);

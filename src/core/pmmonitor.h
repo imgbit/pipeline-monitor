@@ -28,6 +28,7 @@ guint pm_monitor_count (PmMonitor * monitor);
 void pm_monitor_media_tick (PmMonitor * monitor);
 gchar *pm_monitor_audio_json (PmMonitor * monitor, gpointer client);
 gchar *pm_monitor_video_json (PmMonitor * monitor, gpointer client);
+gchar *pm_monitor_metadata_json (PmMonitor * monitor, gpointer client);
 
 G_END_DECLS
 

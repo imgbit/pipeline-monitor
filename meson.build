@@ -17,6 +17,7 @@ m_dep = cc.find_library('m', required : false)
 soup_dep = dependency('libsoup-3.0', version : '>= 3.0')
 json_glib_dep = dependency('json-glib-1.0')
 gmodule_dep = dependency('gmodule-2.0')
+gst_net_dep = dependency('gstreamer-net-1.0', version : gst_req)
 
 gnome = import('gnome')
 

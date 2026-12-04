@@ -74,7 +74,7 @@ take (gpointer state, GstClockTime now)
   return l;
 }
 
-static const PmPadProvider pad = {
+static const PmPadProvider pad G_GNUC_UNUSED = {
   .size = sizeof (PmPadProvider),
   .name = PAD_NAME,
   .version = PAD_VERSION,
@@ -117,7 +117,54 @@ static const PmElementProvider element G_GNUC_UNUSED = {
   .read = read_stats,
 };
 
+/* Variant m: rows of its own next to the built-in metadata. */
+static gpointer
+meta_take (gpointer state, GstClockTime now)
+{
+  State *s = state;
+  PmMetaItems *items;
+
+  if (s->buffers == 0)
+    return NULL;
+  items = g_malloc0 (sizeof (PmMetaItems) + sizeof (PmMetaItem));
+  items->n_items = 1;
+  items->items[0].kind = g_strdup ("caption-text");
+  items->items[0].count = s->buffers;
+  items->items[0].last_seen = now;
+  items->items[0].n_fields = 2;
+  items->items[0].fields = g_new0 (PmMetaField, 2);
+  items->items[0].fields[0].key = g_strdup ("text");
+  items->items[0].fields[0].state = PM_PRESENT;
+  items->items[0].fields[0].value = g_strdup ("Hello");
+  items->items[0].fields[1].key = g_strdup ("language");
+  items->items[0].fields[1].state = PM_ABSENT;
+  s->buffers = 0;
+  return items;
+}
+
+static gpointer
+meta_describe (gpointer state)
+{
+  return NULL;
+}
+
+static const PmPadProvider meta G_GNUC_UNUSED = {
+  .size = sizeof (PmPadProvider),
+  .name = "caption-text",
+  .version = PM_VERSION (1, 0, 0),
+  .domain = "metadata",
+  .start = start,
+  .stop = stop,
+  .buffer = buffer,
+  .describe = meta_describe,
+  .take = meta_take,
+};
+
+#if VARIANT == 'm'
+static const PmPadProvider *const pads[] = { &meta, NULL };
+#else
 static const PmPadProvider *const pads[] = { &pad, NULL };
+#endif
 #if VARIANT == 'a'
 static const PmElementProvider *const elements[] = { &element, NULL };
 #else

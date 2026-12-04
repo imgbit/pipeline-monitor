@@ -13,7 +13,7 @@ plugin_sources = files(
   'core/pmthread.c',
   'core/pmperf.c',
   'core/pmmonitor.c', 'core/pmpadlog.c',
-  'core/pmaudio.c', 'core/pmdomain.c', 'core/pmaddons.c',
+  'core/pmaudio.c', 'core/pmdomain.c', 'core/pmaddons.c', 'core/pmmeta.c',
   'core/pmvideo.c',
   'core/pmlevels.c',
   'core/pmsinks.c',
@@ -35,7 +35,7 @@ gstpipelinemonitor = shared_module('gstpipelinemonitor',
   plugin_sources, ui_resources,
   c_args : plugin_c_args + ['-DPM_ADDONS_DIR="@0@"'.format(addons_dir)],
   include_directories : include_directories('core', 'server'),
-  dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep, soup_dep, json_glib_dep, gmodule_dep],
+  dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep, soup_dep, json_glib_dep, gmodule_dep, gst_net_dep],
   install : true,
   install_dir : plugins_install_dir)
 
@@ -44,13 +44,13 @@ plugin_build_dir = meson.current_build_dir()
 # The pipeline-monitor command: shows recordings without a program.
 pipeline_monitor_tool = executable('pipeline-monitor',
   'tool/pipeline-monitor.c', 'tool/pmstatus.c',
-  'core/pmjson.c', 'core/pmmodel.c', 'core/pmthread.c', 'core/pmperf.c', 'core/pmmonitor.c', 'core/pmpadlog.c', 'core/pmaudio.c', 'core/pmdomain.c', 'core/pmaddons.c', 'core/pmvideo.c', 'core/pmlevels.c', 'core/pmsinks.c', 'core/pmtransport.c',
+  'core/pmjson.c', 'core/pmmodel.c', 'core/pmthread.c', 'core/pmperf.c', 'core/pmmonitor.c', 'core/pmpadlog.c', 'core/pmaudio.c', 'core/pmdomain.c', 'core/pmaddons.c', 'core/pmmeta.c', 'core/pmvideo.c', 'core/pmlevels.c', 'core/pmsinks.c', 'core/pmtransport.c',
   'core/pmprops.c', 'core/pmlatency.c', 'core/pmfindings.c',
   'server/pmrecorder.c', 'server/pmflight.c', 'server/pmserver.c',
   ui_resources,
   c_args : plugin_c_args,
   include_directories : include_directories('core', 'server'),
-  dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep, soup_dep, json_glib_dep, gmodule_dep],
+  dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep, soup_dep, json_glib_dep, gmodule_dep, gst_net_dep],
   install : true)
 
 # The header add-on modules are built with (GPL, see its first lines).

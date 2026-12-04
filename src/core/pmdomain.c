@@ -1,5 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 Łukasz Huńczak */
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
+#include <string.h>
 #include "pmdomain.h"
 #include "pmjson.h"
 
@@ -173,6 +174,128 @@ pm_picture_domain (void)
   return &domain;
 }
 
+/* Metadata: {"items":[{"kind":…,"count":…,"recent":…,"recent_of":…,
+ * "seen_ago":ns,"fields":{key:"value" or null (absent)}}]}; unknown
+ * fields are left out. */
+
+static void
+meta_write_format (GString * json, gconstpointer data)
+{
+}
+
+static void
+meta_write_values (GString * json, gconstpointer data, GstClockTime now)
+{
+  const PmMetaItems *t = data;
+  guint i, f;
+
+  if (t == NULL)
+    return;
+  g_string_append (json, "\"items\":[");
+  for (i = 0; i < t->n_items; i++) {
+    const PmMetaItem *item = &t->items[i];
+    gboolean first = TRUE;
+
+    g_string_append (json, i ? ",{" : "{");
+    pm_json_append_member_string (json, "kind", item->kind);
+    pm_json_append_value (json, "count", item->count);
+    pm_json_append_value (json, "recent", item->recent);
+    pm_json_append_value (json, "recent_of", item->recent_of);
+    pm_json_append_value (json, "seen_ago", now > item->last_seen ?
+        now - item->last_seen : 0);
+    g_string_append (json, "\"fields\":{");
+    for (f = 0; f < item->n_fields; f++) {
+      const PmMetaField *field = &item->fields[f];
+
+      if (field->state == PM_UNKNOWN)
+        continue;
+      if (!first)
+        g_string_append_c (json, ',');
+      first = FALSE;
+      pm_json_append_string (json, field->key);
+      g_string_append_c (json, ':');
+      if (field->state == PM_PRESENT)
+        pm_json_append_string (json, field->value);
+      else
+        g_string_append (json, "null");
+    }
+    g_string_append (json, "}}");
+  }
+  g_string_append (json, "],");
+}
+
+void
+pm_meta_items_free (PmMetaItems * items)
+{
+  guint i, f;
+
+  if (items == NULL)
+    return;
+  for (i = 0; i < items->n_items; i++) {
+    for (f = 0; f < items->items[i].n_fields; f++) {
+      g_free (items->items[i].fields[f].key);
+      g_free (items->items[i].fields[f].value);
+    }
+    g_free (items->items[i].fields);
+    g_free (items->items[i].kind);
+  }
+  g_free (items);
+}
+
+static void
+meta_free_values (gpointer data)
+{
+  pm_meta_items_free (data);
+}
+
+static void
+meta_free_format (gpointer data)
+{
+  g_free (data);
+}
+
+/* The items of several providers, side by side (their arrays move). */
+static gpointer
+meta_merge (gpointer * values, guint n)
+{
+  PmMetaItems *all;
+  guint i, total = 0, at = 0;
+
+  for (i = 0; i < n; i++)
+    if (values[i])
+      total += ((PmMetaItems *) values[i])->n_items;
+  all = g_malloc0 (sizeof (PmMetaItems) + total * sizeof (PmMetaItem));
+  all->n_items = total;
+  for (i = 0; i < n; i++) {
+    PmMetaItems *v = values[i];
+
+    if (v == NULL)
+      continue;
+    memcpy (&all->items[at], v->items, v->n_items * sizeof (PmMetaItem));
+    at += v->n_items;
+    g_free (v);
+  }
+  return all;
+}
+
+const PmPadDomain *
+pm_meta_domain (void)
+{
+  static const PmPadDomain domain = {
+    .name = "metadata",
+    .keep_values = TRUE,
+    .period = 250 * GST_MSECOND,
+    .collecting = TRUE,
+    .merge = meta_merge,
+    .write_format = meta_write_format,
+    .write_values = meta_write_values,
+    .free_format = meta_free_format,
+    .free_values = meta_free_values,
+  };
+
+  return &domain;
+}
+
 /* SRT and RTP: entries of "transport". A count of -1 is sent as null. */
 
 static void
@@ -263,7 +386,9 @@ pm_rtp_domain (void)
 const gchar *
 pm_pad_domain_name (guint index)
 {
-  static const gchar *names[PM_PAD_DOMAINS] = { "audio", "video" };
+  static const gchar *names[PM_PAD_DOMAINS] = { "audio", "video",
+    "metadata"
+  };
 
   return index < PM_PAD_DOMAINS ? names[index] : NULL;
 }
@@ -275,6 +400,8 @@ pm_pad_domain (const gchar * name)
     return pm_levels_domain ();
   if (g_strcmp0 (name, "video") == 0)
     return pm_picture_domain ();
+  if (g_strcmp0 (name, "metadata") == 0)
+    return pm_meta_domain ();
   return NULL;
 }
 

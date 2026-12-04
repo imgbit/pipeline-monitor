@@ -26,6 +26,12 @@ typedef struct
   /* The newest values stay and are sent again with the format (a
    * picture); otherwise only new values are sent (levels). */
   gboolean keep_values;
+  /* Values taken at most this often (the core's rate); 0: every tick. */
+  GstClockTime period;
+  /* Several providers fill it side by side; merge joins their values
+   * (taking them over) into one. */
+  gboolean collecting;
+  gpointer (*merge) (gpointer * values, guint n);
   /* The format's members, as JSON with a comma after each. */
   void (*write_format) (GString * json, gconstpointer format);
   /* The values' member; values NULL: none (yet). */
@@ -171,10 +177,50 @@ typedef struct
 
 const PmElementDomain *pm_srt_domain (void);
 const PmElementDomain *pm_rtp_domain (void);
+
+/* A field's state: UNKNOWN (not looked at or cannot tell: not shown) is
+ * the zero value; ABSENT: looked, not there; PRESENT: with its value. */
+typedef enum
+{
+  PM_UNKNOWN = 0,
+  PM_ABSENT = 1,
+  PM_PRESENT = 2,
+} PmState;
+
+/* Domain "metadata" (collecting): what the pad's buffers carried, one item
+ * per kind ("timecode", "captions"), with its newest fields. */
+typedef struct
+{
+  gchar *key;
+  PmState state;
+  gchar *value;
+} PmMetaField;
+
+typedef struct
+{
+  gchar *kind;
+  /* Buffers with it since watching started; of the buffers since the
+   * last take, how many had it. */
+  guint64 count;
+  guint recent, recent_of;
+  /* Arrival of the last buffer with it. */
+  GstClockTime last_seen;
+  guint n_fields;
+  PmMetaField *fields;
+} PmMetaItem;
+
+typedef struct
+{
+  guint n_items;
+  PmMetaItem items[];
+} PmMetaItems;
+
+const PmPadDomain *pm_meta_domain (void);
+void pm_meta_items_free (PmMetaItems * items);
 const PmElementDomain *pm_element_domain (const gchar * name);
 
 /* The domains of a pinned pad, in message order. */
-#define PM_PAD_DOMAINS 2
+#define PM_PAD_DOMAINS 3
 const gchar *pm_pad_domain_name (guint index);
 
 G_END_DECLS

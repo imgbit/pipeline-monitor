@@ -597,8 +597,9 @@ main {
   color: var(--muted);
 }
 .pin-tabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-.pin-card.folded .pin-tabs, .pin-card.folded .pin-events { display: none; }
-.pin-card.events-on > :not(.pin-head):not(.pin-tabs):not(.pin-events) { display: none !important; }
+.pin-card.folded .pin-tabs, .pin-card.folded .pin-events, .pin-card.folded .pin-meta { display: none; }
+.pin-card.events-on > :not(.pin-head):not(.pin-tabs):not(.pin-events):not(.pin-meta) { display: none !important; }
+.pin-meta-fields { color: var(--muted); padding-left: 16px; overflow-wrap: anywhere; }
 .pin-filters { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 6px 4px; }
 .pin-filters button { border: none; background: none; padding: 0 4px; }
 .pin-filters button.on { color: var(--accent); font-weight: 600; }

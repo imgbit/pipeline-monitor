@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include <glib/gstdio.h>
 #include <string.h>
+#include <gst/video/video.h>
 
 #include "pmaddons.h"
 #include "pmtransport.h"
@@ -92,7 +93,9 @@ test_builtin (void)
   json = pm_addons_json ();
   g_assert_cmpstr (json, ==, "{\"audio\":{\"provider\":\"levels-stereo\","
       "\"version\":\"1.0.0\",\"module\":null},\"video\":{\"provider\":"
-      "\"picture\",\"version\":\"1.0.0\",\"module\":null},\"rtp\":{"
+      "\"picture\",\"version\":\"1.0.0\",\"module\":null},\"metadata\":[{"
+      "\"provider\":\"metadata\",\"version\":\"1.0.0\",\"module\":null}],"
+      "\"rtp\":{"
       "\"provider\":\"rtp\",\"version\":\"1.0.0\",\"module\":null},\"srt\":{"
       "\"provider\":\"srt\",\"version\":\"1.0.0\",\"module\":null}}");
   g_free (json);
@@ -208,6 +211,48 @@ test_two (void)
   g_assert_null (strstr (out, "2 providers"));
 }
 
+/* A collecting domain: the module's rows next to the built-in ones. */
+static void
+test_collecting (void)
+{
+  const gchar *modules[] = { ADDON_M, NULL };
+  const PmPadProvider *p;
+  const PmPadDomain *d;
+  GstBuffer *b = gst_buffer_new ();
+  GstVideoTimeCode tc;
+  GString *json = g_string_new (NULL);
+  gpointer state, values;
+  gchar *hello;
+
+  load (modules, NULL);
+  p = pm_addons_pad_provider ("metadata");
+  d = pm_pad_domain (p->domain);
+  g_assert_cmpstr (p->name, ==, "combined");
+  hello = pm_addons_json ();
+  g_assert_nonnull (strstr (hello, "\"metadata\":[{\"provider\":"
+          "\"caption-text\",\"version\":\"1.0.0\",\"module\":\"dummy-m 0.1\"},"
+          "{\"provider\":\"metadata\""));
+  g_free (hello);
+
+  gst_video_time_code_init (&tc, 25, 1, NULL, 0, 10, 0, 0, 0, 0);
+  gst_buffer_add_video_time_code_meta (b, &tc);
+  gst_video_time_code_clear (&tc);
+  state = p->start (NULL, NULL);
+  p->buffer (state, b, GST_SECOND, TRUE);
+  values = p->take (state, GST_SECOND);
+  d->write_values (json, values, GST_SECOND);
+  g_assert_cmpstr (json->str, ==, "\"items\":[{\"kind\":\"caption-text\","
+      "\"count\":1,\"recent\":0,\"recent_of\":0,\"seen_ago\":0,\"fields\":"
+      "{\"text\":\"Hello\",\"language\":null}},{\"kind\":\"timecode\","
+      "\"count\":1,\"recent\":1,\"recent_of\":1,\"seen_ago\":0,\"fields\":"
+      "{\"timecode\":\"10:00:00:00\",\"rate\":\"25\",\"drop_frame\":\"no\"}}],");
+  d->free_values (values);
+  g_assert_null (p->take (state, 2 * GST_SECOND));
+  p->stop (state);
+  g_string_free (json, TRUE);
+  gst_buffer_unref (b);
+}
+
 static void
 test_refused (void)
 {
@@ -249,6 +294,7 @@ main (int argc, char **argv)
   g_test_add_func ("/addons/choice", test_choice);
   g_test_add_func ("/addons/version", test_version);
   g_test_add_func ("/addons/two", test_two);
+  g_test_add_func ("/addons/collecting", test_collecting);
   g_test_add_func ("/addons/refused", test_refused);
   g_test_add_func ("/addons/none", test_none);
   return g_test_run ();

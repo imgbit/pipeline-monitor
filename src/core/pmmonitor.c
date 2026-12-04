@@ -130,6 +130,8 @@ struct _PmEntry
   {
     guint seq;
     gboolean shown, fresh, announce;
+    /* When the provider's values were last taken. */
+    GstClockTime taken_at;
     gchar *reason;
     gpointer format;
     gpointer taken;
@@ -943,7 +945,13 @@ pm_monitor_media_tick (PmMonitor * monitor)
         entry->media[k].announce = TRUE;
       }
       taken = NULL;
+      if (state && domain (k)->period > 0 && entry->media[k].taken_at <= now
+          && now - entry->media[k].taken_at < domain (k)->period) {
+        entry->media[k].fresh = FALSE;
+        continue;
+      }
       if (state) {
+        entry->media[k].taken_at = now;
         g_mutex_lock (&stats->media[k].lock);
         taken = provider (k)->take (state, now);
         g_mutex_unlock (&stats->media[k].lock);
@@ -986,6 +994,9 @@ media_json (PmMonitor * monitor, gpointer client, guint k)
     if (!entry->media[k].fresh && !(entry->media[k].announce &&
             (entry->media[k].shown || entry->media[k].reason != NULL)))
       continue;
+    /* A collecting domain: only pads that had something. */
+    if (domain (k)->collecting && entry->media[k].taken == NULL)
+      continue;
     if (json == NULL)
       json = g_string_new (NULL), g_string_printf (json, "{\"%s\":[",
           domain (k)->name);
@@ -1021,4 +1032,10 @@ gchar *
 pm_monitor_video_json (PmMonitor * monitor, gpointer client)
 {
   return media_json (monitor, client, 1);
+}
+
+gchar *
+pm_monitor_metadata_json (PmMonitor * monitor, gpointer client)
+{
+  return media_json (monitor, client, 2);
 }
