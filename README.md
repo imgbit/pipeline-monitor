@@ -168,7 +168,7 @@ CPU, problems with their hints, and errors and warnings.
 pipeline-monitor status                  # every program found
 pipeline-monitor status --element queue0 # one element: pads, caps, queue, properties
 pipeline-monitor status --for 30         # 30 s: problems seen, errors meanwhile, highest queue fill
-pipeline-monitor status --pad mixer:src  # one pad each second: flow, audio levels, picture
+pipeline-monitor status --pad mixer:src  # one pad each second: flow, audio levels, picture, metadata
 pipeline-monitor status --pad mixer:src --events  # the events and queries that pass it
 pipeline-monitor status --graph          # every element, link and caps
 pipeline-monitor status --log            # the errors and warnings logged

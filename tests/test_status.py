@@ -140,7 +140,8 @@ def pads(serve, tool):
                       "audiotestsrc is-live=true wave=silence ! audio/x-raw,"
                       "format=F32LE,channels=6,channel-mask=(bitmask)0x3f ! "
                       "identity name=six ! fakesink sync=true "
-                      "videotestsrc is-live=true ! identity name=vid ! "
+                      "videotestsrc is-live=true ! timecodestamper ! "
+                      "identity name=vid ! "
                       "fakesink sync=true")
     try:
         end = time.time() + 20
@@ -173,6 +174,12 @@ def pads(serve, tool):
         check(re.search(r"^Picture: 320x240 \S+; brightness avg \d+ %, max "
                         r"\d+ %; changing$", out, re.M),
               "a video pad has picture facts", out)
+        check(re.search(r"^Metadata:\n  timecode      \d\d:\d\d:\d\d:\d\d, "
+                        r"rate 30, drop_frame no  \(every buffer\)$", out,
+                        re.M), "a video pad has its timecodes", out)
+        check("Metadata" not in status(tool, "--url", url, "--pad", "st:src",
+                                       "--for", "1")[1],
+              "an audio pad without metadata has none", out)
 
         code, out, _ = status(tool, "--url", url, "--pad", "st:src", "--json",
                               "--for", "2.5")
@@ -246,6 +253,11 @@ def recording(tool, folder):
                        "gap_avg": 25000000, "gap_max": 30000000},
             "events": {"segment": 0, "flush": 0, "eos": 0, "caps": 0,
                        "gap": 0}}]},
+        {"type": "metadata", "protocol": 1, "time": at(0.5), "metadata": [{
+            "pad": 3, "pad_path": "p/src:src", "items": [{
+                "kind": "net-address", "count": 20, "recent": 5,
+                "recent_of": 5, "seen_ago": 1000000,
+                "fields": {"from": "10.0.0.7:5004"}}]}]},
         {"type": "findings", "protocol": 1, "time": at(1),
          "findings": [error]},
         {"type": "log", "protocol": 1, "time": at(1), "entries": [
@@ -284,7 +296,9 @@ def recording(tool, folder):
     for text in ("p/src:src\n", "Flow: 40.0 buffers/s, 156.2 KiB/s; gaps "
                  "20 ms / 25 ms / 30 ms (min / avg / max)",
                  "Last buffer: PTS 0:00:00.480, 3.9 KiB, 2 ms late",
-                 "Audio levels: not kept in recordings"):
+                 "Audio levels: not in this recording",
+                 "Metadata:\n  net-address   from 10.0.0.7:5004  "
+                 "(every buffer)"):
         check(text in out, f"--pad in a recording has {text!r}", out)
     code, out, _ = status(tool, path, "--pad", "src:src", "--at", "0.3")
     check("Flow: the pad was not watched while recording" in out,

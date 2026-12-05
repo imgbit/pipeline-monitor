@@ -58,6 +58,10 @@ typedef struct
    * pixels. */
   GPtrArray *audio;
   JsonNode *video;
+  /* Its newest "metadata" entry. */
+  JsonNode *metadata;
+  /* A recording's newest "audio", "video" and "metadata" messages. */
+  JsonNode *rec_audio, *rec_video, *rec_metadata;
 } Status;
 
 typedef struct
@@ -89,6 +93,10 @@ status_free (Status * s)
   g_clear_pointer (&s->transport_from, g_hash_table_unref);
   g_clear_pointer (&s->audio, g_ptr_array_unref);
   g_clear_pointer (&s->video, json_node_unref);
+  g_clear_pointer (&s->metadata, json_node_unref);
+  g_clear_pointer (&s->rec_audio, json_node_unref);
+  g_clear_pointer (&s->rec_video, json_node_unref);
+  g_clear_pointer (&s->rec_metadata, json_node_unref);
   g_free (s);
 }
 
@@ -297,6 +305,14 @@ keep (Status * s, JsonNode * node)
         json_object_remove_member (picture, "rgb");
     }
     return;
+  } else if (s->pad > 0 && g_str_equal (type, "metadata")) {
+    JsonNode *e = entry_for (m, "metadata", s->pad);
+
+    if (e) {
+      g_clear_pointer (&s->metadata, json_node_unref);
+      s->metadata = json_node_copy (e);
+    }
+    return;
   } else if (g_str_equal (type, "bye")) {
     g_free (s->end);
     s->end = g_strdup ("the program ended");
@@ -314,6 +330,12 @@ keep (Status * s, JsonNode * node)
     slot = &s->perf;
   else if (g_str_equal (type, "pads"))
     slot = &s->pads;
+  else if (s->recording && g_str_equal (type, "audio"))
+    slot = &s->rec_audio;
+  else if (s->recording && g_str_equal (type, "video"))
+    slot = &s->rec_video;
+  else if (s->recording && g_str_equal (type, "metadata"))
+    slot = &s->rec_metadata;
   if (slot != NULL) {
     g_clear_pointer (slot, json_node_unref);
     *slot = json_node_ref (node);
@@ -2142,6 +2164,54 @@ print_picture (JsonNode * video)
   g_print ("\n");
 }
 
+/* What the pad's buffers carried: one line per kind, its newest fields and
+ * how often. */
+static void
+print_metadata (JsonNode * metadata)
+{
+  JsonArray *items = arr (obj (metadata), "items");
+  guint i;
+
+  if (items == NULL || json_array_get_length (items) == 0)
+    return;
+  g_print ("Metadata:\n");
+  for (i = 0; i < json_array_get_length (items); i++) {
+    JsonObject *item = json_array_get_object_element (items, i);
+    JsonObject *fields = child_obj (item, "fields");
+    GList *keys = fields ? json_object_get_members (fields) : NULL, *k;
+    GString *line = g_string_new (NULL);
+    gdouble ago = num (item, "seen_ago");
+
+    g_string_append_printf (line, "  %-14s", str (item, "kind"));
+    for (k = keys; k; k = k->next) {
+      JsonNode *v = json_object_get_member (fields, k->data);
+
+      /* "timecode 01:02:03:04", not "timecode timecode …". */
+      gboolean named = g_strcmp0 (k->data, str (item, "kind")) != 0;
+
+      g_string_append_printf (line, "%s%s%s%s", k == keys ? "" : ", ",
+          named ? (const gchar *) k->data : "", named ? " " : "",
+          JSON_NODE_HOLDS_NULL (v) ? "none" : json_node_get_string (v));
+    }
+    g_list_free (keys);
+    if (ago > 1.5e9 || inum (item, "recent") == 0) {
+      gchar *t = span_text (ago);
+
+      g_string_append_printf (line, "  (%s %s ago)", inum (item,
+              "count") == 1 ? "once," : "last", t);
+      g_free (t);
+    } else if (inum (item, "recent") == inum (item, "recent_of")) {
+      g_string_append (line, "  (every buffer)");
+    } else {
+      g_string_append_printf (line, "  (%" G_GINT64_FORMAT " of %"
+          G_GINT64_FORMAT " buffers)", inum (item, "recent"), inum (item,
+              "recent_of"));
+    }
+    g_print ("%s\n", line->str);
+    g_string_free (line, TRUE);
+  }
+}
+
 /* The pad called name (element:pad or its path), or NULL, said why. */
 static JsonObject *
 find_one_pad (Status * s, const gchar * name)
@@ -2208,10 +2278,26 @@ print_one_pad (Status * s, const gchar * name, gboolean json)
       print_flow (obj (e));
     else
       g_print ("Flow: the pad was not watched while recording\n");
-    if (str (p, "caps") && g_str_has_prefix (str (p, "caps"), "audio/x-raw"))
-      g_print ("Audio levels: not kept in recordings\n");
-    if (str (p, "caps") && g_str_has_prefix (str (p, "caps"), "video/x-raw"))
-      g_print ("Pictures: not kept in recordings\n");
+    {
+      JsonNode *audio = s->rec_audio ? entry_for (obj (s->rec_audio),
+          "audio", id) : NULL;
+      JsonNode *video = s->rec_video ? entry_for (obj (s->rec_video),
+          "video", id) : NULL;
+      JsonNode *meta = s->rec_metadata ? entry_for (obj (s->rec_metadata),
+          "metadata", id) : NULL;
+      const gchar *caps = str (p, "caps");
+
+      if (audio)
+        print_audio (audio);
+      else if (caps && g_str_has_prefix (caps, "audio/x-raw"))
+        g_print ("Audio levels: not in this recording\n");
+      if (video)
+        print_picture (video);
+      else if (caps && g_str_has_prefix (caps, "video/x-raw"))
+        g_print ("Pictures: not in this recording (record-pictures=on "
+            "keeps them)\n");
+      print_metadata (meta);
+    }
     return 0;
   } else {
     JsonNode *e = s->pads ? entry_for (obj (s->pads), "pads", id) : NULL;
@@ -2242,6 +2328,11 @@ print_one_pad (Status * s, const gchar * name, gboolean json)
         g_print ("{\"type\":\"video\",\"video\":[%s]}\n", text);
         g_free (text);
       }
+      if (s->metadata) {
+        text = node_text (s->metadata, FALSE);
+        g_print ("{\"type\":\"metadata\",\"metadata\":[%s]}\n", text);
+        g_free (text);
+      }
     } else {
       if (s->window_ms > 0)
         g_print ("%s, watched for %.1f s\n", str (p, "path"),
@@ -2262,6 +2353,7 @@ print_one_pad (Status * s, const gchar * name, gboolean json)
       }
       print_audio (merged);
       print_picture (s->video);
+      print_metadata (s->metadata);
     }
     g_clear_pointer (&merged, json_node_unref);
     return code;
@@ -2730,7 +2822,8 @@ pm_status_main (gint argc, gchar ** argv)
           "problems, log", "NAME"},
     {"pad", 0, 0, G_OPTION_ARG_STRING, &o.pad,
           "One pad (element:pad or its path): its flow, audio levels or "
-          "what the picture shows, each second until Ctrl+C (or --for)",
+          "what the picture shows, and the metadata its buffers carry, "
+          "each second until Ctrl+C (or --for)",
         "PAD"},
     {"events", 0, 0, G_OPTION_ARG_NONE, &o.events,
           "With --pad: the events and queries that passed it (since it was "
