@@ -188,6 +188,9 @@ e.g. `curl -s http://127.0.0.1:8765/api/findings`; see
   without a page. `record=problems` keeps the last 30 s in memory and saves
   them when a problem appears, for programs no one watches. Nothing is
   recorded unless you ask.
+- Recordings keep pinned pads' meters and metadata;
+  `record-pictures=on` keeps their pictures too (a second each, about
+  200 MB an hour per video pad).
 - A recording plays back read-only, with a slider and steps, in the page,
   with `pipeline-monitor open FILE.jsonl`, or on
   [imaginarybit.com/pipeline-monitor](https://imaginarybit.com/pipeline-monitor/)

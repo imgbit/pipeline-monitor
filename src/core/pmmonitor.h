@@ -29,6 +29,9 @@ void pm_monitor_media_tick (PmMonitor * monitor);
 gchar *pm_monitor_audio_json (PmMonitor * monitor, gpointer client);
 gchar *pm_monitor_video_json (PmMonitor * monitor, gpointer client);
 gchar *pm_monitor_metadata_json (PmMonitor * monitor, gpointer client);
+/* For a recording, once a second: "audio", "video" or "metadata" of every
+ * watched pad, what came since the last call; or NULL. */
+gchar *pm_monitor_record_json (PmMonitor * monitor, const gchar * name);
 
 G_END_DECLS
 

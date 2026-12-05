@@ -2552,6 +2552,7 @@ def check_viewer(browser, rows, url):
     check_snapshot(browser, os.path.join(RECORDINGS, name))
     check_problem_recording(browser, os.path.join(RECORDINGS, name))
     check_pad_events(browser, os.path.join(RECORDINGS, name))
+    check_recorded_media(browser, os.path.join(RECORDINGS, name))
     check_finding_age(browser, os.path.join(RECORDINGS, name))
     check_performance_recording(browser, os.path.join(RECORDINGS, name))
     check_switch_recordings(browser, os.path.join(RECORDINGS, name))
@@ -3747,6 +3748,74 @@ def check_pad_events(browser, good):
     assert browser.wait(f"{card}.querySelector('.pin-events').hidden")
     assert browser.eval(f"![...{card}.querySelectorAll('.pin-rows dt')]"
                         ".some(d => d.textContent === 'events')")
+    assert not browser.errors, f"errors in the page: {browser.errors}"
+    browser.click("#viewing-close")
+    os.remove(file)
+
+
+# A pinned pad's meter, picture and metadata as recorded at a moment.
+def check_recorded_media(browser, good):
+    with open(good) as f:
+        lines = [json.loads(line) for line in f.read().splitlines()]
+    header, started = lines[0], lines[0]["started"]
+    graph = next(m for m in lines if m.get("type") == "graph"
+                 and m["pipelines"])
+    path, element = element_path_id(graph, "q-r")
+
+    def find(e):
+        if e["id"] == element:
+            return e
+        for c in e["children"]:
+            found = find(c)
+            if found:
+                return found
+    queue = next(filter(None, (find(p) for p in graph["pipelines"])))
+    pad = next(p for p in queue["pads"] if p["name"] == "src")["id"]
+    where = {"pad": pad, "pad_path": f"{path}:src"}
+    at = started + 1000000
+    file = open_messages(browser, {**header, "view": {
+        "pins": [{"path": f"{path}:src"}]}}, [
+        {**graph, "time": started},
+        {"type": "pads", "protocol": 1, "time": at, "pads": [where]},
+        {"type": "audio", "protocol": 1, "time": at, "audio": [{
+            **where, "format": "S16LE", "rate": 48000, "channels": 1,
+            "interleaved": True, "positions": ["mono"], "shown": 1,
+            "levels": [{"peak": [-3.5], "rms": [-12.25], "clipped": 0,
+                        "clipped_total": 0, "silent_for": None,
+                        "digital_silence": False}]}]},
+        {"type": "video", "protocol": 1, "time": at, "video": [{
+            **where, "format": "I420", "width": 320, "height": 240,
+            "picture": {"width": 2, "height": 2, "pts": 0,
+                        "brightness_avg": 1, "brightness_max": 1,
+                        "black": False, "unchanged_for": 0,
+                        "rgb": base64.b64encode(bytes([255] * 12)).decode()}}]},
+        {"type": "metadata", "protocol": 1, "time": at, "metadata": [{
+            **where, "items": [{"kind": "timecode", "count": 25,
+                                "recent": 0, "recent_of": 25,
+                                "seen_ago": 3000000000,
+                                "fields": {"timecode": "10:00:01:00",
+                                           "rate": "25",
+                                           "drop_frame": "no"}}]}]},
+        {"type": "end", "protocol": 1, "time": at + 1000000,
+         "reason": "stopped"}], "recorded-media.jsonl")
+    card = "document.querySelector('.pin-card')"
+    browser.click("#step-next")
+    assert browser.wait(f"!!{card} && /−3.5 \\/ −12.3 dBFS/.test("
+                        f"{card}.innerText)"), browser.eval(
+        f"{card}?.className + ' | ' + {card}?.innerText + ' | ' + "
+        "document.getElementById('play-time').textContent")
+    canvas = f"{card}.querySelector('.pin-picture')"
+    assert browser.wait(f"!{canvas}.hidden"), "no recorded picture"
+    tab = (f"[...{card}.querySelectorAll('.pin-tabs button')]"
+           ".find(b => b.textContent === 'metadata')")
+    assert browser.wait(f"!{tab}.hidden"), "no metadata tab"
+    browser.eval(f"{tab}.click()")
+    text = f"{card}.querySelector('.pin-meta').innerText"
+    assert browser.wait(f"/timecode\\s+last 3.0 s ago\\s+10:00:01:00 · 25 fps/"
+                        f".test({text})"), browser.eval(text)
+    # Paused: the age stays.
+    time.sleep(1.2)
+    assert "last 3.0 s ago" in browser.eval(text)
     assert not browser.errors, f"errors in the page: {browser.errors}"
     browser.click("#viewing-close")
     os.remove(file)

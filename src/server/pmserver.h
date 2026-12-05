@@ -58,6 +58,8 @@ typedef struct
   gboolean problems;
   gint64 last_us;
   guint problems_max;
+  /* Watched pads' pictures too (big: about 58 KB a second each). */
+  gboolean pictures;
 } PmRecordOptions;
 
 #define PM_RECORD_LAST_US (30 * G_USEC_PER_SEC)

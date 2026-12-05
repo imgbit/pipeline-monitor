@@ -345,19 +345,41 @@ export class Pins {
 
   // The values of a recording at one moment: a "pads" message, or null
   // before the first one. Unlike apply(), cards without an entry go blank.
-  showStats(message) {
+  // media: the newest "audio", "video" and "metadata" messages up to the
+  // moment, kept: which of them the recording has at all, at: the moment.
+  showStats(message, media = {}) {
+    const find = (m, key, pin) => Array.isArray(m?.[key])
+      ? m[key].find((e) => e?.pad === pin.id) : undefined;
     for (const pin of this.pins.values()) {
       const entry = message?.pads?.find((e) => e.pad === pin.id);
       pin.gone = Boolean(entry?.gone);
       pin.stats = entry && !entry.gone ? entry : null;
-      if (pin.audio && pin.rawAudio && pin.stats)
-        pin.audio.showReason("Audio levels are not kept in recordings.");
-      else
+      const audio = pin.stats && find(media.audio, "audio", pin);
+      if (pin.audio && audio) {
+        pin.audio.apply(audio, pin.folded);
+        // A moment of a recording: it does not go stale.
+        clearTimeout(pin.audio.stale);
+      } else if (pin.audio && pin.rawAudio && pin.stats && !media.kept?.audio) {
+        pin.audio.showReason("Audio levels are not kept in this recording.");
+      } else {
         pin.audio?.clear();
-      if (pin.picture && pin.rawVideo && pin.stats)
-        pin.picture.showReason("Pictures are not kept in recordings.");
-      else
+      }
+      const video = pin.stats && find(media.video, "video", pin);
+      if (pin.picture && video) {
+        pin.picture.apply(video);
+        clearTimeout(pin.picture.stale);
+      } else if (pin.picture && pin.rawVideo && pin.stats) {
+        pin.picture.showReason(media.kept?.video
+          ? "No picture at this moment."
+          : "Pictures are kept with record-pictures=on.");
+      } else {
         pin.picture?.clear();
+      }
+      const meta = pin.stats && find(media.metadata, "metadata", pin);
+      if (pin.meta && meta)
+        pin.meta.replace([meta], (media.at - media.metadata.time) / 1000);
+      else
+        pin.meta?.clear();
       this.fill(pin);
     }
     this.place();

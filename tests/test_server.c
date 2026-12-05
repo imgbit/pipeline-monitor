@@ -2177,6 +2177,53 @@ record_once (WsClient * client)
 
 /* Each recording has a pinned pad's events from the start (its caps), also
  * the second one in a run. */
+/* Recordings keep watched pads' meters and metadata once a second;
+ * pictures only with record-pictures=on (not set here). */
+static void
+test_recording_media (void)
+{
+  SoupSession *session = soup_session_new ();
+  gchar *url = server_url ("ws");
+  GstElement *pipeline = start_pipeline ("videotestsrc is-live=true ! "
+      "video/x-raw,width=64,height=48,framerate=25/1 ! timecodestamper ! "
+      "fakesink name=rm-video audiotestsrc is-live=true volume=0.5 ! "
+      "fakesink name=rm-audio");
+  gint64 video = pad_id ("rm-video", "sink");
+  gint64 audio = pad_id ("rm-audio", "sink");
+  WsClient client;
+  gchar *body, **lines;
+  guint j, meters = 0, metadata = 0, pictures = 0;
+
+  ws_connect (&client, session, url, NULL);
+  g_assert_cmpuint (count_messages (&client, "recordings", 300), >=, 1);
+  ws_send (&client, "{\"type\":\"watch-pad\",\"pad\":%" G_GINT64_FORMAT "}",
+      video);
+  ws_send (&client, "{\"type\":\"watch-pad\",\"pad\":%" G_GINT64_FORMAT "}",
+      audio);
+  /* Both watched and measured before recording. */
+  g_assert_cmpuint (count_messages (&client, "metadata", 600), >=, 1);
+  body = record_once (&client);
+  lines = g_strsplit (body, "\n", -1);
+  for (j = 0; lines[j] != NULL; j++) {
+    if (g_str_has_prefix (lines[j], "{\"type\":\"audio\","))
+      meters += strstr (lines[j], "rm-audio:sink") != NULL &&
+          strstr (lines[j], "\"peak\":[-6.0") != NULL;
+    if (g_str_has_prefix (lines[j], "{\"type\":\"metadata\","))
+      metadata += strstr (lines[j], "rm-video:sink") != NULL &&
+          strstr (lines[j], "\"kind\":\"timecode\"") != NULL;
+    pictures += g_str_has_prefix (lines[j], "{\"type\":\"video\",");
+  }
+  g_assert_cmpuint (meters, >=, 1);
+  g_assert_cmpuint (metadata, >=, 1);
+  g_assert_cmpuint (pictures, ==, 0);
+  g_strfreev (lines);
+  g_free (body);
+  ws_disconnect (&client);
+  stop_pipeline (pipeline);
+  g_object_unref (session);
+  g_free (url);
+}
+
 static void
 test_recording_pad_events (void)
 {
@@ -6573,6 +6620,7 @@ main (int argc, char **argv)
   g_test_add_func ("/server/pad-events", test_pad_events);
   g_test_add_func ("/server/pad-events-secret", test_pad_events_secret);
   g_test_add_func ("/server/recording-pad-events", test_recording_pad_events);
+  g_test_add_func ("/server/recording-media", test_recording_media);
   g_test_add_func ("/server/remote-links", test_remote_links);
   g_test_add_func ("/server/remote-no-token", test_remote_no_token);
   g_test_add_func ("/server/secrets-hidden", test_secrets_hidden);

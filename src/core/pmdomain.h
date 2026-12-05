@@ -32,6 +32,9 @@ typedef struct
    * (taking them over) into one. */
   gboolean collecting;
   gpointer (*merge) (gpointer * values, guint n);
+  /* For recordings, which keep one value a second: values joined into
+   * into (NULL: a copy of values). Without it the newest is recorded. */
+  gpointer (*fold) (gpointer into, gconstpointer values);
   /* The format's members, as JSON with a comma after each. */
   void (*write_format) (GString * json, gconstpointer format);
   /* The values' member; values NULL: none (yet). */

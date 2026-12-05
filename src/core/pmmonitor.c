@@ -132,6 +132,10 @@ struct _PmEntry
     gboolean shown, fresh, announce;
     /* When the provider's values were last taken. */
     GstClockTime taken_at;
+    /* For recordings: what came since the last one was written (a fold of
+     * the values, or: taken is new). */
+    gpointer to_record;
+    gboolean record_fresh;
     gchar *reason;
     gpointer format;
     gpointer taken;
@@ -458,6 +462,8 @@ entry_free (PmEntry * entry)
       domain (k)->free_format (entry->media[k].format);
     if (entry->media[k].taken)
       domain (k)->free_values (entry->media[k].taken);
+    if (entry->media[k].to_record)
+      domain (k)->free_values (entry->media[k].to_record);
   }
   g_free (entry);
 }
@@ -943,6 +949,10 @@ pm_monitor_media_tick (PmMonitor * monitor)
         old[k] = entry->media[k].taken;
         entry->media[k].taken = NULL;
         entry->media[k].announce = TRUE;
+        if (entry->media[k].to_record)
+          domain (k)->free_values (entry->media[k].to_record);
+        entry->media[k].to_record = NULL;
+        entry->media[k].record_fresh = FALSE;
       }
       taken = NULL;
       if (state && domain (k)->period > 0 && entry->media[k].taken_at <= now
@@ -957,6 +967,13 @@ pm_monitor_media_tick (PmMonitor * monitor)
         g_mutex_unlock (&stats->media[k].lock);
       }
       entry->media[k].fresh = taken != NULL;
+      if (taken != NULL) {
+        if (domain (k)->fold)
+          entry->media[k].to_record = domain (k)->fold
+              (entry->media[k].to_record, taken);
+        else
+          entry->media[k].record_fresh = TRUE;
+      }
       if (taken != NULL || !domain (k)->keep_values) {
         if (old[k] == NULL)
           old[k] = entry->media[k].taken;
@@ -1020,6 +1037,63 @@ media_json (PmMonitor * monitor, gpointer client, guint k)
     return NULL;
   g_string_append (json, "]}");
   return g_string_free (json, FALSE);
+}
+
+/* For a recording: every watched pad's values of kind k since the last
+ * call (levels: the loudest; others: the newest, if new), with the format,
+ * as {"NAME":[...]}, or NULL. */
+static gchar *
+media_record_json (PmMonitor * monitor, guint k)
+{
+  GstClockTime now = gst_util_get_timestamp ();
+  GString *json = NULL;
+  GPtrArray *entries;
+  guint i;
+
+  g_mutex_lock (&monitor->lock);
+  entries = entries_of (monitor, NULL);
+  g_ptr_array_sort (entries, compare_entries);
+  for (i = 0; i < entries->len; i++) {
+    PmEntry *entry = g_ptr_array_index (entries, i);
+    gpointer values = domain (k)->fold ? entry->media[k].to_record :
+        entry->media[k].record_fresh ? entry->media[k].taken : NULL;
+
+    if (!entry->media[k].shown || values == NULL)
+      continue;
+    if (json == NULL)
+      json = g_string_new (NULL), g_string_printf (json, "{\"%s\":[",
+          domain (k)->name);
+    else
+      g_string_append_c (json, ',');
+    g_string_append_c (json, '{');
+    pm_json_append_value (json, "pad", entry->pad_id);
+    pm_json_append_member_string (json, "pad_path", entry->pad_path);
+    domain (k)->write_format (json, entry->media[k].format);
+    domain (k)->write_values (json, values, now);
+    pm_json_close (json, '}');
+    if (domain (k)->fold) {
+      domain (k)->free_values (entry->media[k].to_record);
+      entry->media[k].to_record = NULL;
+    }
+    entry->media[k].record_fresh = FALSE;
+  }
+  g_ptr_array_unref (entries);
+  g_mutex_unlock (&monitor->lock);
+  if (json == NULL)
+    return NULL;
+  g_string_append (json, "]}");
+  return g_string_free (json, FALSE);
+}
+
+gchar *
+pm_monitor_record_json (PmMonitor * monitor, const gchar * name)
+{
+  guint k;
+
+  for (k = 0; k < N_KINDS; k++)
+    if (g_strcmp0 (domain (k)->name, name) == 0)
+      return media_record_json (monitor, k);
+  return NULL;
 }
 
 gchar *

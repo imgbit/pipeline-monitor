@@ -71,7 +71,8 @@ export class PadMeta {
     this.render();
   }
 
-  // One entry of a "metadata" message; at: when it came (ms).
+  // One entry of a "metadata" message; at: when it came (ms; null: a
+  // recording's).
   apply(entry, at = performance.now()) {
     for (const item of Array.isArray(entry?.items) ? entry.items : []) {
       if (!isObject(item) || typeof item.kind !== "string")
@@ -82,17 +83,22 @@ export class PadMeta {
     this.render();
   }
 
-  // The newest entry of each kind up to a moment of a recording.
-  replace(entries) {
+  // A moment of a recording, later than the entries by later ms: ages
+  // stay as they were then.
+  replace(entries, later = 0) {
     this.items.clear();
     for (const entry of entries)
-      this.apply(entry);
+      this.apply(entry, null);
+    for (const item of this.items.values())
+      item.later = Math.max(0, later);
     if (!entries.length)
       this.clear();
+    this.render();
   }
 
   often(item, now) {
-    const ago = (Number(item.seen_ago) || 0) / 1e6 + (now - item.at);
+    const ago = (Number(item.seen_ago) || 0) / 1e6 +
+      (item.at === null ? item.later ?? 0 : now - item.at);
     if (ago > QUIET_MS || (item.recent === 0 && item.count > 0))
       return item.count === 1 ? `once, ${age(ago)} ago` : `last ${age(ago)} ago`;
     if (item.recent_of > 0 && item.recent === item.recent_of)

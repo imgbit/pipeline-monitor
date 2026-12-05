@@ -120,9 +120,9 @@ belongs to that connection only. A new connection starts with nothing.
 | `findings` | when the list changes, at most once per second | all | `GET /api/findings` |
 | `levels` | every 250 ms, and with each graph | all | `GET /api/levels` |
 | `pads` | every 250 ms, for watched pads | that connection | – |
-| `audio` | every 50 ms, for watched pads of raw audio (since 0.14; not recorded) | that connection | – |
-| `video` | about once a second, for watched pads of raw video (since 0.14; not recorded) | that connection | – |
-| `metadata` | up to 4 times a second, for watched pads whose buffers carry metadata (since 0.17; not recorded) | that connection | – |
+| `audio` | every 50 ms, for watched pads of raw audio (since 0.14; recorded once a second since 0.17) | that connection | – |
+| `video` | about once a second, for watched pads of raw video (since 0.14; recorded with `record-pictures=on` since 0.17) | that connection | – |
+| `metadata` | up to 4 times a second, for watched pads whose buffers carry metadata (since 0.17; recorded once a second) | that connection | – |
 | `properties` | every 250 ms, for watched properties | that connection | `GET /api/properties?element=ID` |
 | `latency` | every 250 ms, while measuring | that connection | – |
 | `performance` | once per second | all | `GET /api/performance` (since 0.13) |
@@ -400,7 +400,9 @@ page), at most 200 per pad.
 ### audio
 
 Since 0.14. Levels of the watched pads that carry raw audio, measured over
-the last 50 ms; only pads with something new are listed. Not recorded.
+the last 50 ms; only pads with something new are listed. Recordings keep
+one a second (since 0.17): the loudest of that second's windows, the
+clipped samples added up.
 
 ```json
 {"type":"audio","protocol":1,"time":…,
@@ -433,7 +435,9 @@ the last 50 ms; only pads with something new are listed. Not recorded.
 ### video
 
 Since 0.14. A small picture of the watched pads that carry raw video, at
-most one a second, sent within 50 ms of being taken. Not recorded.
+most one a second, sent within 50 ms of being taken. Recorded (once a
+second, when new) only with `record-pictures=on` (since 0.17): each is
+about 58 KB.
 
 ```json
 {"type":"video","protocol":1,"time":…,
@@ -462,7 +466,7 @@ most one a second, sent within 50 ms of being taken. Not recorded.
 Since 0.17. What the buffers of watched pads carry besides the media
 (GStreamer's buffer metadata: timecodes, captions, AFD, SEI user data,
 the sender's address, …), one item per kind, sent when buffers came, at
-most 4 times a second. Not recorded.
+most 4 times a second. Recordings keep the newest once a second.
 
 ```json
 {"type":"metadata","protocol":1,"time":…,
@@ -698,11 +702,13 @@ version, and readers ignore what they do not know.
    bins), or `null`.
 2. Then messages in the order they were made, as above, each with its
    `type` and `time`: `graph`, `log`, `findings`, `levels`, `properties`,
-   `pads`, `pad-events`, `latency`, `performance`. At the start: the
+   `pads`, `pad-events`, `audio`, `metadata`, `video`, `latency`,
+   `performance`. At the start: the
    graph, the whole log, the findings, the levels and every element's
    properties; then changes to the graph, new log entries and findings as
    they come, and once a second the levels, pipeline times, performance
-   and what pages watch or measure. Each graph is followed by the levels of its moment.
+   and what pages watch or measure (with watched pads' meters and
+   metadata, and pictures with `record-pictures=on`). Each graph is followed by the levels of its moment.
    An element added later gets its properties once it is in its pipeline.
    A `problem` file starts with that state once or twice (the seconds kept
    are in two parts), and its properties come a little after each.

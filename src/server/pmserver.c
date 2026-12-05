@@ -110,6 +110,8 @@ struct _PmServer
    * recording already has (they are read once, also when added later). */
   gint state_busy;
   GHashTable *recorded;
+  /* Recordings keep watched pads' pictures (record-pictures=on). */
+  gint record_pictures;
   /* Whether a recording was running at the last update to the pages. */
   gboolean was_running;
   /* record=problems: the last seconds (NULL when off), and a save due at
@@ -1653,6 +1655,27 @@ flight_tick (PmServer * self)
   }
 }
 
+/* Watched pads' meters and metadata (and pictures, if asked), what came
+ * in the last second. */
+static void
+record_media (PmServer * self)
+{
+  static const gchar *names[] = { "audio", "metadata", "video" };
+  guint i, n = g_atomic_int_get (&self->record_pictures) ? 3 : 2;
+
+  for (i = 0; i < n; i++) {
+    gchar *body = pm_monitor_record_json (self->monitor, names[i]);
+
+    if (body != NULL) {
+      gchar *text = pm_json_message (names[i], body);
+
+      record (self, text);
+      g_free (text);
+      g_free (body);
+    }
+  }
+}
+
 /* Sends one moment: the graph and log if a change was reported (or force),
  * then the levels; on a regular tick (sample) also pad stats, properties,
  * findings and latency, whose windows count regular ticks. A recorded
@@ -1707,6 +1730,7 @@ update (PmServer * self, gboolean sample, gboolean force)
       g_free (text);
       g_free (stats);
     }
+    record_media (self);
   }
   for (i = 0; i < self->clients->len; i++) {
     SoupWebsocketConnection *conn = g_ptr_array_index (self->clients, i);
@@ -2549,6 +2573,7 @@ pm_server_set_recordings (PmServer * self, const PmRecordOptions * options)
   gchar *dir = options->dir ? g_strdup (options->dir) :
       pm_recorder_default_dir ();
 
+  g_atomic_int_set (&self->record_pictures, options->pictures);
   setup->server = self;
   setup->recorder = pm_recorder_new (dir, options->file_max,
       options->total_max);

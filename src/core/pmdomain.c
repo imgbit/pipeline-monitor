@@ -83,11 +83,40 @@ levels_free_format (gpointer data)
 
 /* Reached by a function, not a global: the tests load the plugin and also
  * build this file in, and a global would be defined twice. */
+/* The loudest of the windows; clips added up; the newest totals and
+ * silence. */
+static gpointer
+levels_fold (gpointer into, gconstpointer data)
+{
+  const PmLevels *v = data;
+  PmLevels *t = into;
+  guint c;
+
+  if (t == NULL || t->shown != v->shown) {
+    g_free (t);
+    return g_memdup2 (v, sizeof (PmLevels) + v->shown *
+        sizeof (PmAudioLevel));
+  }
+  for (c = 0; c < v->shown; c++) {
+    PmAudioLevel *a = &t->levels[c];
+    const PmAudioLevel *b = &v->levels[c];
+
+    a->peak_db = MAX (a->peak_db, b->peak_db);
+    a->rms_db = MAX (a->rms_db, b->rms_db);
+    a->clipped += b->clipped;
+    a->clipped_total = b->clipped_total;
+    a->silent_since = b->silent_since;
+    a->digital_silence = b->digital_silence;
+  }
+  return t;
+}
+
 const PmPadDomain *
 pm_levels_domain (void)
 {
   static const PmPadDomain domain = {
     .name = "audio",
+    .fold = levels_fold,
     .keep_values = FALSE,
     .write_format = levels_write_format,
     .write_values = levels_write_values,

@@ -1077,6 +1077,7 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
   record->total_max = PM_RECORD_TOTAL_MAX;
   record->record = FALSE;
   record->problems = FALSE;
+  record->pictures = FALSE;
   record->last_us = PM_RECORD_LAST_US;
   record->problems_max = PM_RECORD_PROBLEMS_MAX;
   g_object_get (self, "params", &params, NULL);
@@ -1120,6 +1121,11 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
         "problems") == 0;
     record->record = !record->problems && get_bool_option (s, "record",
         FALSE);
+    record->pictures = get_bool_option (s, "record-pictures", FALSE);
+    if (record->pictures)
+      g_printerr ("pipeline-monitor: record-pictures=on: recordings also "
+          "keep a picture a second of each watched video pad, about 58 KB "
+          "a second (200 MB an hour) each\n");
     record->last_us = get_time_option (s, "record-last", PM_RECORD_LAST_US,
         5 * G_USEC_PER_SEC, 600 * G_USEC_PER_SEC);
     if (gst_structure_has_field (s, "record-problems-max")) {
