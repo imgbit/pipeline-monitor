@@ -1750,6 +1750,37 @@ is_blocked (gpointer object, PmPad * pad, gpointer blocked)
   return g_hash_table_contains (blocked, object);
 }
 
+/* Whether a src pad of element finished a push within the last min_ms:
+ * then a push into it that has not returned is one input still giving
+ * outputs (a subtitle parser holding a file's block until each subtitle's
+ * time), not a held thread. */
+static gboolean
+pushing_out (PmModel * model, PmElement * element, gint now_ms, gint min_ms)
+{
+  GHashTableIter iter;
+  gpointer value;
+
+  g_hash_table_iter_init (&iter, model->pads);
+  while (g_hash_table_iter_next (&iter, NULL, &value)) {
+    PmPad *pad = value;
+    GstPad *object;
+    PmPushTiming *t;
+    gint end;
+
+    if (pad->element != element || pad->direction != GST_PAD_SRC)
+      continue;
+    object = g_weak_ref_get (&pad->ref);
+    if (object == NULL)
+      continue;
+    t = g_object_get_qdata (G_OBJECT (object), timing_quark ());
+    end = t ? g_atomic_int_get (&t->end_ms) : 0;
+    gst_object_unref (object);
+    if (end != 0 && now_ms - (end - 1) < min_ms)
+      return TRUE;
+  }
+  return FALSE;
+}
+
 /* Pushes that have not returned for at least min_ms (now_ms on the same
  * clock as the slots). Only the innermost of a chain of waiting pushes is
  * reported: that is where the thread is held. */
@@ -1788,6 +1819,8 @@ pm_model_blocked_pushes (PmModel * model, gint now_ms, gint min_ms)
     gchar *path;
 
     if (nearest_pad (model, key, TRUE, is_blocked, blocked) != NULL)
+      continue;
+    if (peer != NULL && pushing_out (model, peer->element, now_ms, min_ms))
       continue;
     b = g_new0 (PmBlocked, 1);
     b->pad = pad->id;

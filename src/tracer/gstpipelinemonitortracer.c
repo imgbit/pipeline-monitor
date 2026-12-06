@@ -918,7 +918,10 @@ static void
 do_pad_push_post (GstTracer * tracer, GstClockTime ts, GstPad * pad,
     GstFlowReturn res)
 {
-  g_atomic_int_set (&pm_push_timing (pad)->start_ms, 0);
+  PmPushTiming *t = pm_push_timing (pad);
+
+  g_atomic_int_set (&t->start_ms, 0);
+  g_atomic_int_set (&t->end_ms, (gint) (ts / GST_MSECOND) + 1);
   record_flow (tracer, pad, res);
 }
 

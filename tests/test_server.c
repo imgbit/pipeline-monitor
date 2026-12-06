@@ -5764,6 +5764,41 @@ test_check_blocked (void)
   g_free (id);
 }
 
+/* Timed subtitles without a queue: subparse holds the file's block while
+ * it gives each subtitle at its time. Its thread works, it is not held:
+ * no blocked flow. */
+static void
+test_not_blocked_while_giving (void)
+{
+  GString *srt = g_string_new (NULL);
+  gchar *path, *pipeline_text, *findings;
+  GstElement *pipeline;
+  gint fd, i;
+
+  for (i = 0; i < 40; i++)
+    g_string_append_printf (srt, "%d\n00:00:%02d,%03d --> 00:00:%02d,%03d\n"
+        "Line %d\n\n", i + 1, i / 2, i % 2 * 500, i / 2, i % 2 * 500 + 400,
+        i + 1);
+  fd = g_file_open_tmp ("pm-subs-XXXXXX.srt", &path, NULL);
+  g_assert_cmpint (fd, >=, 0);
+  g_close (fd, NULL);
+  g_assert_true (g_file_set_contents (path, srt->str, -1, NULL));
+  pipeline_text = g_strdup_printf ("filesrc location=\"%s\" ! subparse ! "
+      "fakesink name=nb-sink sync=true", path);
+  pipeline = run_pipeline (pipeline_text);
+  /* Longer than the 3 s of blocked. */
+  g_usleep (5 * G_USEC_PER_SEC);
+  get_status ("api/findings", "GET", NULL, &findings, NULL);
+  g_assert_null (strstr (findings, "Data flow blocked"));
+  g_assert_nonnull (strstr (findings, "\"findings\""));
+  g_free (findings);
+  stop_pipeline (pipeline);
+  g_remove (path);
+  g_free (path);
+  g_free (pipeline_text);
+  g_string_free (srt, TRUE);
+}
+
 /* An element's preroll in the graph, waiting up to 5 s for it to be
  * expected (NULL: none). */
 static void
@@ -6728,6 +6763,8 @@ main (int argc, char **argv)
       test_check_not_negotiated);
   g_test_add_func ("/server/check-failed-link", test_check_failed_link);
   g_test_add_func ("/server/check-blocked", test_check_blocked);
+  g_test_add_func ("/server/not-blocked-while-giving",
+      test_not_blocked_while_giving);
   g_test_add_func ("/server/check-quiet", test_check_quiet);
   g_test_add_func ("/server/check-preroll", test_check_preroll);
   g_test_add_func ("/server/check-link-after-error",

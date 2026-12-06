@@ -175,6 +175,8 @@ void pm_link_failure_free (PmLinkFailure * f);
 typedef struct
 {
   gint start_ms;
+  /* When the last push ended, the same way (0: none yet). */
+  gint end_ms;
   gint moved;
   gint thread;
   gint other_thread;
