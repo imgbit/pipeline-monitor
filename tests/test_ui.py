@@ -4832,6 +4832,39 @@ RESTART_PIPELINE = ("audiotestsrc is-live=true ! queue name=q-r ! "
                     "identity name=i-r ! fakesink sync=true")
 
 
+# A pinned pad's values belong to the program that sent them: after the
+# program ends and another starts on the same address, the card waits for
+# data instead of showing the old values.
+def check_pins_restart(browser, serve):
+    port = free_port()
+    card = "document.querySelector('.pin-card')"
+    server, url = start_server(serve, RESTART_PIPELINE, port=port)
+    programs = [server]
+    try:
+        browser.call("Page.navigate", url=url)
+        assert browser.wait(f"!!{element_selector('q-r')}", timeout=10)
+        pad = browser.eval(pad_id_expression("q-r", "src"))
+        assert browser.click_until(f'#graph [data-port="p{pad}"]',
+                                   f"!!{card}"), "could not pin q-r:src"
+        assert browser.wait(f"/buffers\\/s/.test({card}.innerText)")
+        server.kill()
+        server.wait()
+        server, url = start_server(serve, "videotestsrc is-live=true ! "
+                                   "fakesink name=other", port=port)
+        programs.append(server)
+        assert browser.wait("document.getElementById('connection')"
+                            ".textContent === 'connected'", timeout=15), \
+            "page did not reconnect"
+        assert browser.wait(f"!!{element_selector('other')}", timeout=10)
+        text = browser.eval(f"{card}.innerText")
+        assert "waiting for data" in text and "last values" not in text, text
+        browser.eval(f"{card}.querySelector('.pin-close').click()")
+    finally:
+        for p in programs:
+            p.terminate()
+            p.wait()
+
+
 def check_measure_restart(browser, serve):
     port = free_port()
     section = "document.querySelector('#details .latency-section')"
@@ -5171,6 +5204,7 @@ def main():
             check_findings(browser, serve)
             check_ended(browser, serve)
             check_measure_restart(browser, serve)
+            check_pins_restart(browser, serve)
             check_recordings(browser, serve)
             check_record_fails(browser, serve)
             if tool:

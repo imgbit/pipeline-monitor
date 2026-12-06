@@ -209,14 +209,23 @@ export class Pins {
   }
 
   // A new connection knows nothing of our pads.
+  // A new connection (maybe a new program): no values of the old one.
   connected() {
     for (const pin of this.pins.values()) {
       pin.sent = false;
+      // Found again by its path in the new graph.
+      pin.id = null;
+      pin.stats = null;
+      pin.gone = false;
+      if (pin.rates)
+        pin.rates = new Map();
       pin.audio?.clear();
       pin.picture?.clear();
       pin.events?.clear();
       pin.meta?.clear();
+      this.fill(pin);
     }
+    this.place();
   }
 
   buildMedia(pin, head) {
