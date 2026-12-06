@@ -343,6 +343,7 @@ register_builtins (void)
   add_pad_provider (pm_levels_stereo_provider ());
   add_pad_provider (pm_picture_provider ());
   add_pad_provider (pm_metadata_provider ());
+  add_pad_provider (pm_metadata_stream_provider ());
   add_element_provider (pm_srt_provider ());
   add_element_provider (pm_rtp_provider ());
 }

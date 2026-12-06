@@ -485,13 +485,22 @@ most 4 times a second. Recordings keep the newest once a second.
   `reference-timestamp`, `net-address`, `region-of-interest`,
   `protection`, a custom meta's name, or another meta's name (without
   `Gst` and `MetaAPI`); add-on modules may add kinds.
+- A stream that is metadata itself has one item for the stream: `klv`,
+  `id3`, `onvif`, `captions-stream` or `subtitles`, with `format`, `rate`
+  (buffers a second), `bytes` (the newest buffer's) and `start` (its first
+  16 bytes in hex) or, for text, `text` (its first 200 bytes); KLV also
+  `key`: a well-known key's name (MISB ST 0601, 0806, 0102, 0903, EG
+  0104), or that it is another SMPTE label (`null`: not one).
+- `source`: where it was read: the meta's type (`GstVideoTimeCodeMeta`),
+  `custom meta`, or for a stream `stream` and its caps (`stream
+  meta/x-klv`); may be missing.
 - `count`: buffers with it since watching started; `recent` of
   `recent_of`: since the previous message; `seen_ago`: nanoseconds since
   the last buffer with it. An item stays when it stops coming.
 - `fields`: its newest values, as text. A field that was looked at and is
   not there is `null`; one that cannot be told is left out.
 - Captions: their type and size, not the text. Protection: the scheme and
-  system, never keys.
+  system, never keys. A custom meta: its first four fields, by name.
 - Pads whose buffers carry nothing are not listed.
 
 ### properties

@@ -94,7 +94,9 @@ test_builtin (void)
   g_assert_cmpstr (json, ==, "{\"audio\":{\"provider\":\"levels-stereo\","
       "\"version\":\"1.0.0\",\"module\":null},\"video\":{\"provider\":"
       "\"picture\",\"version\":\"1.0.0\",\"module\":null},\"metadata\":[{"
-      "\"provider\":\"metadata\",\"version\":\"1.0.0\",\"module\":null}],"
+      "\"provider\":\"metadata\",\"version\":\"1.0.0\",\"module\":null},{"
+      "\"provider\":\"metadata-stream\",\"version\":\"1.0.0\",\"module\":"
+      "null}],"
       "\"rtp\":{"
       "\"provider\":\"rtp\",\"version\":\"1.0.0\",\"module\":null},\"srt\":{"
       "\"provider\":\"srt\",\"version\":\"1.0.0\",\"module\":null}}");
@@ -244,6 +246,7 @@ test_collecting (void)
   g_assert_cmpstr (json->str, ==, "\"items\":[{\"kind\":\"caption-text\","
       "\"count\":1,\"recent\":0,\"recent_of\":0,\"seen_ago\":0,\"fields\":"
       "{\"text\":\"Hello\",\"language\":null}},{\"kind\":\"timecode\","
+      "\"source\":\"GstVideoTimeCodeMeta\","
       "\"count\":1,\"recent\":1,\"recent_of\":1,\"seen_ago\":0,\"fields\":"
       "{\"timecode\":\"10:00:00:00\",\"rate\":\"25\",\"drop_frame\":\"no\"}}],");
   d->free_values (values);

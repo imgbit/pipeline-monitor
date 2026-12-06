@@ -42,7 +42,7 @@
   S (PmMetaItem), O (PmMetaItem, kind), O (PmMetaItem, count), \
   O (PmMetaItem, recent), O (PmMetaItem, recent_of), \
   O (PmMetaItem, last_seen), O (PmMetaItem, n_fields), \
-  O (PmMetaItem, fields), \
+  O (PmMetaItem, fields), O (PmMetaItem, source), \
   S (PmMetaItems), O (PmMetaItems, n_items), O (PmMetaItems, items), \
   S (PmAddonInfo), O (PmAddonInfo, api_version), O (PmAddonInfo, name), \
   O (PmAddonInfo, version), O (PmAddonInfo, pad_providers), \

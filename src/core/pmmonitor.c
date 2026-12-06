@@ -425,12 +425,14 @@ stats_new (GstPad * pad)
   {
     GstCaps *caps = gst_pad_get_current_caps (pad);
 
-    if (caps != NULL) {
-      for (guint k = 0; k < N_KINDS; k++)
+    /* Without caps (a source that sends none, e.g. udpsrc): what does not
+     * depend on the format (metadata) starts anyway. */
+    for (guint k = 0; k < N_KINDS; k++)
+      if (caps != NULL || domain (k)->collecting)
         stats->media[k].state = provider (k)->start (caps,
             &stats->media[k].reason);
+    if (caps != NULL)
       gst_caps_unref (caps);
-    }
   }
 
   segment = gst_pad_get_sticky_event (pad, GST_EVENT_SEGMENT, 0);

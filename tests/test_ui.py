@@ -1711,9 +1711,11 @@ def check_metadata(browser, serve):
                             f"!{tab('md-tc:src')}.hidden"), "no metadata tab"
         browser.eval(f"{tab('md-tc:src')}.click()")
         text = f"{card('md-tc:src')}.querySelector('.pin-meta').innerText"
-        assert browser.wait(f"/timecode\\s+every buffer\\s+"
-                            f"\\d\\d:\\d\\d:\\d\\d;\\d\\d · 29.97 fps · "
-                            f"drop-frame/.test({text})"), browser.eval(text)
+        assert browser.wait(f"/timecode\\s+on \\d+ \\/ \\d+ frames\\s+"
+                            f"from\\s+GstVideoTimeCodeMeta\\s+"
+                            f"value\\s+\\d\\d:\\d\\d:\\d\\d;\\d\\d\\s+"
+                            f"fps\\s+29.97, drop-frame/.test({text})"), \
+            browser.eval(text)
         # The live tab's content is hidden meanwhile.
         assert browser.eval(f"getComputedStyle({card('md-tc:src')}"
                             ".querySelector('.pin-meta')).display") != "none"
@@ -3811,8 +3813,8 @@ def check_recorded_media(browser, good):
     assert browser.wait(f"!{tab}.hidden"), "no metadata tab"
     browser.eval(f"{tab}.click()")
     text = f"{card}.querySelector('.pin-meta').innerText"
-    assert browser.wait(f"/timecode\\s+last 3.0 s ago\\s+10:00:01:00 · 25 fps/"
-                        f".test({text})"), browser.eval(text)
+    assert browser.wait(f"/timecode\\s+last 3.0 s ago\\s+value\\s+10:00:01:00"
+                        f"\\s+fps\\s+25/.test({text})"), browser.eval(text)
     # Paused: the age stays.
     time.sleep(1.2)
     assert "last 3.0 s ago" in browser.eval(text)

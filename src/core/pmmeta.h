@@ -9,6 +9,9 @@ G_BEGIN_DECLS
 
 /* Fills "metadata": what the pad's buffers carry (GstMeta). */
 const PmPadProvider *pm_metadata_provider (void);
+/* Fills "metadata" for streams that are metadata (KLV, ID3, ONVIF,
+ * captions or subtitles as a stream). */
+const PmPadProvider *pm_metadata_stream_provider (void);
 
 G_END_DECLS
 

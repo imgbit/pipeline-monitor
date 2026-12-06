@@ -74,35 +74,34 @@ everything (void)
 
 static const gchar *expected_all =
     "\"items\":["
-    "{\"kind\":\"timecode\",\"count\":1,\"recent\":1,\"recent_of\":2,"
+    "{\"kind\":\"timecode\",\"source\":\"GstVideoTimeCodeMeta\",\"count\":1,\"recent\":1,\"recent_of\":2,"
     "\"seen_ago\":900000000,\"fields\":{\"timecode\":\"01:02:03;04\","
     "\"rate\":\"30000/1001\",\"drop_frame\":\"yes\"}},"
-    "{\"kind\":\"captions\",\"count\":1,\"recent\":1,\"recent_of\":2,"
+    "{\"kind\":\"captions\",\"source\":\"GstVideoCaptionMeta\",\"count\":1,\"recent\":1,\"recent_of\":2,"
     "\"seen_ago\":900000000,\"fields\":{\"type\":\"CEA-708 (cc_data)\","
     "\"bytes\":\"4\"}},"
-    "{\"kind\":\"afd\",\"count\":1,\"recent\":1,\"recent_of\":2,"
+    "{\"kind\":\"afd\",\"source\":\"GstVideoAFDMeta\",\"count\":1,\"recent\":1,\"recent_of\":2,"
     "\"seen_ago\":900000000,\"fields\":{\"value\":\"2\",\"meaning\":"
     "\"16:9 box, top\",\"spec\":\"ATSC A/53\",\"field\":\"0\"}},"
-    "{\"kind\":\"bar\",\"count\":1,\"recent\":1,\"recent_of\":2,"
+    "{\"kind\":\"bar\",\"source\":\"GstVideoBarMeta\",\"count\":1,\"recent\":1,\"recent_of\":2,"
     "\"seen_ago\":900000000,\"fields\":{\"bars\":\"letterbox\",\"sizes\":"
     "\"140, 940\",\"field\":\"0\"}},"
-    "{\"kind\":\"sei-unregistered\",\"count\":1,\"recent\":1,\"recent_of\":2,"
+    "{\"kind\":\"sei-unregistered\",\"source\":\"GstVideoSEIUserDataUnregisteredMeta\",\"count\":1,\"recent\":1,\"recent_of\":2,"
     "\"seen_ago\":900000000,\"fields\":{\"uuid\":"
     "\"dc45e9bd-e6d9-48b7-962c-d820d923eeef\",\"bytes\":\"15\",\"text\":"
     "\"x264 - core 164\"}},"
-    "{\"kind\":\"reference-timestamp\",\"count\":1,\"recent\":1,"
+    "{\"kind\":\"reference-timestamp\",\"source\":\"GstReferenceTimestampMeta\",\"count\":1,\"recent\":1,"
     "\"recent_of\":2,\"seen_ago\":900000000,\"fields\":{\"reference\":"
     "\"timestamp/x-ntp\",\"timestamp\":\"0:00:05.000000000\"}},"
-    "{\"kind\":\"net-address\",\"count\":1,\"recent\":1,\"recent_of\":2,"
+    "{\"kind\":\"net-address\",\"source\":\"GstNetAddressMeta\",\"count\":1,\"recent\":1,\"recent_of\":2,"
     "\"seen_ago\":900000000,\"fields\":{\"from\":\"192.168.1.20:5004\"}},"
-    "{\"kind\":\"region-of-interest\",\"count\":1,\"recent\":1,"
+    "{\"kind\":\"region-of-interest\",\"source\":\"GstVideoRegionOfInterestMeta\",\"count\":1,\"recent\":1,"
     "\"recent_of\":2,\"seen_ago\":900000000,\"fields\":{\"type\":\"face\"}},"
-    "{\"kind\":\"protection\",\"count\":1,\"recent\":1,\"recent_of\":2,"
+    "{\"kind\":\"protection\",\"source\":\"GstProtectionMeta\",\"count\":1,\"recent\":1,\"recent_of\":2,"
     "\"seen_ago\":900000000,\"fields\":{\"scheme\":\"application/x-cenc\","
     "\"system\":\"edef8ba9-79d6-4ace-a3c8-27dcd51d21ed\"}},"
-    "{\"kind\":\"pm-test-meta\",\"count\":1,\"recent\":1,\"recent_of\":2,"
-    "\"seen_ago\":900000000,\"fields\":{\"custom\":"
-    "\"pm-test-meta, scene=(int)7;\"}}],";
+    "{\"kind\":\"pm-test-meta\",\"source\":\"custom meta\",\"count\":1,\"recent\":1,\"recent_of\":2,"
+    "\"seen_ago\":900000000,\"fields\":{\"scene\":\"7\"}}],";
 
 static void
 test_kinds (void)
@@ -137,7 +136,7 @@ test_stays (void)
   json = message (buffers, 1, state);
   g_free (json);
   json = message (buffers + 1, 2, state);
-  g_assert_cmpstr (json, ==, "\"items\":[{\"kind\":\"sei-unregistered\","
+  g_assert_cmpstr (json, ==, "\"items\":[{\"kind\":\"sei-unregistered\",\"source\":\"GstVideoSEIUserDataUnregisteredMeta\","
       "\"count\":1,\"recent\":0,\"recent_of\":2,\"seen_ago\":900000000,"
       "\"fields\":{\"uuid\":\"dc45e9bd-e6d9-48b7-962c-d820d923eeef\","
       "\"bytes\":\"2\"}}],");
@@ -162,6 +161,86 @@ test_none (void)
   p->stop (state);
 }
 
+/* A stream that is metadata: format, rate, size, and how the newest
+ * buffer starts (hex, or text). */
+static gchar *
+stream_message (const gchar * caps_text, const gchar ** data, guint n)
+{
+  const PmPadProvider *p = pm_metadata_stream_provider ();
+  const PmPadDomain *d = pm_pad_domain (p->domain);
+  GstCaps *caps = gst_caps_from_string (caps_text);
+  gpointer state = p->start (caps, NULL), values;
+  GString *json = g_string_new (NULL);
+  guint i;
+
+  g_assert_nonnull (state);
+  for (i = 0; i < n; i++) {
+    GstBuffer *b = gst_buffer_new_memdup (data[i], strlen (data[i]));
+
+    p->buffer (state, b, (i + 1) * 40 * GST_MSECOND, TRUE);
+    gst_buffer_unref (b);
+  }
+  values = p->take (state, (n + 1) * 40 * GST_MSECOND);
+  d->write_values (json, values, (n + 1) * 40 * GST_MSECOND);
+  d->free_values (values);
+  /* Nothing new: nothing sent. */
+  g_assert_null (p->take (state, GST_SECOND));
+  p->stop (state);
+  gst_caps_unref (caps);
+  return g_string_free (json, FALSE);
+}
+
+static void
+test_streams (void)
+{
+  const gchar *klv[] = { "\x06\x0e\x2b\x34\x02\x0b\x01\x01\x0e\x01"
+        "\x03\x01\x01\x10\x10\x10\x81\x90 and more",
+    "\x06\x0e\x2b\x34\x02\x0b\x01\x01\x0e\x01\x03\x01\x01\x10\x10"
+        "\x10\x81\x91 and the rest"
+  };
+  const gchar *subs[] = { "Hello\ncaptions" };
+  const PmPadProvider *p = pm_metadata_stream_provider ();
+  GstCaps *video = gst_caps_from_string ("video/x-raw");
+  gchar *json;
+
+  json = stream_message ("meta/x-klv, parsed=(boolean)true", klv, 2);
+  g_assert_cmpstr (json, ==, "\"items\":[{\"kind\":\"klv\",\"source\":\"stream meta/x-klv\",\"count\":2,"
+      "\"recent\":2,\"recent_of\":2,\"seen_ago\":40000000,\"fields\":{"
+      "\"format\":\"KLV\",\"rate\":\"25.0/s\",\"bytes\":\"31\","
+      "\"start\":\"06 0e 2b 34 02 0b 01 01 0e 01 03 01 01 10 10 10 …\","
+      "\"key\":\"SMPTE label, not a known one\"}}],");
+  g_free (json);
+  /* MISB ST 0601's key, named. */
+  {
+    static const guint8 uas[20] = { 0x06, 0x0e, 0x2b, 0x34, 0x02, 0x0b, 0x01,
+      0x01, 0x0e, 0x01, 0x03, 0x01, 0x01, 0x00, 0x00, 0x00, 0x02, 0x41, 0x42
+    };
+    GstCaps *klv_caps = gst_caps_from_string ("meta/x-klv");
+    gpointer state = p->start (klv_caps, NULL);
+    GstBuffer *b = gst_buffer_new_memdup (uas, sizeof (uas));
+    PmMetaItems *items;
+
+    p->buffer (state, b, 0, TRUE);
+    items = p->take (state, GST_SECOND);
+    g_assert_cmpstr (items->items[0].fields[4].key, ==, "key");
+    g_assert_cmpstr (items->items[0].fields[4].value, ==,
+        "MISB ST 0601 UAS Datalink");
+    pm_meta_items_free (items);
+    p->stop (state);
+    gst_buffer_unref (b);
+    gst_caps_unref (klv_caps);
+  }
+  json = stream_message ("text/x-raw, format=(string)utf8", subs, 1);
+  g_assert_cmpstr (json, ==, "\"items\":[{\"kind\":\"subtitles\",\"source\":\"stream text/x-raw\","
+      "\"count\":1,\"recent\":1,\"recent_of\":1,\"seen_ago\":40000000,"
+      "\"fields\":{\"format\":\"plain text\",\"bytes\":\"14\","
+      "\"text\":\"Hello captions\"}}],");
+  g_free (json);
+  /* Not a metadata stream. */
+  g_assert_null (p->start (video, NULL));
+  gst_caps_unref (video);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -173,5 +252,6 @@ main (int argc, char **argv)
   g_test_add_func ("/meta/kinds", test_kinds);
   g_test_add_func ("/meta/stays", test_stays);
   g_test_add_func ("/meta/none", test_none);
+  g_test_add_func ("/meta/streams", test_streams);
   return g_test_run ();
 }

@@ -210,6 +210,9 @@ typedef struct
   GstClockTime last_seen;
   guint n_fields;
   PmMetaField *fields;
+  /* Where it was read: "GstVideoTimeCodeMeta", "custom meta", "stream
+   * meta/x-klv" (g_strdup'ed), or NULL. */
+  gchar *source;
 } PmMetaItem;
 
 typedef struct

@@ -6,6 +6,7 @@
 
 import { parseCaps } from "./caps.js";
 import { setCounter } from "./dock.js";
+import { selectingIn } from "./tooltip.js";
 import { keepUnits } from "./units.js";
 
 function add(parent, tag, content, cls) {
@@ -92,6 +93,9 @@ export class FindingsView {
       errors ? "error" : warnings ? "warning" : "info");
     counter.title = this.list.length ? plural(this.list.length, "problem") +
       " found in the running pipeline" : "No problems found";
+    // Text being selected stays; the next change shows the new list.
+    if (selectingIn(rows))
+      return;
 
     if (!this.list.length) {
       rows.replaceChildren();

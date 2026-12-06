@@ -1439,6 +1439,38 @@ test_metadata_messages (void)
   g_object_unref (session);
 }
 
+/* A pad without caps (udpsrc sends none) still shows its metadata: the
+ * sender's address. */
+static void
+test_metadata_without_caps (void)
+{
+  SoupSession *session = soup_session_new ();
+  gchar *url = server_url ("ws");
+  GstElement *pipeline = start_pipeline ("udpsrc address=127.0.0.1 "
+      "port=47913 ! fakesink name=nc-sink async=false "
+      "audiotestsrc is-live=true samplesperbuffer=480 ! "
+      "udpsink host=127.0.0.1 port=47913 async=false");
+  gint64 pad = pad_id ("nc-sink", "sink");
+  WsClient a;
+  JsonObject *entry, *item;
+
+  ws_connect (&a, session, url, NULL);
+  ws_send (&a, "{\"type\":\"watch-pad\",\"pad\":%" G_GINT64_FORMAT "}", pad);
+  entry = next_metadata (&a, pad);
+  item = json_array_get_object_element (json_object_get_array_member (entry,
+          "items"), 0);
+  g_assert_cmpstr (json_object_get_string_member (item, "kind"), ==,
+      "net-address");
+  g_assert_true (g_str_has_prefix (json_object_get_string_member
+          (json_object_get_object_member (item, "fields"), "from"),
+          "127.0.0.1:"));
+  json_object_unref (entry);
+  ws_disconnect (&a);
+  stop_pipeline (pipeline);
+  g_free (url);
+  g_object_unref (session);
+}
+
 /* The next "video" entry for a watched pad. */
 static JsonObject *
 next_video (WsClient * client, gint64 pad)
@@ -6676,6 +6708,8 @@ main (int argc, char **argv)
   g_test_add_func ("/server/counts-burst", test_counts_burst);
   g_test_add_func ("/server/video-pictures", test_video_pictures);
   g_test_add_func ("/server/metadata-messages", test_metadata_messages);
+  g_test_add_func ("/server/metadata-without-caps",
+      test_metadata_without_caps);
   g_test_add_func ("/server/pages-latency", test_pages_latency);
   g_test_add_func ("/server/pages-all-stopped", test_pages_all_stopped);
   g_test_add_func ("/server/pages-properties", test_pages_properties);

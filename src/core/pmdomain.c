@@ -227,6 +227,8 @@ meta_write_values (GString * json, gconstpointer data, GstClockTime now)
 
     g_string_append (json, i ? ",{" : "{");
     pm_json_append_member_string (json, "kind", item->kind);
+    if (item->source)
+      pm_json_append_member_string (json, "source", item->source);
     pm_json_append_value (json, "count", item->count);
     pm_json_append_value (json, "recent", item->recent);
     pm_json_append_value (json, "recent_of", item->recent_of);
@@ -267,6 +269,7 @@ pm_meta_items_free (PmMetaItems * items)
     }
     g_free (items->items[i].fields);
     g_free (items->items[i].kind);
+    g_free (items->items[i].source);
   }
   g_free (items);
 }

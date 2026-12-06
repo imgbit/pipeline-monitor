@@ -2181,13 +2181,27 @@ print_metadata (JsonNode * metadata)
     GList *keys = fields ? json_object_get_members (fields) : NULL, *k;
     GString *line = g_string_new (NULL);
     gdouble ago = num (item, "seen_ago");
+    /* A stream that is metadata: every buffer is one, its rate says how
+     * often. */
+    static const gchar *streams[] = { "klv", "id3", "onvif",
+      "captions-stream", "subtitles", NULL
+    };
+    gboolean stream = g_strv_contains (streams, str (item, "kind"));
+    const gchar *per_second = fields ? str (fields, "rate") : NULL;
 
-    g_string_append_printf (line, "  %-14s", str (item, "kind"));
+    if (per_second && !g_str_has_suffix (per_second, "/s"))
+      per_second = NULL;
+
+    /* Kinds in a column; a longer one still has a space after it. */
+    g_string_append_printf (line, "  %-13s ", str (item, "kind"));
     for (k = keys; k; k = k->next) {
       JsonNode *v = json_object_get_member (fields, k->data);
 
       /* "timecode 01:02:03:04", not "timecode timecode …". */
       gboolean named = g_strcmp0 (k->data, str (item, "kind")) != 0;
+
+      if (stream && g_strcmp0 (k->data, "rate") == 0)
+        continue;
 
       g_string_append_printf (line, "%s%s%s%s", k == keys ? "" : ", ",
           named ? (const gchar *) k->data : "", named ? " " : "",
@@ -2200,10 +2214,14 @@ print_metadata (JsonNode * metadata)
       g_string_append_printf (line, "  (%s %s ago)", inum (item,
               "count") == 1 ? "once," : "last", t);
       g_free (t);
-    } else if (inum (item, "recent") == inum (item, "recent_of")) {
-      g_string_append (line, "  (every buffer)");
+    } else if (stream) {
+      if (per_second)
+        g_string_append_printf (line, "  (%.*s / s)",
+            (gint) strlen (per_second) - 2, per_second);
+      else
+        g_string_append (line, "  (now)");
     } else {
-      g_string_append_printf (line, "  (%" G_GINT64_FORMAT " of %"
+      g_string_append_printf (line, "  (on %" G_GINT64_FORMAT " / %"
           G_GINT64_FORMAT " buffers)", inum (item, "recent"), inum (item,
               "recent_of"));
     }
