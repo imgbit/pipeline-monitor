@@ -18,6 +18,9 @@ soup_dep = dependency('libsoup-3.0', version : '>= 3.0')
 json_glib_dep = dependency('json-glib-1.0')
 gmodule_dep = dependency('gmodule-2.0')
 gst_net_dep = dependency('gstreamer-net-1.0', version : gst_req)
+# A webrtcbin's session descriptions as text (gst-plugins-base, as audio
+# and video).
+gst_sdp_dep = dependency('gstreamer-sdp-1.0', version : gst_req)
 
 gnome = import('gnome')
 

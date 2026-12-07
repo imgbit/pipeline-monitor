@@ -1905,8 +1905,10 @@ DOT_COUNT = """async (text) => { const m = await import('/dot.js');
 # of that moment; the sample files are read whole, at every detail level.
 def check_dot_reading(browser, serve):
     pipelines = [
-        "videotestsrc is-live=true ! tee name=t t. ! queue ! fakesink "
-        "t. ! queue ! fakesink",
+        # Not "t": serve adds and removes a branch on a tee of that name,
+        # which could come between the two readings.
+        "videotestsrc is-live=true ! tee name=split split. ! queue ! "
+        "fakesink split. ! queue ! fakesink",
         "videotestsrc is-live=true ! jpegenc ! decodebin3 ! videoconvert ! "
         "queue ! fakesink sync=true",
         "audiotestsrc is-live=true ! audioconvert ! audioresample ! queue ! "

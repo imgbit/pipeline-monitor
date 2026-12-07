@@ -442,7 +442,9 @@ pm_webrtc_stats_from (const GstStructure * stats, const gchar * connection,
   w = g_realloc (w, sizeof (PmWebRtcStats) + streams->len *
       sizeof (PmWebRtcStream));
   w->n_streams = streams->len;
-  memcpy (w->streams, streams->data, streams->len * sizeof (PmWebRtcStream));
+  if (streams->len > 0)
+    memcpy (w->streams, streams->data, streams->len *
+        sizeof (PmWebRtcStream));
   g_array_unref (streams);
   return w;
 }

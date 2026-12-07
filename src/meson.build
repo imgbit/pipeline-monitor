@@ -35,7 +35,7 @@ gstpipelinemonitor = shared_module('gstpipelinemonitor',
   plugin_sources, ui_resources,
   c_args : plugin_c_args + ['-DPM_ADDONS_DIR="@0@"'.format(addons_dir)],
   include_directories : include_directories('core', 'server'),
-  dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep, soup_dep, json_glib_dep, gmodule_dep, gst_net_dep],
+  dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep, soup_dep, json_glib_dep, gmodule_dep, gst_net_dep, gst_sdp_dep],
   install : true,
   install_dir : plugins_install_dir)
 
@@ -50,7 +50,7 @@ pipeline_monitor_tool = executable('pipeline-monitor',
   ui_resources,
   c_args : plugin_c_args,
   include_directories : include_directories('core', 'server'),
-  dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep, soup_dep, json_glib_dep, gmodule_dep, gst_net_dep],
+  dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep, soup_dep, json_glib_dep, gmodule_dep, gst_net_dep, gst_sdp_dep],
   install : true)
 
 # The header add-on modules are built with (GPL-2.0-or-later, see its first

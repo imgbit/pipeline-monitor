@@ -1,6 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 Łukasz Huńczak */
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
-#include <gmodule.h>
+#include <gst/sdp/sdp.h>
 #include "pmprops.h"
 #include "pmjson.h"
 #include "pmlevels.h"
@@ -121,41 +121,28 @@ append_structure (GString * json, const GstStructure * s)
 }
 
 /* A webrtcbin's session description as its SDP text: {"type":..., "sdp_type":
- * "offer", "sdp": "v=0..."}. Its layout is public (an enum, then the
- * GstSDPMessage); the text comes from libgstsdp, which webrtcbin has
- * loaded: found at run time, so pipeline-monitor does not need it. FALSE
- * (only the type is written) when it is not there. */
+ * "offer", "sdp": "v=0..."}. Its layout is public and stable (since
+ * GStreamer 1.14: the type, then the GstSDPMessage), so it is read here
+ * without the WebRTC library. */
 static gboolean
 append_session (GString * json, gconstpointer value)
 {
-  static gchar *(*as_text) (gconstpointer message);
-  static gsize looked;
   static const gchar *types[] = { NULL, "offer", "pranswer", "answer",
     "rollback"
   };
   const struct
   {
     gint type;
-    gconstpointer sdp;
+    const GstSDPMessage *sdp;
   } *description = value;
   gchar *text;
 
-  if (g_once_init_enter (&looked)) {
-    GModule *self = g_module_open (NULL, G_MODULE_BIND_LAZY);
-
-    if (self == NULL || !g_module_symbol (self, "gst_sdp_message_as_text",
-            (gpointer *) & as_text))
-      as_text = NULL;
-    g_once_init_leave (&looked, 1);
-  }
   if (description == NULL) {
     g_string_append (json, "null");
     return TRUE;
   }
-  if (as_text == NULL || description->sdp == NULL)
-    return FALSE;
-  text = as_text (description->sdp);
-  if (text == NULL)
+  if (description->sdp == NULL ||
+      (text = gst_sdp_message_as_text (description->sdp)) == NULL)
     return FALSE;
   g_string_append (json, "{\"type\":\"GstWebRTCSessionDescription\","
       "\"sdp_type\":");
