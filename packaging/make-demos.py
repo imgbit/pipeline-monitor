@@ -7,9 +7,11 @@ itself.
 Usage: packaging/make-demos.py [--build DIR] [--out DIR] [DEMO...]
 
 Runs each demo's pipeline with gst-launch-1.0 and the tracer from the build,
-records it from the start with its pads pinned, and writes it to OUT
-(default: site/demos) with its entry in OUT/demos.json. gst-launch-1.0 and
-the GStreamer plugins come from PATH. Without DEMO, makes them all.
+records it from the start with its pads pinned (pictures too), and writes it
+to OUT (default: site/demos) with its entry in OUT/demos.json. The episodes'
+recordings (EPISODES: the pipelines of the videos, with real video windows)
+go to site/episodes. gst-launch-1.0 and the GStreamer plugins come from
+PATH. Without DEMO, makes them all.
 """
 
 import argparse
@@ -43,13 +45,19 @@ def make_movie():
     """20 s of H.264 video and AAC audio in an MP4."""
     os.makedirs(MEDIA, exist_ok=True)
     movie = f"{MEDIA}/movie.mp4"
+    # Made again when it is the older, mono one.
+    marker = f"{MEDIA}/movie-stereo"
+    if not os.path.exists(marker) and os.path.exists(movie):
+        os.remove(movie)
     if not os.path.exists(movie):
         launch(("videotestsrc num-buffers=600 pattern=ball ! "
                 "video/x-raw,format=I420,width=1280,height=720,"
                 "framerate=30/1 ! x264enc ! h264parse ! queue ! mux. "
-                "audiotestsrc num-buffers=940 ! audio/x-raw,rate=48000 ! "
+                "audiotestsrc num-buffers=940 ! "
+                "audio/x-raw,rate=48000,channels=2 ! "
                 "avenc_aac ! aacparse ! queue ! mux. "
                 f"mp4mux name=mux ! filesink location={movie}").split())
+        open(marker, "w").close()
 
 
 DEMOS = {
@@ -66,8 +74,9 @@ DEMOS = {
                      "fakesink name=audio-sink sync=true"),
         # What Linux users get, not the platform's own decoder.
         "env": {"GST_PLUGIN_FEATURE_RANK": "avdec_h264:MAX"},
-        # (factory, pad): pinned as soon as such a pad appears.
-        "pins": [("avdec_h264", "src")],
+        # (factory, pad): pinned as soon as such a pad appears. The
+        # decoded picture, and the audio as it is converted (stereo).
+        "pins": [("avdec_h264", "src"), ("audioconvert", "src")],
     },
     "slow-encoder": {
         "title": ("Which element is slowing the pipeline? "
@@ -85,11 +94,12 @@ DEMOS = {
                      "x264enc speed-preset=slower tune=zerolatency ! "
                      "h264parse ! mux. "
                      "audiotestsrc num-buffers=2344 ! "
-                     "audio/x-raw,rate=48000 ! queue name=audio-queue ! "
+                     "audio/x-raw,rate=48000,channels=2 ! "
+                     "queue name=audio-queue ! "
                      "avenc_aac ! aacparse ! mux. "
                      "mp4mux name=mux ! "
                      f"filesink location={MEDIA}/transcoded.mp4"),
-        "pins": [("x264enc", "sink")],
+        "pins": [("x264enc", "sink"), ("avenc_aac", "sink")],
     },
     "live-encode": {
         "title": ("Why does my live encode take seconds to start? "
@@ -106,11 +116,13 @@ DEMOS = {
                      "x264enc speed-preset=veryslow threads=2 ! h264parse ! "
                      "queue ! mux. "
                      "audiotestsrc is-live=true num-buffers=560 ! "
-                     "audio/x-raw,rate=48000 ! avenc_aac ! aacparse ! "
+                     "audio/x-raw,rate=48000,channels=2 ! avenc_aac ! "
+                     "aacparse ! "
                      "queue ! mux. "
                      "mp4mux name=mux ! "
                      f"filesink location={MEDIA}/live.mp4"),
-        "pins": [("x264enc", "sink"), ("x264enc", "src")],
+        "pins": [("x264enc", "sink"), ("x264enc", "src"),
+                 ("avenc_aac", "sink")],
     },
     "not-negotiated": {
         "title": "\"not-negotiated\": which link failed?",
@@ -142,6 +154,8 @@ DEMOS = {
                      "split. ! x264enc ! h264parse ! mp4mux ! "
                      f"filesink location={MEDIA}/tee.mp4"),
         "seconds": 8,
+        # The one frame the display got before the tee was held.
+        "pins": [("videoconvert", "src")],
     },
     "playbin3-snapshot": {
         "title": "A snapshot of playbin3: every element, every property",
@@ -154,6 +168,41 @@ DEMOS = {
         "env": {"GST_PLUGIN_FEATURE_RANK": "avdec_h264:MAX"},
         # Once it has built everything and plays.
         "snapshot_at": 3,
+    },
+}
+
+
+# The recordings linked from the episodes' problem pages: the pipelines of
+# the videos, with real video windows (they open while each is recorded).
+EPISODES = {
+    "internal-data-stream-error": {
+        # Fails at once: decodebin cannot give RGBA.
+        "pipeline": ("videotestsrc is-live=true ! jpegenc ! decodebin ! "
+                     "video/x-raw,format=RGBA ! autovideosink"),
+        "seconds": 10,
+    },
+    "live-video-seconds-behind": {
+        # x264enc's lookahead: the picture 2 s late; latency measured.
+        "pipeline": ("videotestsrc is-live=true pattern=ball ! "
+                     "video/x-raw,width=1280,height=720,framerate=30/1 ! "
+                     "x264enc ! h264parse ! avdec_h264 ! videoconvert ! "
+                     "autovideosink"),
+        "env": {"GST_PLUGIN_FEATURE_RANK": "avdec_h264:MAX"},
+        "seconds": 12,
+        "measure_all": True,
+        # The same ball going in and coming out, about 2 s apart.
+        "pins": [("x264enc", "sink"), ("videoconvert", "src")],
+    },
+    "video-stutters-frames-dropped": {
+        # One thread converts and scales every 4K frame: half are dropped.
+        "pipeline": ("videotestsrc is-live=true pattern=smpte "
+                     "horizontal-speed=8 ! "
+                     "video/x-raw,format=I420,width=3840,height=2160,"
+                     "framerate=60/1 ! videoconvert ! videoscale ! "
+                     "video/x-raw,format=BGRA,width=2560,height=1440 ! "
+                     "autovideosink"),
+        "seconds": 15,
+        "pins": [("videotestsrc", "src"), ("autovideosink", "sink")],
     },
 }
 
@@ -174,7 +223,7 @@ def record(name, demo, build, folder):
     env = dict(os.environ, **demo.get("env", {}),
                GST_PLUGIN_PATH=os.path.join(build, "src"),
                GST_TRACERS=f'pipeline-monitor(port=0,wait=true,'
-                           f'recordings="{folder}")')
+                           f'record-pictures=on,recordings="{folder}")')
     # A list when an argument has spaces (quoted for gst-launch).
     pipeline = demo["pipeline"]
     args = pipeline if isinstance(pipeline, list) else pipeline.split()
@@ -199,7 +248,8 @@ def record(name, demo, build, folder):
     wanted = list(demo.get("pins", []))
     paths = {}
     view = {"pins": [], "element_pins": [], "measuring": [],
-            "measure_all": False, "selected": None, "collapsed": []}
+            "measure_all": demo.get("measure_all", False), "selected": None,
+            "collapsed": []}
     if "snapshot_at" in demo:
         time.sleep(demo["snapshot_at"])
         ws.send(json.dumps({"type": "snapshot", "view": view}))
@@ -207,6 +257,8 @@ def record(name, demo, build, folder):
         proc.send_signal(signal.SIGINT)
     else:
         ws.send(json.dumps({"type": "record-start", "view": view}))
+        if demo.get("measure_all"):
+            ws.send(json.dumps({"type": "measure-all"}))
 
     def follow():
         while wanted:
@@ -263,14 +315,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--build", default=os.path.join(ROOT, "build"))
     parser.add_argument("--out", default=os.path.join(ROOT, "site", "demos"))
-    parser.add_argument("demos", nargs="*", default=list(DEMOS))
+    parser.add_argument("demos", nargs="*",
+                        default=list(DEMOS) + list(EPISODES))
     args = parser.parse_args()
 
     listing = os.path.join(args.out, "demos.json")
     with open(listing, encoding="utf-8") as f:
         entries = json.load(f)
     for name in args.demos:
-        demo = DEMOS[name]
+        episode = name in EPISODES
+        demo = EPISODES[name] if episode else DEMOS[name]
         demo.get("prepare", lambda: None)()
         folder = tempfile.mkdtemp(prefix="pm-demo-")
         try:
@@ -280,16 +334,20 @@ def main():
             found = private(path)
             if found:
                 sys.exit(f"{name}: the recording names {found}")
-            target = os.path.join(args.out, f"{name}.jsonl")
+            out = os.path.join(ROOT, "site", "episodes") if episode \
+                else args.out
+            target = os.path.join(out, f"{name}.jsonl")
             shutil.copy(path, target)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+        print(f"{name}: {os.path.getsize(target)} bytes, "
+              f"{time.time() - start:.0f} s, pinned {pinned}")
+        if episode:
+            continue
         entries = [e for e in entries if e["file"] != f"{name}.jsonl"]
         entries.append({"title": demo["title"],
                         "description": demo["description"],
                         "file": f"{name}.jsonl"})
-        print(f"{name}: {os.path.getsize(target)} bytes, "
-              f"{time.time() - start:.0f} s, pinned {pinned}")
     # The demos in the order above, then any others.
     order = [f"{n}.jsonl" for n in DEMOS]
     entries.sort(key=lambda e: order.index(e["file"])
