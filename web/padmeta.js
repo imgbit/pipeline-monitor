@@ -22,18 +22,18 @@ const LABELS = {
   "captions-stream": "captions stream",
   "subtitles": "subtitles",
 };
-// Read only on the surface here (kind, size, first bytes).
-const UNDECODED = new Set(["klv", "id3", "onvif", "captions",
-  "captions-stream", "sei-unregistered"]);
 const CONTACT = "https://imaginarybit.com";
 // Names of fields in the table.
-const NAMES = { timecode: "value", key: "type", format: "type",
-  start: "data (raw)", from: "sender", drop_frame: "drop-frame" };
+const NAMES = { timecode: "value", key: "type", format: "type", bytes: "size",
+  rate: "fps",
+  start: "data (raw)", data: "data (raw)", from: "sender", drop_frame: "drop-frame" };
 // What a stream's rate counts.
 const UNITS = { klv: "packets", id3: "tags", onvif: "messages",
   "captions-stream": "caption packets", subtitles: "subtitles" };
 // Not seen for longer than this (ms): "last … ago" instead of how often.
 const QUIET_MS = 1500;
+// Longer values show one line and open whole.
+const LONG_CHARS = 60;
 // Streams that are metadata themselves: every buffer is one, so how often
 // is their rate.
 const STREAMS = new Set(["klv", "id3", "onvif", "captions-stream",
@@ -79,6 +79,9 @@ export class PadMeta {
     this.items = new Map();
     // The shown rows by kind, changed in place.
     this.rowNodes = new Map();
+    // Whole long values by "kind/key"; values opened in full.
+    this.whole = new Map();
+    this.open = new Set();
     this.view = add(pin.card, "div", "pin-meta");
     this.list = add(this.view, "div", "pin-list");
     this.events = events;
@@ -88,6 +91,7 @@ export class PadMeta {
   clear() {
     this.items.clear();
     this.rowNodes.clear();
+    this.whole.clear();
     this.list.replaceChildren();
     this.events.setAvailable("metadata", false);
     this.render();
@@ -99,10 +103,32 @@ export class PadMeta {
     for (const item of Array.isArray(entry?.items) ? entry.items : []) {
       if (!isObject(item) || typeof item.kind !== "string")
         continue;
-      this.items.set(item.kind, { ...item, at });
+      this.items.set(item.kind, { ...item, at,
+        fields: this.wholeFields(item) });
     }
     this.events.setAvailable("metadata", this.items.size > 0);
     this.render();
+  }
+
+  // Long values come whole now and then, cut ("…") in between: the whole
+  // one is kept while the cut one is its start.
+  wholeFields(item) {
+    if (!isObject(item.fields))
+      return item.fields;
+    const fields = {};
+    for (const [key, value] of Object.entries(item.fields)) {
+      const id = `${item.kind}/${key}`;
+      const kept = this.whole.get(id);
+      if (typeof value === "string" && value.endsWith("…") && kept &&
+          kept.startsWith(value.slice(0, -1)))
+        fields[key] = kept;
+      else {
+        fields[key] = value;
+        if (typeof value === "string")
+          this.whole.set(id, value);
+      }
+    }
+    return fields;
   }
 
   // A moment of a recording, later than the entries by later ms: ages
@@ -120,29 +146,38 @@ export class PadMeta {
     this.render();
   }
 
-  // How often (and what that counts): [text, tooltip].
+  // How often, as a row: "seen" (metadata in the pad's frames or
+  // buffers) or "rate" (a stream that is metadata).
   often(item, now) {
     const ago = (Number(item.seen_ago) || 0) / 1e6 +
       (item.at === null ? item.later ?? 0 : now - item.at);
-    const since = `${item.count} since pinned`;
-    if (ago > QUIET_MS || (item.recent === 0 && item.count > 0))
-      return [item.count === 1 ? `once, ${age(ago)} ago`
-        : `last ${age(ago)} ago`, since];
+    const quiet = ago > QUIET_MS || (item.recent === 0 && item.count > 0);
     if (STREAMS.has(item.kind)) {
+      const unit = UNITS[item.kind] ?? "buffers";
       const perSecond = String(item.fields?.rate ?? "");
-      return perSecond.endsWith("/s")
-        ? [`${perSecond.slice(0, -2)} / s`,
-          `${UNITS[item.kind] ?? "buffers"} a second; ${since}`]
-        : ["now", since];
+      if (quiet)
+        return { name: "rate", value: `none for ${age(ago)}`, key: "seen" };
+      return { name: "rate", key: "seen", value: perSecond.endsWith("/s")
+        ? `${perSecond.slice(0, -2)} ${unit} a second`
+        : `${item.count} ${unit} so far` };
     }
-    const unit = this.pin.video ? "frames" : "buffers";
-    return item.recent_of > 0
-      ? [`on ${item.recent} / ${item.recent_of} ${unit}`,
-        `of the pad's ${unit} in the last quarter second; ${since}`]
-      : ["now", since];
+    const [one, many] = this.pin.video ? ["frame", "frames"]
+      : ["buffer", "buffers"];
+    let value;
+    if (quiet)
+      value = item.count === 1 ? `once, ${age(ago)} ago`
+        : `last ${age(ago)} ago, in ${item.count} ${many}`;
+    else if (item.recent_of > 0 && item.recent === item.recent_of)
+      value = `in every ${one}`;
+    else if (item.recent_of > 0)
+      value = `in ${item.recent} of the last ${item.recent_of} ${many}`;
+    else
+      value = `in ${item.count} ${item.count === 1 ? one : many}`;
+    return { name: "seen", value, key: "seen" };
   }
 
-  // The rows under the title: [name, value].
+
+  // The rows under the title: {name, value (null: not decoded), key}.
   rows(item) {
     const f = isObject(item.fields) ? item.fields : {};
     const rows = [];
@@ -153,32 +188,87 @@ export class PadMeta {
       if (key === "format" && has("key"))
         continue;
       const name = NAMES[key] ?? key.replace(/_/g, " ");
-      if (value === null)
-        rows.push([name, "none"]);
+      let text = String(value);
+      // Could be decoded, is not (here): the provider says so.
+      if (key === "decoded" && value === null)
+        text = null;
+      else if (value === null)
+        text = "none";
       else if (key === "rate")
-        rows.push(["fps", `${rate(value)}${f.drop_frame === "yes"
-          ? ", drop-frame" : ""}`]);
+        text = `${rate(value)}${f.drop_frame === "yes" ? ", drop-frame" : ""}`;
       else if (key === "bytes")
-        rows.push(["size", `${value} bytes`]);
-      else
-        rows.push([name, String(value)]);
+        text = `${value} bytes`;
+      rows.push({ name, value: text, key });
     }
-    // What it is first, then where it was read.
-    rows.sort((a, b) => (b[0] === "type") - (a[0] === "type"));
+    // How often, what it is, then where it was read.
+    rows.sort((a, b) => (b.name === "type") - (a.name === "type"));
     if (typeof item.source === "string")
-      rows.unshift(["from", item.source]);
-    // What a decoder would read here.
-    if (UNDECODED.has(item.kind) && !(item.kind === "sei-unregistered" &&
-        has("text")))
-      rows.push(["decoded", null]);
+      rows.unshift({ name: "from", value: item.source, key: "source" });
+    rows.unshift(this.often(item, performance.now()));
     return rows;
+  }
+
+
+  // One value: plain, "not available ⓘ", or long: one line that opens
+  // whole (up to what the program sends: 4 KB) with a copy button.
+  value(dd, item, r) {
+    const id = `${item.kind}/${r.key}`;
+    const long = r.value !== null && r.value.length > LONG_CHARS;
+    const open = long && this.open.has(id);
+    const shown = r.value === null ? "not available" : r.value;
+    if (dd.dataset.shown === shown && dd.dataset.open === String(open))
+      return;
+    dd.dataset.shown = shown;
+    dd.dataset.open = String(open);
+    dd.replaceChildren();
+    dd.className = long ? (open ? "long open" : "long") : "";
+    dd.onclick = null;
+    if (r.value === null) {
+      dd.append("not available ");
+      const more = add(dd, "a", "pin-meta-more", "ⓘ");
+      more.href = CONTACT;
+      more.target = "_blank";
+      more.rel = "noopener";
+      tip(more, "Decoding is possible. Get in touch: imaginarybit.com");
+      return;
+    }
+    add(dd, "span", "pin-meta-value", shown);
+    if (!long)
+      return;
+    // Pointer down, not click: the row may change between down and up.
+    // Open, the text stays selectable; "less" closes it.
+    dd.onpointerdown = open ? null : (e) => {
+      if (e.button !== 0)
+        return;
+      this.open.add(id);
+      this.render();
+    };
+    if (open) {
+      if (r.value.endsWith("…"))
+        add(dd, "div", "pin-meta-note", "the first 4 KB");
+      const less = add(dd, "button", "pin-meta-button", "less");
+      less.type = "button";
+      less.onclick = () => {
+        this.open.delete(id);
+        this.render();
+      };
+      const copy = add(dd, "button", "pin-meta-button", "copy");
+      copy.type = "button";
+      copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(r.value);
+          copy.textContent = "copied";
+        } catch {
+          copy.textContent = "cannot copy";
+        }
+      };
+    }
   }
 
   render() {
     if (this.pin.tab !== "metadata" || this.view.hidden ||
         selectingIn(this.list))
       return;
-    const now = performance.now();
     if (!this.items.size) {
       this.rowNodes.clear();
       this.list.replaceChildren();
@@ -196,33 +286,24 @@ export class PadMeta {
         row = {
           node,
           title: add(line, "span", "pin-entry-title"),
-          count: add(line, "span", "pin-entry-count"),
           table: add(node, "dl", "pin-meta-fields"),
           rows: "",
         };
         this.rowNodes.set(item.kind, row);
       }
       row.title.textContent = LABELS[item.kind] ?? item.kind;
-      const [often, means] = this.often(item, now);
-      row.count.textContent = often;
-      tip(row.count, means);
       const rows = this.rows(item);
-      const key = JSON.stringify(rows);
-      if (key !== row.rows) {
-        row.rows = key;
+      const names = rows.map((r) => r.name).join("\n");
+      if (names !== row.rows) {
+        // Other rows: built again (rare); otherwise values change in place.
+        row.rows = names;
         row.table.replaceChildren();
-        for (const [name, value] of rows) {
-          add(row.table, "dt", undefined, name);
-          const dd = add(row.table, "dd", undefined, value ?? "not available ");
-          if (value === null) {
-            const more = add(dd, "a", "pin-meta-more", "ⓘ");
-            more.href = CONTACT;
-            more.target = "_blank";
-            more.rel = "noopener";
-            tip(more, "Decoding is possible. Get in touch: imaginarybit.com");
-          }
-        }
+        row.values = rows.map((r) => {
+          add(row.table, "dt", undefined, r.name);
+          return add(row.table, "dd");
+        });
       }
+      rows.forEach((r, i) => this.value(row.values[i], item, r));
     }
     this.events.size(this.list);
   }

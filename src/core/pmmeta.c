@@ -12,7 +12,11 @@
 
 #define MAX_KINDS 24
 #define MAX_FIELDS 4
-#define VALUE_LEN 208
+/* A value is kept up to LONG_LEN bytes; sent whole when it changed or
+ * every FULL_EVERY takes, else cut at SHORT_LEN with "…". */
+#define LONG_LEN 4096
+#define SHORT_LEN 200
+#define FULL_EVERY 8
 
 typedef struct
 {
@@ -25,9 +29,14 @@ typedef struct
   GstClockTime last_seen;
   guint n_fields;
   const gchar *keys[MAX_FIELDS];
-  gchar values[MAX_FIELDS][VALUE_LEN];
-  /* The values changed since the last take. */
+  gchar *values[MAX_FIELDS];
+  /* Changed since the last take: the slot, each value. */
   gboolean changed;
+  gboolean fresh[MAX_FIELDS];
+  /* Captions: any content (not only padding) since watching started. A
+   * caption's text comes once and stays shown over padding, so only
+   * none at all says something. */
+  gboolean content;
 } Slot;
 
 typedef struct
@@ -36,6 +45,7 @@ typedef struct
   guint n_slots;
   guint buffers;
   gboolean changed;
+  guint takes;
 } State;
 
 /* Memory layout and processing helpers, not what the stream carries. */
@@ -80,21 +90,77 @@ static void
 set_field (Slot * slot, guint i, const gchar * key, const gchar * format,
     ...)
 {
-  gchar value[VALUE_LEN];
+  gchar *value;
   va_list args;
 
-  va_start (args, format);
-  g_vsnprintf (value, sizeof (value), format, args);
-  va_end (args);
   if (i >= MAX_FIELDS)
     return;
-  if (slot->keys[i] != key || strcmp (slot->values[i], value) != 0) {
+  va_start (args, format);
+  value = g_strdup_vprintf (format, args);
+  va_end (args);
+  if (strlen (value) > LONG_LEN)
+    *g_utf8_find_prev_char (value, value + LONG_LEN + 1) = '\0';
+  if (slot->keys[i] != key || g_strcmp0 (slot->values[i], value) != 0) {
     slot->keys[i] = key;
-    memcpy (slot->values[i], value, sizeof (value));
+    g_free (slot->values[i]);
+    slot->values[i] = value;
     slot->changed = TRUE;
+    slot->fresh[i] = TRUE;
+  } else {
+    g_free (value);
   }
   if (slot->n_fields <= i)
     slot->n_fields = i + 1;
+}
+
+/* Field i absent: looked at, not there (value NULL). */
+static void
+set_absent (Slot * slot, guint i, const gchar * key)
+{
+  if (i >= MAX_FIELDS)
+    return;
+  if (slot->keys[i] != key || slot->values[i] != NULL) {
+    slot->keys[i] = key;
+    g_clear_pointer (&slot->values[i], g_free);
+    slot->changed = TRUE;
+    slot->fresh[i] = TRUE;
+  }
+  if (slot->n_fields <= i)
+    slot->n_fields = i + 1;
+}
+
+/* CEA-608 pairs that are all padding (0x80 0x80: a parity-coded nothing),
+ * in each form a caption meta comes in. CDP: not looked into. */
+static gboolean
+captions_padding (const GstVideoCaptionMeta * c)
+{
+  gsize i, step, at;
+
+  switch (c->caption_type) {
+    case GST_VIDEO_CAPTION_TYPE_CEA608_RAW:
+      step = 2, at = 0;
+      break;
+    case GST_VIDEO_CAPTION_TYPE_CEA608_S334_1A:
+      step = 3, at = 1;
+      break;
+    case GST_VIDEO_CAPTION_TYPE_CEA708_RAW:
+      /* cc_data: a byte of flags (cc_valid 0x04, cc_type 0x03), then two. */
+      for (i = 0; i + 2 < c->size; i += 3) {
+        gboolean valid = c->data[i] & 0x04;
+        guint type = c->data[i] & 0x03;
+
+        if (valid && (type > 1 || c->data[i + 1] != 0x80 ||
+                c->data[i + 2] != 0x80))
+          return FALSE;
+      }
+      return c->size >= 3;
+    default:
+      return FALSE;
+  }
+  for (i = at; i + 1 < c->size; i += step)
+    if (c->data[i] != 0x80 || c->data[i + 1] != 0x80)
+      return FALSE;
+  return c->size >= step;
 }
 
 static const gchar *
@@ -159,6 +225,21 @@ afd_meaning (guint afd)
   }
 }
 
+/* Up to RAW_BYTES of data in hex, "…" when there is more. */
+#define RAW_BYTES 256
+static gchar *
+hex_of (const guint8 * data, gsize len)
+{
+  GString *out = g_string_new (NULL);
+  gsize i;
+
+  for (i = 0; i < MIN (len, RAW_BYTES); i++)
+    g_string_append_printf (out, "%s%02x", i ? " " : "", data[i]);
+  if (len > RAW_BYTES)
+    g_string_append (out, " …");
+  return g_string_free (out, FALSE);
+}
+
 /* Printable start of data, or "" when it is not text. */
 static void
 text_start (gchar * out, gsize size, const guint8 * data, gsize len)
@@ -200,11 +281,22 @@ read_meta (State * s, GstMeta * meta)
     g_free (text);
   } else if (api == GST_VIDEO_CAPTION_META_API_TYPE) {
     GstVideoCaptionMeta *c = (GstVideoCaptionMeta *) meta;
+    gchar *raw;
 
     if ((slot = slot_for (s, api, "captions")) == NULL)
       goto out;
+    raw = hex_of (c->data, c->size);
+
     set_field (slot, 0, "type", "%s", caption_type (c->caption_type));
     set_field (slot, 1, "bytes", "%" G_GSIZE_FORMAT, c->size);
+    set_field (slot, 2, "data", "%s", raw);
+    g_free (raw);
+    /* What is decoded here: only whether it is all padding. */
+    slot->content |= !captions_padding (c);
+    if (!slot->content)
+      set_field (slot, 3, "decoded", "padding only since pinned");
+    else
+      set_absent (slot, 3, "decoded");
   } else if (api == GST_VIDEO_AFD_META_API_TYPE) {
     GstVideoAFDMeta *a = (GstVideoAFDMeta *) meta;
 
@@ -227,7 +319,7 @@ read_meta (State * s, GstMeta * meta)
   } else if (api == GST_VIDEO_SEI_USER_DATA_UNREGISTERED_META_API_TYPE) {
     GstVideoSEIUserDataUnregisteredMeta *u =
         (GstVideoSEIUserDataUnregisteredMeta *) meta;
-    gchar text[201];
+    gchar text[LONG_LEN + 1];
 
     if ((slot = slot_for (s, api, "sei-unregistered")) == NULL)
       goto out;
@@ -238,8 +330,16 @@ read_meta (State * s, GstMeta * meta)
         u->uuid[13], u->uuid[14], u->uuid[15]);
     set_field (slot, 1, "bytes", "%" G_GSIZE_FORMAT, u->size);
     text_start (text, sizeof (text), u->data, u->size);
-    if (text[0])
-      set_field (slot, 2, "text", "%s%s", text, u->size > 200 ? "…" : "");
+    if (text[0]) {
+      set_field (slot, 2, "text", "%s%s", text, u->size > LONG_LEN ? "…" :
+          "");
+    } else {
+      gchar *raw = hex_of (u->data, u->size);
+
+      set_field (slot, 2, "data", "%s", raw);
+      g_free (raw);
+      set_absent (slot, 3, "decoded");
+    }
 #endif
   } else if (api == GST_REFERENCE_TIMESTAMP_META_API_TYPE) {
     GstReferenceTimestampMeta *r = (GstReferenceTimestampMeta *) meta;
@@ -338,7 +438,29 @@ meta_start (GstCaps * caps, gchar ** reason)
 static void
 meta_stop (gpointer state)
 {
-  g_free (state);
+  State *s = state;
+  guint i, f;
+
+  for (i = 0; i < s->n_slots; i++)
+    for (f = 0; f < MAX_FIELDS; f++)
+      g_free (s->slots[i].values[f]);
+  g_free (s);
+}
+
+/* A long value whole, or its first SHORT_LEN bytes and "…". */
+static gchar *
+value_to_send (const gchar * value, gboolean whole)
+{
+  const gchar *end;
+
+  if (value == NULL || whole || strlen (value) <= SHORT_LEN)
+    return g_strdup (value);
+  GString *cut;
+
+  end = g_utf8_find_prev_char (value, value + SHORT_LEN + 1);
+  cut = g_string_new_len (value, end - value);
+  g_string_append (cut, "…");
+  return g_string_free (cut, FALSE);
 }
 
 static void
@@ -387,6 +509,7 @@ meta_take (gpointer state, GstClockTime now)
 
   if (s->n_slots == 0 || (s->buffers == 0 && !s->changed))
     return NULL;
+  s->takes++;
   items = g_malloc0 (sizeof (PmMetaItems) + s->n_slots * sizeof (PmMetaItem));
   items->n_items = s->n_slots;
   for (i = 0; i < s->n_slots; i++) {
@@ -403,8 +526,11 @@ meta_take (gpointer state, GstClockTime now)
     item->fields = g_new0 (PmMetaField, MAX (slot->n_fields, 1));
     for (f = 0; f < slot->n_fields; f++) {
       item->fields[f].key = g_strdup (slot->keys[f]);
-      item->fields[f].state = slot->keys[f] ? PM_PRESENT : PM_UNKNOWN;
-      item->fields[f].value = g_strdup (slot->values[f]);
+      item->fields[f].state = slot->keys[f] == NULL ? PM_UNKNOWN :
+          slot->values[f] ? PM_PRESENT : PM_ABSENT;
+      item->fields[f].value = value_to_send (slot->values[f],
+          slot->fresh[f] || s->takes % FULL_EVERY == 1);
+      slot->fresh[f] = FALSE;
     }
     slot->recent = 0;
     slot->changed = FALSE;
@@ -435,8 +561,8 @@ pm_metadata_provider (void)
 /* Streams that are metadata themselves (KLV, ID3, ONVIF, captions or
  * subtitles as their own stream): how often, how big, how they start. */
 
-#define START_BYTES 16
-#define START_TEXT 200
+#define START_BYTES 256
+#define START_TEXT LONG_LEN
 
 typedef struct
 {
@@ -586,8 +712,8 @@ stream_take (gpointer data, GstClockTime now)
   item->count = s->count;
   item->recent = item->recent_of = s->recent;
   item->last_seen = s->last_seen;
-  item->n_fields = 5;
-  item->fields = g_new0 (PmMetaField, 5);
+  item->n_fields = 6;
+  item->fields = g_new0 (PmMetaField, 6);
   item->fields[0].key = g_strdup ("format");
   item->fields[0].state = PM_PRESENT;
   item->fields[0].value = g_strdup (s->kind->label);
@@ -621,6 +747,10 @@ stream_take (gpointer data, GstClockTime now)
     item->fields[4].state = name ? PM_PRESENT : PM_ABSENT;
     item->fields[4].value = g_strdup (name);
   }
+  /* Not decoded here (subtitles are their text already). */
+  item->fields[5].key = g_strdup ("decoded");
+  if (!g_str_equal (s->kind->kind, "subtitles"))
+    item->fields[5].state = PM_ABSENT;
   s->recent = 0;
   s->taken_at = now;
   return items;
@@ -635,7 +765,7 @@ pm_metadata_stream_provider (void)
     .version = PM_VERSION (1, 0, 0),
     .domain = "metadata",
     .start = stream_start,
-    .stop = meta_stop,
+    .stop = g_free,
     .buffer = stream_buffer,
     .describe = meta_describe,
     .take = stream_take,

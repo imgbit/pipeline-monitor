@@ -175,7 +175,7 @@ def pads(serve, tool):
                         r"\d+ %; changing$", out, re.M),
               "a video pad has picture facts", out)
         check(re.search(r"^Metadata:\n  timecode      \d\d:\d\d:\d\d:\d\d, "
-                        r"rate 30, drop_frame no  \(on \d+ / \d+ buffers\)$", out,
+                        r"rate 30, drop_frame no  \(in every buffer\)$", out,
                         re.M), "a video pad has its timecodes", out)
         check("Metadata" not in status(tool, "--url", url, "--pad", "st:src",
                                        "--for", "1")[1],
@@ -298,7 +298,7 @@ def recording(tool, folder):
                  "Last buffer: PTS 0:00:00.480, 3.9 KiB, 2 ms late",
                  "Audio levels: not in this recording",
                  "Metadata:\n  net-address   from 10.0.0.7:5004  "
-                 "(on 5 / 5 buffers)"):
+                 "(in every buffer)"):
         check(text in out, f"--pad in a recording has {text!r}", out)
     code, out, _ = status(tool, path, "--pad", "src:src", "--at", "0.3")
     check("Flow: the pad was not watched while recording" in out,

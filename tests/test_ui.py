@@ -499,12 +499,13 @@ RECORDINGS = tempfile.mkdtemp(prefix="pm-ui-rec-")
 # wait: the program starts only once a page is connected; extra: more
 # tracer options.
 def start_server(serve, pipeline, *args, debug=None, port=0, wait=False,
-                 extra=""):
+                 extra="", env_extra=None):
     # In GST_TRACERS a backslash escapes: Windows paths use "/".
     folder = RECORDINGS.replace("\\", "/")
     options = f'port={port},recordings="{folder}"' + \
         (",wait=true" if wait else "") + (f",{extra}" if extra else "")
-    env = dict(os.environ, GST_TRACERS=f"pipeline-monitor({options})")
+    env = dict(os.environ, GST_TRACERS=f"pipeline-monitor({options})",
+               **(env_extra or {}))
     if debug:
         env["GST_DEBUG"] = debug
     proc = subprocess.Popen([serve, *args, pipeline], env=env,
@@ -1711,7 +1712,7 @@ def check_metadata(browser, serve):
                             f"!{tab('md-tc:src')}.hidden"), "no metadata tab"
         browser.eval(f"{tab('md-tc:src')}.click()")
         text = f"{card('md-tc:src')}.querySelector('.pin-meta').innerText"
-        assert browser.wait(f"/timecode\\s+on \\d+ \\/ \\d+ frames\\s+"
+        assert browser.wait(f"/timecode\\s+seen\\s+in every frame\\s+"
                             f"from\\s+GstVideoTimeCodeMeta\\s+"
                             f"value\\s+\\d\\d:\\d\\d:\\d\\d;\\d\\d\\s+"
                             f"fps\\s+29.97, drop-frame/.test({text})"), \
@@ -1732,6 +1733,64 @@ def check_metadata(browser, serve):
     finally:
         server.terminate()
         server.wait()
+
+
+# KLV that pipeline-monitor does not decode: "decoded: not available" with
+# the ⓘ link. With an add-on module that decodes it (the test module, from
+# PM_ADDONS_PATH): the decoded value, no ⓘ.
+def check_klv_decoding(browser, serve, addon):
+    folder = tempfile.mkdtemp(prefix="pm-klv-")
+    klv = os.path.join(folder, "telemetry.klv")
+    packet = bytes([0x06, 0x0e, 0x2b, 0x34, 0x02, 0x0b, 0x01, 0x01, 0x0e,
+                    0x01, 0x03, 0x01, 0x01, 0x00, 0x00, 0x00, 0x0e]) + b"x" * 14
+    with open(klv, "wb") as f:
+        f.write(packet * 3000)
+    pipeline = (f'filesrc location="{klv.replace(chr(92), "/")}" '
+                "blocksize=31 ! meta/x-klv,parsed=true ! "
+                "identity name=telemetry sleep-time=40000 ! fakesink")
+    card = "document.querySelector('.pin-card')"
+    rows = (f"[...{card}.querySelectorAll('.pin-meta dt')].map(d => "
+            "d.textContent + '=' + d.nextElementSibling.textContent)"
+            ".join('|')")
+    modules = os.path.join(folder, "addons")
+    os.mkdir(modules)
+    shutil.copy(addon, modules)
+
+    for decoder in (False, True):
+        server, url = start_server(
+            serve, pipeline,
+            env_extra={"PM_ADDONS_PATH": modules} if decoder else None)
+        try:
+            browser.call("Page.navigate", url=url)
+            assert browser.wait(f"!!{element_selector('telemetry')}",
+                                timeout=10)
+            if not browser.eval(f"!!{card}"):
+                pad = browser.eval(pad_id_expression("telemetry", "src"))
+                assert browser.click_until(f'#graph [data-port="p{pad}"]',
+                                           f"!!{card}"), "could not pin"
+            tab = (f"[...{card}.querySelectorAll('.pin-tabs button')]"
+                   ".find(b => b.textContent === 'metadata')")
+            assert browser.wait(f"!{tab}.hidden", timeout=10), "no tab"
+            browser.eval(f"{tab}.click()")
+            if decoder:
+                assert browser.wait(f"{rows}.includes('decoded=latitude "
+                                    "52.2297, longitude 21.0122 (test "
+                                    "decoder)')"), browser.eval(rows)
+                assert browser.eval(f"!{card}.querySelector('.pin-meta-more')")
+            else:
+                assert browser.wait(f"{rows}.includes('type=MISB ST 0601 UAS "
+                                    "Datalink') && "
+                                    f"{rows}.includes('decoded=not available')"),\
+                    browser.eval(rows)
+                more = f"{card}.querySelector('.pin-meta-more')"
+                assert browser.eval(f"{more}?.href") == \
+                    "https://imaginarybit.com/"
+                assert "Get in touch" in browser.eval(f"{more}.dataset.tip")
+        finally:
+            server.terminate()
+            server.wait()
+    browser.eval(f"{card}.querySelector('.pin-close').click()")
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 # Negotiation fails when the source starts: the finding compares what each
@@ -3797,7 +3856,12 @@ def check_recorded_media(browser, good):
                                 "seen_ago": 3000000000,
                                 "fields": {"timecode": "10:00:01:00",
                                            "rate": "25",
-                                           "drop_frame": "no"}}]}]},
+                                           "drop_frame": "no"}},
+                               {"kind": "sei-unregistered", "count": 1,
+                                "recent": 0, "recent_of": 25,
+                                "seen_ago": 3000000000,
+                                "fields": {"uuid": "dc45e9bd", "bytes": "400",
+                                           "text": "x264 " + "opt=1 " * 66}}]}]},
         {"type": "end", "protocol": 1, "time": at + 1000000,
          "reason": "stopped"}], "recorded-media.jsonl")
     card = "document.querySelector('.pin-card')"
@@ -3813,11 +3877,24 @@ def check_recorded_media(browser, good):
     assert browser.wait(f"!{tab}.hidden"), "no metadata tab"
     browser.eval(f"{tab}.click()")
     text = f"{card}.querySelector('.pin-meta').innerText"
-    assert browser.wait(f"/timecode\\s+last 3.0 s ago\\s+value\\s+10:00:01:00"
-                        f"\\s+fps\\s+25/.test({text})"), browser.eval(text)
+    assert browser.wait(f"/timecode\\s+seen\\s+last 3.0 s ago, in 25 \\w+\\s+"
+                        f"value\\s+10:00:01:00\\s+fps\\s+25/.test({text})"), \
+        browser.eval(text)
     # Paused: the age stays.
     time.sleep(1.2)
     assert "last 3.0 s ago" in browser.eval(text)
+    # A long value: one line; opened whole, closed with "less".
+    long_value = f"{card}.querySelector('.pin-meta dd.long')"
+    assert browser.eval(f"!!{long_value}"), "no long value"
+    # (The log panel is docked over the card here: no real click.)
+    browser.eval(f"{long_value}.dispatchEvent(new PointerEvent('pointerdown', "
+                 "{button: 0, bubbles: true}))")
+    assert browser.wait(f"{long_value}.classList.contains('open') && "
+                        f"{long_value}.querySelector('.pin-meta-value')"
+                        ".textContent.length === 401"), "did not open whole"
+    browser.eval(f"[...{long_value}.querySelectorAll('button')]"
+                 ".find(b => b.textContent === 'less').click()")
+    assert browser.wait(f"!{long_value}.classList.contains('open')")
     assert not browser.errors, f"errors in the page: {browser.errors}"
     browser.click("#viewing-close")
     os.remove(file)
@@ -5179,6 +5256,9 @@ def main():
     # The pipeline-monitor command, if given: "--tool PATH".
     tool = sys.argv[sys.argv.index("--tool") + 1] \
         if "--tool" in sys.argv else None
+    # The KLV-decoding test module, if given: "--klv-addon PATH".
+    klv_addon = sys.argv[sys.argv.index("--klv-addon") + 1] \
+        if "--klv-addon" in sys.argv else None
     chrome = find_chrome()
     if chrome is None:
         print("Chrome not found, skipping")
@@ -5222,6 +5302,8 @@ def main():
             check_audio_meters(browser, serve)
             check_pictures(browser, serve)
             check_metadata(browser, serve)
+            if klv_addon:
+                check_klv_decoding(browser, serve, klv_addon)
             check_warn_often(browser, serve)
     finally:
         if browser:

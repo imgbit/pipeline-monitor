@@ -2205,23 +2205,32 @@ print_metadata (JsonNode * metadata)
 
       g_string_append_printf (line, "%s%s%s%s", k == keys ? "" : ", ",
           named ? (const gchar *) k->data : "", named ? " " : "",
-          JSON_NODE_HOLDS_NULL (v) ? "none" : json_node_get_string (v));
+          !JSON_NODE_HOLDS_NULL (v) ? json_node_get_string (v) :
+          g_str_equal (k->data, "decoded") ? "not available" : "none");
     }
     g_list_free (keys);
     if (ago > 1.5e9 || inum (item, "recent") == 0) {
       gchar *t = span_text (ago);
 
-      g_string_append_printf (line, "  (%s %s ago)", inum (item,
-              "count") == 1 ? "once," : "last", t);
+      if (stream)
+        g_string_append_printf (line, "  (none for %s)", t);
+      else if (inum (item, "count") == 1)
+        g_string_append_printf (line, "  (once, %s ago)", t);
+      else
+        g_string_append_printf (line, "  (last %s ago, in %" G_GINT64_FORMAT
+            " buffers)", t, inum (item, "count"));
       g_free (t);
     } else if (stream) {
       if (per_second)
-        g_string_append_printf (line, "  (%.*s / s)",
+        g_string_append_printf (line, "  (%.*s a second)",
             (gint) strlen (per_second) - 2, per_second);
       else
-        g_string_append (line, "  (now)");
+        g_string_append_printf (line, "  (%" G_GINT64_FORMAT " so far)",
+            inum (item, "count"));
+    } else if (inum (item, "recent") == inum (item, "recent_of")) {
+      g_string_append (line, "  (in every buffer)");
     } else {
-      g_string_append_printf (line, "  (on %" G_GINT64_FORMAT " / %"
+      g_string_append_printf (line, "  (in %" G_GINT64_FORMAT " of the last %"
           G_GINT64_FORMAT " buffers)", inum (item, "recent"), inum (item,
               "recent_of"));
     }

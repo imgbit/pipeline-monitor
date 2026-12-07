@@ -79,7 +79,7 @@ static const gchar *expected_all =
     "\"rate\":\"30000/1001\",\"drop_frame\":\"yes\"}},"
     "{\"kind\":\"captions\",\"source\":\"GstVideoCaptionMeta\",\"count\":1,\"recent\":1,\"recent_of\":2,"
     "\"seen_ago\":900000000,\"fields\":{\"type\":\"CEA-708 (cc_data)\","
-    "\"bytes\":\"4\"}},"
+    "\"bytes\":\"4\",\"data\":\"fc 94 2c 00\",\"decoded\":null}},"
     "{\"kind\":\"afd\",\"source\":\"GstVideoAFDMeta\",\"count\":1,\"recent\":1,\"recent_of\":2,"
     "\"seen_ago\":900000000,\"fields\":{\"value\":\"2\",\"meaning\":"
     "\"16:9 box, top\",\"spec\":\"ATSC A/53\",\"field\":\"0\"}},"
@@ -139,11 +139,86 @@ test_stays (void)
   g_assert_cmpstr (json, ==, "\"items\":[{\"kind\":\"sei-unregistered\",\"source\":\"GstVideoSEIUserDataUnregisteredMeta\","
       "\"count\":1,\"recent\":0,\"recent_of\":2,\"seen_ago\":900000000,"
       "\"fields\":{\"uuid\":\"dc45e9bd-e6d9-48b7-962c-d820d923eeef\","
-      "\"bytes\":\"2\"}}],");
+      "\"bytes\":\"2\",\"data\":\"01 02\",\"decoded\":null}}],");
   g_free (json);
   gst_buffer_unref (first);
   gst_buffer_unref (plain);
   p->stop (state);
+}
+
+/* A long value: whole when it changes, then short ("…") but whole again
+ * every 8th take. */
+static void
+test_long_value (void)
+{
+  const PmPadProvider *p = pm_metadata_provider ();
+  gpointer state = p->start (NULL, NULL);
+  GstBuffer *b = gst_buffer_new ();
+  GString *text = g_string_new (NULL);
+  guint i;
+
+  while (text->len < 2000)
+    g_string_append (text, "options: bitrate=4000 keyint=60 ");
+  gst_buffer_add_video_sei_user_data_unregistered_meta (b,
+      (guint8 *) x264_uuid, (guint8 *) text->str, text->len);
+  for (i = 1; i <= 9; i++) {
+    PmMetaItems *items;
+    const gchar *v;
+
+    p->buffer (state, b, i * GST_SECOND, TRUE);
+    items = p->take (state, i * GST_SECOND);
+    v = items->items[0].fields[2].value;
+    if (i == 1 || i == 9)
+      g_assert_cmpuint (strlen (v), ==, text->len);
+    else
+      g_assert_true (strlen (v) < 210 && g_str_has_suffix (v, "…"));
+    pm_meta_items_free (items);
+  }
+  gst_buffer_unref (b);
+  g_string_free (text, TRUE);
+  p->stop (state);
+}
+
+/* Captions that are only padding say so; any content: not decoded. */
+static void
+test_caption_padding (void)
+{
+  static const guint8 padding608[] = { 0x80, 0x80, 0x80, 0x80 };
+  static const guint8 padding708[] = { 0xfc, 0x80, 0x80, 0xf9, 0x00, 0x00 };
+  static const guint8 content708[] = { 0xfc, 0x94, 0x2c, 0xf9, 0x00, 0x00 };
+  struct
+  {
+    GstVideoCaptionType type;
+    const guint8 *data;
+    gsize size;
+    const gchar *decoded;
+  } cases[] = {
+    {GST_VIDEO_CAPTION_TYPE_CEA608_RAW, padding608, 4,
+        "padding only since pinned"},
+    {GST_VIDEO_CAPTION_TYPE_CEA708_RAW, padding708, 6,
+        "padding only since pinned"},
+    {GST_VIDEO_CAPTION_TYPE_CEA708_RAW, content708, 6, NULL},
+  };
+  const PmPadProvider *p = pm_metadata_provider ();
+  guint i;
+
+  for (i = 0; i < G_N_ELEMENTS (cases); i++) {
+    gpointer state = p->start (NULL, NULL);
+    GstBuffer *b = gst_buffer_new ();
+    PmMetaItems *items;
+
+    gst_buffer_add_video_caption_meta (b, cases[i].type, cases[i].data,
+        cases[i].size);
+    p->buffer (state, b, 0, TRUE);
+    items = p->take (state, GST_SECOND);
+    g_assert_cmpstr (items->items[0].fields[3].key, ==, "decoded");
+    g_assert_cmpint (items->items[0].fields[3].state, ==,
+        cases[i].decoded ? PM_PRESENT : PM_ABSENT);
+    g_assert_cmpstr (items->items[0].fields[3].value, ==, cases[i].decoded);
+    pm_meta_items_free (items);
+    gst_buffer_unref (b);
+    p->stop (state);
+  }
 }
 
 /* A pad without metadata: nothing at all. */
@@ -207,8 +282,9 @@ test_streams (void)
   g_assert_cmpstr (json, ==, "\"items\":[{\"kind\":\"klv\",\"source\":\"stream meta/x-klv\",\"count\":2,"
       "\"recent\":2,\"recent_of\":2,\"seen_ago\":40000000,\"fields\":{"
       "\"format\":\"KLV\",\"rate\":\"25.0/s\",\"bytes\":\"31\","
-      "\"start\":\"06 0e 2b 34 02 0b 01 01 0e 01 03 01 01 10 10 10 …\","
-      "\"key\":\"SMPTE label, not a known one\"}}],");
+      "\"start\":\"06 0e 2b 34 02 0b 01 01 0e 01 03 01 01 10 10 10"
+      " 81 91 20 61 6e 64 20 74 68 65 20 72 65 73 74\","
+      "\"key\":\"SMPTE label, not a known one\",\"decoded\":null}}],");
   g_free (json);
   /* MISB ST 0601's key, named. */
   {
@@ -252,6 +328,8 @@ main (int argc, char **argv)
   g_test_add_func ("/meta/kinds", test_kinds);
   g_test_add_func ("/meta/stays", test_stays);
   g_test_add_func ("/meta/none", test_none);
+  g_test_add_func ("/meta/long-value", test_long_value);
+  g_test_add_func ("/meta/caption-padding", test_caption_padding);
   g_test_add_func ("/meta/streams", test_streams);
   return g_test_run ();
 }

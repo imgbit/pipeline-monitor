@@ -256,6 +256,76 @@ test_collecting (void)
   gst_buffer_unref (b);
 }
 
+/* A KLV packet with MISB ST 0601's key through the metadata provider in
+ * use: its "klv" item, or NULL. */
+static PmMetaItems *
+klv_items (void)
+{
+  static const guint8 packet[20] = { 0x06, 0x0e, 0x2b, 0x34, 0x02, 0x0b,
+    0x01, 0x01, 0x0e, 0x01, 0x03, 0x01, 0x01, 0x00, 0x00, 0x00, 0x02, 0x41,
+    0x42, 0x43
+  };
+  const PmPadProvider *p = pm_addons_pad_provider ("metadata");
+  GstCaps *caps = gst_caps_from_string ("meta/x-klv, parsed=(boolean)true");
+  GstBuffer *b = gst_buffer_new_memdup (packet, sizeof (packet));
+  gpointer state = p->start (caps, NULL);
+  PmMetaItems *items;
+
+  p->buffer (state, b, 0, TRUE);
+  items = p->take (state, GST_SECOND);
+  p->stop (state);
+  gst_buffer_unref (b);
+  gst_caps_unref (caps);
+  return items;
+}
+
+static const PmMetaField *
+field_of (PmMetaItems * items, const gchar * kind, const gchar * key)
+{
+  guint i, f;
+
+  for (i = 0; items && i < items->n_items; i++)
+    for (f = 0; f < items->items[i].n_fields; f++)
+      if (g_strcmp0 (items->items[i].kind, kind) == 0 &&
+          g_strcmp0 (items->items[i].fields[f].key, key) == 0)
+        return &items->items[i].fields[f];
+  return NULL;
+}
+
+/* Built in, KLV is not decoded ("not available ⓘ" on the page); a module
+ * that decodes it replaces the built-in stream provider and fills it. */
+static void
+test_klv_decoding (void)
+{
+  const gchar *modules[] = { ADDON_K, NULL };
+  PmMetaItems *items;
+  const PmMetaField *decoded;
+  gchar *json;
+
+  pm_addons_reset_for_tests (NULL, NULL);
+  items = klv_items ();
+  decoded = field_of (items, "klv", "decoded");
+  g_assert_nonnull (decoded);
+  g_assert_cmpint (decoded->state, ==, PM_ABSENT);
+  g_assert_null (decoded->value);
+  g_assert_cmpstr (field_of (items, "klv", "key")->value, ==,
+      "MISB ST 0601 UAS Datalink");
+  pm_meta_items_free (items);
+
+  load (modules, NULL);
+  items = klv_items ();
+  decoded = field_of (items, "klv", "decoded");
+  g_assert_nonnull (decoded);
+  g_assert_cmpint (decoded->state, ==, PM_PRESENT);
+  g_assert_cmpstr (decoded->value, ==, "latitude 52.2297, longitude 21.0122 "
+      "(test decoder)");
+  pm_meta_items_free (items);
+  json = pm_addons_json ();
+  g_assert_nonnull (strstr (json, "\"provider\":\"klv-decoder\""));
+  g_assert_null (strstr (json, "\"provider\":\"metadata-stream\""));
+  g_free (json);
+}
+
 static void
 test_refused (void)
 {
@@ -298,6 +368,7 @@ main (int argc, char **argv)
   g_test_add_func ("/addons/version", test_version);
   g_test_add_func ("/addons/two", test_two);
   g_test_add_func ("/addons/collecting", test_collecting);
+  g_test_add_func ("/addons/klv-decoding", test_klv_decoding);
   g_test_add_func ("/addons/refused", test_refused);
   g_test_add_func ("/addons/none", test_none);
   return g_test_run ();

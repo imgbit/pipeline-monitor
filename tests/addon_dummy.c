@@ -160,8 +160,64 @@ static const PmPadProvider meta G_GNUC_UNUSED = {
   .take = meta_take,
 };
 
+/* Variant k: a KLV decoder, replacing the built-in stream provider (as a
+ * paid decoder would): KLV packets with "decoded" filled. */
+static gpointer
+klv_start (GstCaps * caps, gchar ** reason)
+{
+  const GstStructure *s = caps ? gst_caps_get_structure (caps, 0) : NULL;
+
+  return s && gst_structure_has_name (s, "meta/x-klv") ? g_new0 (State,
+      1) : NULL;
+}
+
+static gpointer
+klv_take (gpointer state, GstClockTime now)
+{
+  State *s = state;
+  PmMetaItems *items;
+  PmMetaItem *item;
+
+  if (s->buffers == 0)
+    return NULL;
+  items = g_malloc0 (sizeof (PmMetaItems) + sizeof (PmMetaItem));
+  items->n_items = 1;
+  item = &items->items[0];
+  item->kind = g_strdup ("klv");
+  item->source = g_strdup ("stream meta/x-klv");
+  item->count = s->buffers;
+  item->recent = item->recent_of = s->buffers;
+  item->last_seen = now;
+  item->n_fields = 2;
+  item->fields = g_new0 (PmMetaField, 2);
+  item->fields[0].key = g_strdup ("type");
+  item->fields[0].state = PM_PRESENT;
+  item->fields[0].value = g_strdup ("MISB ST 0601 UAS Datalink");
+  item->fields[1].key = g_strdup ("decoded");
+  item->fields[1].state = PM_PRESENT;
+  item->fields[1].value = g_strdup ("latitude 52.2297, longitude 21.0122 "
+      "(test decoder)");
+  s->buffers = 0;
+  return items;
+}
+
+static const PmPadProvider klv G_GNUC_UNUSED = {
+  .size = sizeof (PmPadProvider),
+  .name = "klv-decoder",
+  .version = PM_VERSION (1, 0, 0),
+  .domain = "metadata",
+  .replaces = "metadata-stream",
+  .start = klv_start,
+  .stop = stop,
+  .buffer = buffer,
+  .describe = meta_describe,
+  .take = klv_take,
+};
+
 #if VARIANT == 'm'
 static const PmPadProvider *const pads[] = { &meta, NULL };
+#elif VARIANT == 'k'
+static const PmPadProvider *const pads[] = { &klv, NULL };
 #else
 static const PmPadProvider *const pads[] = { &pad, NULL };
 #endif

@@ -96,11 +96,6 @@ test('options', test_options,
 
 python = find_program('python3', required : false)
 if python.found()
-  test('ui', python,
-    args : [files('test_ui.py'), serve, '--tool', pipeline_monitor_tool],
-    env : test_env,
-    depends : [gstpipelinemonitor, serve, pipeline_monitor_tool],
-    timeout : 240)
   test('status', python,
     args : [files('test_status.py'), serve, pipeline_monitor_tool],
     env : test_env,
@@ -147,7 +142,7 @@ test('fuzz-recording', fuzz_recording,
 addon_inc = include_directories('../src/addon')
 addon_modules = []
 addon_args = []
-foreach v : ['a', 'b', 'c', 'o', 'x', 'm']
+foreach v : ['a', 'b', 'c', 'o', 'x', 'm', 'k']
   m = shared_module('addon_' + v, 'addon_dummy.c',
     c_args : ['-DVARIANT=\'@0@\''.format(v), '-DVARIANT_NAME="@0@"'.format(v)],
     include_directories : addon_inc,
@@ -156,6 +151,9 @@ foreach v : ['a', 'b', 'c', 'o', 'x', 'm']
     gnu_symbol_visibility : 'hidden')
   addon_modules += m
   addon_args += '-DADDON_@0@="@1@"'.format(v.to_upper(), m.full_path().replace('\\', '/'))
+  if v == 'k'
+    addon_klv = m
+  endif
 endforeach
 m = shared_module('addon_none', 'addon_none.c', name_prefix : '')
 addon_modules += m
@@ -180,3 +178,13 @@ test_meta = executable('test_meta',
   dependencies : [gst_dep, gst_video_dep, gst_net_dep, dependency('gio-2.0'), m_dep])
 
 test('meta', test_meta, timeout : 60)
+
+# The page, in Chrome; with the KLV-decoding test module for one check.
+if python.found()
+  test('ui', python,
+    args : [files('test_ui.py'), serve, '--tool', pipeline_monitor_tool,
+      '--klv-addon', addon_klv.full_path()],
+    env : test_env,
+    depends : [gstpipelinemonitor, serve, pipeline_monitor_tool, addon_klv],
+    timeout : 240)
+endif

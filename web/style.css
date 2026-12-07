@@ -601,7 +601,12 @@ main {
 .pin-card.events-on > :not(.pin-head):not(.pin-tabs):not(.pin-events):not(.pin-meta) { display: none !important; }
 .pin-meta-fields { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; margin: 1px 0 0; padding-left: 16px; user-select: text; }
 .pin-meta-fields dt { color: var(--muted); white-space: nowrap; }
-.pin-meta-fields dd { margin: 0; overflow-wrap: anywhere; }
+.pin-meta-fields dd { margin: 0; overflow-wrap: anywhere; min-width: 0; }
+.pin-meta-fields dd.long { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pin-meta-fields dd.long.open { cursor: auto; white-space: pre-wrap; overflow: visible; }
+.pin-meta-fields dd.long.open .pin-meta-value { display: block; max-height: 320px; overflow-y: auto; user-select: text; }
+.pin-meta-button { font-size: 11px; padding: 0 6px; margin: 2px 4px 0 0; }
+.pin-meta-note { color: var(--muted); font-size: 11px; }
 .pin-meta-more { color: var(--accent); text-decoration: none; }
 .pin-meta-line { display: flex; gap: 6px; align-items: baseline; user-select: text; }
 .pin-meta-line .pin-entry-count { white-space: nowrap; }
