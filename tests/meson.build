@@ -75,7 +75,7 @@ test_server = executable('test_server',
   '../src/server/pmrecorder.c', '../src/server/pmflight.c',
   '../src/server/pmserver.c',
   ui_resources,
-  c_args : ['-DGST_USE_UNSTABLE_API',
+  c_args : core_args + ['-DGST_USE_UNSTABLE_API',
     '-DVERSION="@0@"'.format(meson.project_version())],
   include_directories : include_directories('../src/core', '../src/server'),
   dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep, soup_dep, json_glib_dep, gmodule_dep, gst_net_dep, gst_sdp_dep])

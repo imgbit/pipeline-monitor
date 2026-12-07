@@ -6715,7 +6715,13 @@ test_webrtc_problems (void)
   }
 
   loss = element_finding ("webrtc-loss", "wr-send");
+  /* The far end reports every few seconds; under a sanitizer far fewer
+   * packets go through in that time. */
+#ifdef PM_SANITIZED
+  expect_finding (loss, 90, &node);
+#else
   expect_finding (loss, 30, &node);
+#endif
   g_assert_nonnull (strstr (json_object_get_string_member
           (json_node_get_object (node), "text"), "the far end lost"));
   json_node_unref (node);
