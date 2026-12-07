@@ -36,6 +36,18 @@
   O (PmRtpStats, late), O (PmRtpStats, duplicates), O (PmRtpStats, jitter), \
   O (PmRtpStats, rtx_requests), O (PmRtpStats, rtx_success), \
   O (PmRtpStats, rtx_rtt), \
+  S (PmWebRtcStream), O (PmWebRtcStream, send), O (PmWebRtcStream, media), \
+  O (PmWebRtcStream, codec), O (PmWebRtcStream, packets), \
+  O (PmWebRtcStream, bytes), O (PmWebRtcStream, lost), \
+  O (PmWebRtcStream, discarded), O (PmWebRtcStream, duplicated), \
+  O (PmWebRtcStream, nack), O (PmWebRtcStream, pli), O (PmWebRtcStream, fir), \
+  O (PmWebRtcStream, bitrate), O (PmWebRtcStream, fraction_lost), \
+  O (PmWebRtcStream, jitter_ms), O (PmWebRtcStream, rtt_ms), \
+  S (PmWebRtcStats), O (PmWebRtcStats, connection), O (PmWebRtcStats, ice), \
+  O (PmWebRtcStats, dtls), O (PmWebRtcStats, local), \
+  O (PmWebRtcStats, remote), O (PmWebRtcStats, protocol), \
+  O (PmWebRtcStats, rtt_ms), O (PmWebRtcStats, n_streams), \
+  O (PmWebRtcStats, streams), \
   S (PmState), \
   S (PmMetaField), O (PmMetaField, key), O (PmMetaField, state), \
   O (PmMetaField, value), \

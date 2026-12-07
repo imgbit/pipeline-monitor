@@ -18,6 +18,7 @@ typedef enum
   PM_TRANSPORT_SRT_RECEIVE,
   PM_TRANSPORT_SRT_SEND,
   PM_TRANSPORT_RTP,
+  PM_TRANSPORT_WEBRTC,
 } PmTransportKind;
 
 PmTransportKind pm_transport_kind (GstElement * element);
@@ -30,6 +31,12 @@ typedef struct
   PmTransportKind kind;
   guint64 dropped, lost, late;
   gint64 latency_ms;
+  /* WebRTC: the connection or ICE failed (ice_failed: ICE did), it is
+   * disconnected; the highest loss the far end reports for a sent stream
+   * (0..1, -1 none yet); keyframe requests (PLI and FIR) so far. */
+  gboolean failed, ice_failed, disconnected;
+  gdouble send_loss;
+  guint64 keyframes;
 } PmTransportTotals;
 
 gboolean pm_transport_totals (GstElement * element, PmTransportTotals * t);
@@ -43,6 +50,9 @@ PmRtpStats *pm_rtp_stats_from (const GstStructure * stats);
 
 const PmElementProvider *pm_srt_provider (void);
 const PmElementProvider *pm_rtp_provider (void);
+const PmElementProvider *pm_webrtc_provider (void);
+PmWebRtcStats *pm_webrtc_stats_from (const GstStructure * stats,
+    const gchar * connection, const gchar * ice);
 
 G_END_DECLS
 

@@ -1099,6 +1099,57 @@ links_total (JsonObject * t, const gchar * key)
   return sum;
 }
 
+/* A webrtcbin (since 0.17): state, route, a line per stream. */
+static void
+print_webrtc (JsonObject * t)
+{
+  JsonObject *route = child_obj (t, "route");
+  JsonArray *streams = arr (t, "streams");
+  guint i;
+
+  g_print ("WebRTC: %s · ICE %s · DTLS %s\n", str (t, "connection") ?
+      str (t, "connection") : "?", str (t, "ice") ? str (t, "ice") : "?",
+      str (t, "dtls") ? str (t, "dtls") : "?");
+  if (route && str (route, "local"))
+    g_print ("  route %s <-> %s, %s\n", str (route, "local"),
+        str (route, "remote") ? str (route, "remote") : "?",
+        str (route, "protocol") ? str (route, "protocol") : "?");
+  if (has_number (t, "rtt_ms"))
+    g_print ("  round trip %.1f ms\n", num (t, "rtt_ms"));
+  for (i = 0; streams && i < json_array_get_length (streams); i++) {
+    JsonObject *st = json_array_get_object_element (streams, i);
+    gboolean send = g_strcmp0 (str (st, "direction"), "send") == 0;
+    GString *line = g_string_new (NULL);
+
+    g_string_append_printf (line, "  %s %s: %s", str (st, "media"),
+        send ? "sent" : "received", str (st, "codec") ? str (st, "codec") :
+        "?");
+    if (has_number (st, "packets"))
+      g_string_append_printf (line, " · %" G_GINT64_FORMAT " packets",
+          inum (st, "packets"));
+    if (has_number (st, "bitrate"))
+      g_string_append_printf (line, " · %" G_GINT64_FORMAT " kbit/s",
+          inum (st, "bitrate") / 1000);
+    if (send && has_number (st, "fraction_lost"))
+      g_string_append_printf (line, " · lost %.1f %%",
+          num (st, "fraction_lost") * 100);
+    else if (!send && has_number (st, "lost"))
+      g_string_append_printf (line, " · lost %" G_GINT64_FORMAT,
+          inum (st, "lost"));
+    if (has_number (st, "jitter_ms"))
+      g_string_append_printf (line, " · jitter %.1f ms",
+          num (st, "jitter_ms"));
+    if (inum (st, "nack") > 0)
+      g_string_append_printf (line, " · NACK %" G_GINT64_FORMAT,
+          inum (st, "nack"));
+    if (inum (st, "pli") + inum (st, "fir") > 0)
+      g_string_append_printf (line, " · keyframe requests %" G_GINT64_FORMAT,
+          inum (st, "pli") + inum (st, "fir"));
+    g_print ("%s\n", line->str);
+    g_string_free (line, TRUE);
+  }
+}
+
 /* An SRT element's or a jitter buffer's own counts (since 0.15). */
 static void
 print_transport (Status * s, gint64 id)
@@ -1116,7 +1167,9 @@ print_transport (Status * s, gint64 id)
       g_free (during);
       continue;
     }
-    if (g_strcmp0 (str (t, "kind"), "rtp") == 0) {
+    if (g_strcmp0 (str (t, "kind"), "webrtc") == 0) {
+      print_webrtc (t);
+    } else if (g_strcmp0 (str (t, "kind"), "rtp") == 0) {
       gchar *jitter = span_text (num (t, "jitter"));
 
       g_print ("RTP: pushed %" G_GINT64_FORMAT " · lost %" G_GINT64_FORMAT

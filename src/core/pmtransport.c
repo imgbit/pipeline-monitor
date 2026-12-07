@@ -173,6 +173,308 @@ rtp_read (GstElement * element)
   return r;
 }
 
+/* WebRTC: webrtcbin answers "get-stats" on its own thread. Each read asks
+ * again and uses the last answer (at most one update old): waiting could
+ * hold the server. The answer is kept in a box shared with the request,
+ * so one that comes after the element is gone touches nothing freed. */
+typedef struct
+{
+  GMutex lock;
+  GstStructure *last;
+  gboolean pending;
+} WebRtcAsk;
+
+static void
+ask_clear (gpointer data)
+{
+  WebRtcAsk *a = data;
+
+  g_clear_pointer (&a->last, gst_structure_free);
+  g_mutex_clear (&a->lock);
+}
+
+static void
+ask_unref (gpointer data)
+{
+  g_atomic_rc_box_release_full (data, ask_clear);
+}
+
+static void
+stats_came (GstPromise * promise, gpointer data)
+{
+  WebRtcAsk *a = data;
+  const GstStructure *reply =
+      gst_promise_wait (promise) == GST_PROMISE_RESULT_REPLIED ?
+      gst_promise_get_reply (promise) : NULL;
+
+  g_mutex_lock (&a->lock);
+  if (reply) {
+    g_clear_pointer (&a->last, gst_structure_free);
+    a->last = gst_structure_copy (reply);
+  }
+  a->pending = FALSE;
+  g_mutex_unlock (&a->lock);
+  gst_promise_unref (promise);
+}
+
+/* The last answer (a copy), or NULL; asks for the next. */
+static GstStructure *
+webrtc_ask (GstElement * element)
+{
+  static GMutex create;
+  static GQuark quark;
+  WebRtcAsk *a;
+  GstStructure *last;
+  gboolean ask;
+
+  g_mutex_lock (&create);
+  if (quark == 0)
+    quark = g_quark_from_static_string ("pm-webrtc-ask");
+  a = g_object_get_qdata (G_OBJECT (element), quark);
+  if (a == NULL) {
+    a = g_atomic_rc_box_new0 (WebRtcAsk);
+    g_mutex_init (&a->lock);
+    g_object_set_qdata_full (G_OBJECT (element), quark, a, ask_unref);
+  }
+  g_mutex_lock (&a->lock);
+  g_mutex_unlock (&create);
+  last = a->last ? gst_structure_copy (a->last) : NULL;
+  ask = !a->pending;
+  a->pending = TRUE;
+  g_mutex_unlock (&a->lock);
+  if (ask)
+    g_signal_emit_by_name (element, "get-stats", NULL,
+        gst_promise_new_with_change_func (stats_came,
+            g_atomic_rc_box_acquire (a), ask_unref));
+  return last;
+}
+
+/* An enum as its nick ("connected"), "" if not one. */
+static void
+nick_to (gchar * out, gsize size, const GValue * v)
+{
+  GEnumValue *e = NULL;
+
+  out[0] = 0;
+  if (v && G_VALUE_HOLDS_ENUM (v)) {
+    GEnumClass *c = g_type_class_ref (G_VALUE_TYPE (v));
+
+    e = g_enum_get_value (c, g_value_get_enum (v));
+    if (e)
+      g_strlcpy (out, e->value_nick, size);
+    g_type_class_unref (c);
+  }
+}
+
+static void
+property_nick (GstElement * element, const gchar * name, gchar * out,
+    gsize size)
+{
+  GParamSpec *spec = g_object_class_find_property (G_OBJECT_GET_CLASS
+      (element), name);
+  GValue v = G_VALUE_INIT;
+
+  out[0] = 0;
+  if (spec == NULL)
+    return;
+  g_value_init (&v, spec->value_type);
+  g_object_get_property (G_OBJECT (element), name, &v);
+  nick_to (out, size, &v);
+  g_value_unset (&v);
+}
+
+static gboolean
+index_entry (GQuark field, const GValue * v, gpointer data)
+{
+  if (GST_VALUE_HOLDS_STRUCTURE (v)) {
+    const GstStructure *s = gst_value_get_structure (v);
+    const gchar *id = gst_structure_get_string (s, "id");
+
+    if (id)
+      g_hash_table_insert (data, (gpointer) id, (gpointer) s);
+  }
+  return TRUE;
+}
+
+/* "outbound-rtp": webrtcbin gives an enum (GstWebRTCStatsType); text works
+ * too (the tests). */
+static const gchar *
+entry_type (const GstStructure * s, gchar * out, gsize size)
+{
+  const GValue *v = gst_structure_get_value (s, "type");
+
+  if (v && G_VALUE_HOLDS_STRING (v))
+    g_strlcpy (out, g_value_get_string (v), size);
+  else
+    nick_to (out, size, v);
+  return out;
+}
+
+/* A nested structure's count ("gst-rtpsource-stats" bitrate). */
+static gint64
+nested_count (const GstStructure * s, const gchar * name, const gchar * key)
+{
+  const GValue *v = gst_structure_get_value (s, name);
+
+  return v && GST_VALUE_HOLDS_STRUCTURE (v) ?
+      count (gst_value_get_structure (v), key) : -1;
+}
+
+/* "video/VP8" as "VP8". */
+static void
+codec_of (GHashTable * by_id, const GstStructure * s, gchar * out, gsize size)
+{
+  const GstStructure *c = g_hash_table_lookup (by_id,
+      gst_structure_get_string (s, "codec-id") ?
+      gst_structure_get_string (s, "codec-id") : "");
+  const gchar *mime = c ? gst_structure_get_string (c, "mime-type") : NULL;
+
+  g_strlcpy (out, mime ? (strchr (mime, '/') ? strchr (mime, '/') + 1 : mime)
+      : "", size);
+}
+
+/* The domain's values from a "get-stats" answer and the element's states
+ * (for the tests too). */
+PmWebRtcStats *
+pm_webrtc_stats_from (const GstStructure * stats, const gchar * connection,
+    const gchar * ice)
+{
+  GHashTable *by_id = g_hash_table_new (g_str_hash, g_str_equal);
+  GHashTableIter iter;
+  gpointer value;
+  GArray *streams = g_array_new (FALSE, TRUE, sizeof (PmWebRtcStream));
+  PmWebRtcStats *w;
+  gchar type[32];
+
+  /* A sent stream's report from the far end, by the stream's id: the
+   * report names its stream ("local-id"); the stream does not always name
+   * its report. */
+  GHashTable *reports = g_hash_table_new (g_str_hash, g_str_equal);
+
+  gst_structure_foreach (stats, index_entry, by_id);
+  g_hash_table_iter_init (&iter, by_id);
+  while (g_hash_table_iter_next (&iter, NULL, &value)) {
+    const gchar *local = gst_structure_get_string (value, "local-id");
+
+    if (local && g_str_equal (entry_type (value, type, sizeof (type)),
+            "remote-inbound-rtp"))
+      g_hash_table_insert (reports, (gpointer) local, value);
+  }
+  w = g_malloc0 (sizeof (PmWebRtcStats));
+  g_strlcpy (w->connection, connection ? connection : "",
+      sizeof (w->connection));
+  g_strlcpy (w->ice, ice ? ice : "", sizeof (w->ice));
+  w->rtt_ms = -1;
+
+  g_hash_table_iter_init (&iter, by_id);
+  while (g_hash_table_iter_next (&iter, NULL, &value)) {
+    const GstStructure *s = value;
+    PmWebRtcStream t = { 0, };
+    gboolean send;
+
+    entry_type (s, type, sizeof (type));
+    if (g_str_equal (type, "transport")) {
+      const GstStructure *pair = g_hash_table_lookup (by_id,
+          gst_structure_get_string (s, "selected-candidate-pair-id") ?
+          gst_structure_get_string (s, "selected-candidate-pair-id") : "");
+      const GstStructure *local = pair ? g_hash_table_lookup (by_id,
+          gst_structure_get_string (pair, "local-candidate-id") ?
+          gst_structure_get_string (pair, "local-candidate-id") : "") : NULL;
+      const GstStructure *remote = pair ? g_hash_table_lookup (by_id,
+          gst_structure_get_string (pair, "remote-candidate-id") ?
+          gst_structure_get_string (pair, "remote-candidate-id") : "") : NULL;
+
+      nick_to (w->dtls, sizeof (w->dtls), gst_structure_get_value (s,
+              "dtls-state"));
+      if (local) {
+        g_strlcpy (w->local, gst_structure_get_string (local,
+                "candidate-type") ? gst_structure_get_string (local,
+                "candidate-type") : "", sizeof (w->local));
+        g_strlcpy (w->protocol, gst_structure_get_string (local,
+                "protocol") ? gst_structure_get_string (local, "protocol") :
+            "", sizeof (w->protocol));
+      }
+      if (remote)
+        g_strlcpy (w->remote, gst_structure_get_string (remote,
+                "candidate-type") ? gst_structure_get_string (remote,
+                "candidate-type") : "", sizeof (w->remote));
+      continue;
+    }
+    send = g_str_equal (type, "outbound-rtp");
+    if (!send && !g_str_equal (type, "inbound-rtp"))
+      continue;
+    t.send = send;
+    g_strlcpy (t.media, gst_structure_get_string (s, "kind") ?
+        gst_structure_get_string (s, "kind") : "", sizeof (t.media));
+    codec_of (by_id, s, t.codec, sizeof (t.codec));
+    t.packets = count (s, send ? "packets-sent" : "packets-received");
+    t.bytes = count (s, send ? "bytes-sent" : "bytes-received");
+    t.nack = count (s, "nack-count");
+    t.pli = count (s, "pli-count");
+    t.fir = count (s, "fir-count");
+    t.bitrate = nested_count (s, "gst-rtpsource-stats", "bitrate");
+    t.fraction_lost = -1;
+    t.rtt_ms = -1;
+    if (send) {
+      const GstStructure *r = g_hash_table_lookup (reports,
+          gst_structure_get_string (s, "id") ?
+          gst_structure_get_string (s, "id") : "");
+
+      t.lost = r ? count (r, "packets-lost") : -1;
+      t.fraction_lost = r ? real (r, "fraction-lost") : -1;
+      t.jitter_ms = r && real (r, "jitter") >= 0 ? real (r, "jitter") * 1000 :
+          -1;
+      t.rtt_ms = r && real (r, "round-trip-time") >= 0 ?
+          real (r, "round-trip-time") * 1000 : -1;
+      t.discarded = t.duplicated = -1;
+      if (t.rtt_ms > w->rtt_ms)
+        w->rtt_ms = t.rtt_ms;
+    } else {
+      t.lost = count (s, "packets-lost");
+      t.jitter_ms = real (s, "jitter") >= 0 ? real (s, "jitter") * 1000 : -1;
+      t.discarded = count (s, "packets-discarded");
+      t.duplicated = count (s, "packets-duplicated");
+    }
+    g_array_append_val (streams, t);
+  }
+  g_hash_table_unref (reports);
+  g_hash_table_unref (by_id);
+  w = g_realloc (w, sizeof (PmWebRtcStats) + streams->len *
+      sizeof (PmWebRtcStream));
+  w->n_streams = streams->len;
+  memcpy (w->streams, streams->data, streams->len * sizeof (PmWebRtcStream));
+  g_array_unref (streams);
+  return w;
+}
+
+static gboolean
+webrtc_matches (GstElement * element)
+{
+  return is_type (element, "GstWebRTCBin");
+}
+
+static gpointer
+webrtc_read (GstElement * element)
+{
+  GstStructure *stats = webrtc_ask (element);
+  gchar connection[16], ice[16];
+  PmWebRtcStats *w;
+
+  property_nick (element, "connection-state", connection,
+      sizeof (connection));
+  property_nick (element, "ice-connection-state", ice, sizeof (ice));
+  if (stats == NULL) {
+    w = g_malloc0 (sizeof (PmWebRtcStats));
+    g_strlcpy (w->connection, connection, sizeof (w->connection));
+    g_strlcpy (w->ice, ice, sizeof (w->ice));
+    w->rtt_ms = -1;
+    return w;
+  }
+  w = pm_webrtc_stats_from (stats, connection, ice);
+  gst_structure_free (stats);
+  return w;
+}
+
 /* Reached by functions, not globals: the tests load the plugin and also
  * build this file in, and a global would be defined twice. */
 const PmElementProvider *
@@ -185,6 +487,21 @@ pm_srt_provider (void)
     .domain = "srt",
     .matches = srt_matches,
     .read = srt_read,
+  };
+
+  return &provider;
+}
+
+const PmElementProvider *
+pm_webrtc_provider (void)
+{
+  static const PmElementProvider provider = {
+    .size = sizeof (PmElementProvider),
+    .name = "webrtc",
+    .version = PM_VERSION (1, 0, 0),
+    .domain = "webrtc",
+    .matches = webrtc_matches,
+    .read = webrtc_read,
   };
 
   return &provider;
@@ -226,6 +543,8 @@ pm_transport_kind (GstElement * element)
   if (p != NULL && g_strcmp0 (p->domain, "srt") == 0)
     return is_type (element, "GstSRTSrc") ? PM_TRANSPORT_SRT_RECEIVE :
         PM_TRANSPORT_SRT_SEND;
+  if (p != NULL && g_strcmp0 (p->domain, "webrtc") == 0)
+    return PM_TRANSPORT_WEBRTC;
   return p != NULL && g_strcmp0 (p->domain, "rtp") == 0 ? PM_TRANSPORT_RTP :
       PM_TRANSPORT_NONE;
 }
@@ -241,9 +560,24 @@ pm_transport_totals (GstElement * element, PmTransportTotals * t)
   memset (t, 0, sizeof (*t));
   t->kind = pm_transport_kind (element);
   t->latency_ms = -1;
+  t->send_loss = -1;
   if (p == NULL || !(values = p->read (element)))
     return FALSE;
-  if (g_strcmp0 (p->domain, "rtp") == 0) {
+  if (g_strcmp0 (p->domain, "webrtc") == 0) {
+    const PmWebRtcStats *w = values;
+
+    t->ice_failed = g_str_equal (w->ice, "failed");
+    t->failed = t->ice_failed || g_str_equal (w->connection, "failed");
+    t->disconnected = g_str_equal (w->connection, "disconnected") ||
+        g_str_equal (w->ice, "disconnected");
+    for (i = 0; i < w->n_streams; i++) {
+      const PmWebRtcStream *s = &w->streams[i];
+
+      if (s->send && s->fraction_lost > t->send_loss)
+        t->send_loss = s->fraction_lost;
+      t->keyframes += MAX (s->pli, 0) + MAX (s->fir, 0);
+    }
+  } else if (g_strcmp0 (p->domain, "rtp") == 0) {
     const PmRtpStats *r = values;
 
     t->lost = MAX (r->lost, 0);

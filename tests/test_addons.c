@@ -99,7 +99,9 @@ test_builtin (void)
       "null}],"
       "\"rtp\":{"
       "\"provider\":\"rtp\",\"version\":\"1.0.0\",\"module\":null},\"srt\":{"
-      "\"provider\":\"srt\",\"version\":\"1.0.0\",\"module\":null}}");
+      "\"provider\":\"srt\",\"version\":\"1.0.0\",\"module\":null},"
+      "\"webrtc\":{\"provider\":\"webrtc\",\"version\":\"1.0.0\","
+      "\"module\":null}}");
   g_free (json);
 }
 
@@ -151,8 +153,8 @@ test_replace (void)
   /* A module's element provider first, the built-in ones after. */
   e = pm_addons_element_provider (0);
   g_assert_cmpstr (e->name, ==, "rtp-fake");
-  g_assert_nonnull (pm_addons_element_provider (2));
-  g_assert_null (pm_addons_element_provider (3));
+  g_assert_nonnull (pm_addons_element_provider (3));
+  g_assert_null (pm_addons_element_provider (4));
   g_assert_cmpint (pm_transport_kind (sink), ==, PM_TRANSPORT_RTP);
   gst_object_unref (sink);
 

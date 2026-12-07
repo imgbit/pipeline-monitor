@@ -157,6 +157,38 @@ typedef struct
       rtx_rtt;
 } PmRtpStats;
 
+/* "webrtc": a webrtcbin's connection and its streams, as its "get-stats"
+ * reports them; -1 (or < 0) for what it does not give. Text in fixed
+ * fields ("" unknown). */
+typedef struct
+{
+  /* TRUE: sent (outbound-rtp, with the far end's reports); FALSE:
+   * received (inbound-rtp). */
+  gboolean send;
+  gchar media[8];
+  gchar codec[24];
+  gint64 packets, bytes, lost, discarded, duplicated;
+  gint64 nack, pli, fir;
+  /* bits a second, as RTP measures it. */
+  gint64 bitrate;
+  /* The far end's last report (sent streams): 0..1. */
+  gdouble fraction_lost;
+  gdouble jitter_ms, rtt_ms;
+} PmWebRtcStream;
+
+typedef struct
+{
+  /* "new", "connecting", "connected", "disconnected", "failed",
+   * "closed"; ICE also "checking", "completed". */
+  gchar connection[16], ice[16], dtls[16];
+  /* The selected candidate pair: "host", "srflx", "prflx", "relay";
+   * "udp", "tcp". */
+  gchar local[8], remote[8], protocol[8];
+  gdouble rtt_ms;
+  guint n_streams;
+  PmWebRtcStream streams[];
+} PmWebRtcStats;
+
 /* A field's state: UNKNOWN (not looked at or cannot tell: not shown) is
  * the zero value; ABSENT: looked, not there; PRESENT: with its value. */
 typedef enum

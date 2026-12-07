@@ -403,6 +403,68 @@ rtp_write (GString * json, gconstpointer values)
   append_count (json, "rtx_rtt", r->rtx_rtt);
 }
 
+/* Text of a fixed field, or null when empty. */
+static void
+append_text (GString * json, const gchar * key, const gchar * text)
+{
+  pm_json_append_member_string (json, key, text && *text ? text : NULL);
+}
+
+static void
+webrtc_write (GString * json, gconstpointer values)
+{
+  const PmWebRtcStats *w = values;
+  guint i;
+
+  g_string_append (json, "\"kind\":\"webrtc\",");
+  append_text (json, "connection", w->connection);
+  append_text (json, "ice", w->ice);
+  append_text (json, "dtls", w->dtls);
+  g_string_append (json, "\"route\":{");
+  append_text (json, "local", w->local);
+  append_text (json, "remote", w->remote);
+  append_text (json, "protocol", w->protocol);
+  pm_json_close (json, '}');
+  g_string_append_c (json, ',');
+  append_real (json, "rtt_ms", w->rtt_ms);
+  g_string_append (json, "\"streams\":[");
+  for (i = 0; i < w->n_streams; i++) {
+    const PmWebRtcStream *t = &w->streams[i];
+
+    g_string_append (json, i ? ",{" : "{");
+    append_text (json, "media", t->media);
+    pm_json_append_member_string (json, "direction", t->send ? "send" :
+        "receive");
+    append_text (json, "codec", t->codec);
+    append_count (json, "packets", t->packets);
+    append_count (json, "bytes", t->bytes);
+    append_count (json, "bitrate", t->bitrate);
+    append_count (json, "lost", t->lost);
+    append_real (json, "fraction_lost", t->fraction_lost);
+    append_real (json, "jitter_ms", t->jitter_ms);
+    append_real (json, "rtt_ms", t->rtt_ms);
+    append_count (json, "nack", t->nack);
+    append_count (json, "pli", t->pli);
+    append_count (json, "fir", t->fir);
+    append_count (json, "discarded", t->discarded);
+    append_count (json, "duplicated", t->duplicated);
+    pm_json_close (json, '}');
+  }
+  g_string_append (json, "],");
+}
+
+const PmElementDomain *
+pm_webrtc_domain (void)
+{
+  static const PmElementDomain domain = {
+    .name = "webrtc",
+    .write = webrtc_write,
+    .free = g_free,
+  };
+
+  return &domain;
+}
+
 const PmElementDomain *
 pm_rtp_domain (void)
 {
@@ -444,5 +506,7 @@ pm_element_domain (const gchar * name)
     return pm_srt_domain ();
   if (g_strcmp0 (name, "rtp") == 0)
     return pm_rtp_domain ();
+  if (g_strcmp0 (name, "webrtc") == 0)
+    return pm_webrtc_domain ();
   return NULL;
 }

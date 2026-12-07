@@ -246,7 +246,13 @@ the task has ended.
   dropped buffers in the last 10 s and said so in QoS messages (see `qos`
   in `levels`). `srt-dropped`: an SRT element dropped packets in the last
   10 s. `rtp-lost`: a jitter buffer lost packets, or got them late, in the
-  last 10 s (see `transport` in `levels`).
+  last 10 s (see `transport` in `levels`). Since 0.17, for a webrtcbin:
+  `webrtc-failed` (error: the connection or ICE failed),
+  `webrtc-disconnected` (for more than 5 s), `webrtc-loss` (the far end
+  reports losing over 2 % of what is sent, on average over 10 s; loss of
+  received streams is their jitter buffers' `rtp-lost`),
+  `webrtc-keyframes` (more than 10 keyframe requests, PLI and FIR, in
+  10 s).
 - `text` says what was found, `hint` what it means; both state only what
   was observed.
 - `count`, `first`, `last` when the problem repeats.
@@ -337,8 +343,17 @@ the task has ended.
   `retransmitted`, `dropped` (not through within the latency),
   `rtt_ms`, `rate_mbps`, `latency_ms` (agreed with the other side).
   `kind` `rtp`: `pushed`, `lost`, `late`, `duplicates`, `jitter` (average,
-  ns), `rtx_requests`, `rtx_success`, `rtx_rtt` (ns). A value the element
-  does not give is `null`.
+  ns), `rtx_requests`, `rtx_success`, `rtx_rtt` (ns). Since 0.17, `kind`
+  `webrtc` (a webrtcbin, from its `get-stats`, at most one update old):
+  `connection`, `ice`, `dtls` (their states), `route` (the selected
+  candidate pair: `local` and `remote` `host`, `srflx`, `prflx` or
+  `relay`, and `protocol`), `rtt_ms`, and `streams`, one per stream and
+  direction: `media`, `direction` (`send` or `receive`), `codec`,
+  `packets`, `bytes`, `bitrate` (bits a second), `lost`, `fraction_lost`
+  (sent streams: the far end's last report, 0 to 1), `jitter_ms`,
+  `rtt_ms` (sent streams), `nack`, `pli`, `fir` (requests: received for
+  sent streams, sent for received ones), `discarded`, `duplicated`. A
+  value the element does not give is `null`.
 
 ### pads
 

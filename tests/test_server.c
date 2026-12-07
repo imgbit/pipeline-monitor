@@ -1355,6 +1355,72 @@ test_counts_burst (void)
   g_object_unref (session);
 }
 
+/* WebRTC: a "get-stats" answer as webrtcbin gives it (types as text
+ * here), with a sent stream that does not name its report (only the
+ * report names the stream), written as the domain's entry. */
+static void
+test_webrtc_entry (void)
+{
+  const gchar *answer = "stats, "
+      "t=(structure)\"transport, type=(string)transport, "
+      "id=(string)transport-stats_t0, selected-candidate-pair-id=(string)pair0;\", "
+      "p=(structure)\"pair, type=(string)candidate-pair, id=(string)pair0, "
+      "local-candidate-id=(string)local0, remote-candidate-id=(string)remote0;\", "
+      "l=(structure)\"local, type=(string)local-candidate, id=(string)local0, "
+      "candidate-type=(string)relay, protocol=(string)tcp;\", "
+      "r=(structure)\"remote, type=(string)remote-candidate, id=(string)remote0, "
+      "candidate-type=(string)srflx, protocol=(string)udp;\", "
+      "c=(structure)\"codec, type=(string)codec, id=(string)codec0, "
+      "mime-type=(string)video/VP8;\", "
+      "o=(structure)\"out, type=(string)outbound-rtp, id=(string)out1, "
+      "codec-id=(string)codec0, kind=(string)video, packets-sent=(guint64)300, "
+      "bytes-sent=(guint64)250000, nack-count=(uint)4, pli-count=(uint)2, "
+      "fir-count=(uint)1;\", "
+      "ri=(structure)\"report, type=(string)remote-inbound-rtp, "
+      "id=(string)rep1, local-id=(string)out1, fraction-lost=(double)0.03, "
+      "jitter=(double)0.004, round-trip-time=(double)0.0425, "
+      "packets-lost=(gint64)-1;\", "
+      "i=(structure)\"in, type=(string)inbound-rtp, id=(string)in1, "
+      "codec-id=(string)codec0, kind=(string)video, "
+      "packets-received=(guint64)290, bytes-received=(guint64)240000, "
+      "packets-lost=(gint64)9, jitter=(double)0.002, "
+      "packets-discarded=(guint64)1, packets-duplicated=(guint64)0, "
+      "nack-count=(uint)0, pli-count=(uint)3, fir-count=(uint)0;\";";
+  GstStructure *stats = gst_structure_from_string (answer, NULL);
+  PmWebRtcStats *w;
+  GString *json = g_string_new (NULL);
+  gchar *in, *out;
+
+  g_assert_nonnull (stats);
+  w = pm_webrtc_stats_from (stats, "connected", "completed");
+  g_assert_cmpuint (w->n_streams, ==, 2);
+  pm_webrtc_domain ()->write (json, w);
+  /* The streams' order is the answer's: compare each. */
+  out = strstr (json->str, "{\"media\":\"video\",\"direction\":\"send\"");
+  in = strstr (json->str, "{\"media\":\"video\",\"direction\":\"receive\"");
+  g_assert_nonnull (out);
+  g_assert_nonnull (in);
+  g_assert_true (g_str_has_prefix (json->str, "\"kind\":\"webrtc\","
+          "\"connection\":\"connected\",\"ice\":\"completed\",\"dtls\":null,"
+          "\"route\":{\"local\":\"relay\",\"remote\":\"srflx\","
+          "\"protocol\":\"tcp\"},\"rtt_ms\":42.500,\"streams\":["));
+  g_assert_true (g_str_has_prefix (out, "{\"media\":\"video\","
+          "\"direction\":\"send\",\"codec\":\"VP8\",\"packets\":300,"
+          "\"bytes\":250000,\"bitrate\":null,\"lost\":null,"
+          "\"fraction_lost\":0.030,\"jitter_ms\":4.000,\"rtt_ms\":42.500,"
+          "\"nack\":4,\"pli\":2,\"fir\":1,\"discarded\":null,"
+          "\"duplicated\":null}"));
+  g_assert_true (g_str_has_prefix (in, "{\"media\":\"video\","
+          "\"direction\":\"receive\",\"codec\":\"VP8\",\"packets\":290,"
+          "\"bytes\":240000,\"bitrate\":null,\"lost\":9,"
+          "\"fraction_lost\":null,\"jitter_ms\":2.000,\"rtt_ms\":null,"
+          "\"nack\":0,\"pli\":3,\"fir\":0,\"discarded\":1,"
+          "\"duplicated\":0}"));
+  g_free (w);
+  g_string_free (json, TRUE);
+  gst_structure_free (stats);
+}
+
 /* The next "metadata" entry for a watched pad. */
 static JsonObject *
 next_metadata (WsClient * client, gint64 pad)
@@ -1758,6 +1824,7 @@ test_recorder_secrets (void)
   g_assert_null (strstr (out, "\"pw\""));
   g_assert_nonnull (strstr (out, "\"value\":18446744073709551615"));
   g_free (out);
+
 }
 
 /* A recording: header, messages, end line; listed, downloadable by name,
@@ -6480,6 +6547,166 @@ test_srt (void)
   stop_pipeline (sender);
 }
 
+/* Two webrtcbins in one pipeline, connected directly: the offer and the
+ * answer and the ICE candidates handed over by hand (no signalling server).
+ * The descriptions go through as they are (boxed), so no WebRTC library is
+ * needed here. */
+static void
+wr_ice (GstElement * self, guint mline, gchar * candidate, gpointer other)
+{
+  g_signal_emit_by_name (other, "add-ice-candidate", mline, candidate);
+}
+
+static void
+wr_answer (GstPromise * promise, gpointer pipeline)
+{
+  GstElement *send = gst_bin_get_by_name (pipeline, "wr-send");
+  GstElement *recv = gst_bin_get_by_name (pipeline, "wr-recv");
+  gpointer answer = g_value_get_boxed (gst_structure_get_value
+      (gst_promise_get_reply (promise), "answer"));
+
+  g_signal_emit_by_name (recv, "set-local-description", answer, NULL);
+  g_signal_emit_by_name (send, "set-remote-description", answer, NULL);
+  gst_promise_unref (promise);
+  gst_object_unref (send);
+  gst_object_unref (recv);
+}
+
+static void
+wr_offer (GstPromise * promise, gpointer pipeline)
+{
+  GstElement *send = gst_bin_get_by_name (pipeline, "wr-send");
+  GstElement *recv = gst_bin_get_by_name (pipeline, "wr-recv");
+  gpointer offer = g_value_get_boxed (gst_structure_get_value
+      (gst_promise_get_reply (promise), "offer"));
+
+  g_signal_emit_by_name (send, "set-local-description", offer, NULL);
+  g_signal_emit_by_name (recv, "set-remote-description", offer, NULL);
+  g_signal_emit_by_name (recv, "create-answer", NULL,
+      gst_promise_new_with_change_func (wr_answer, pipeline, NULL));
+  gst_promise_unref (promise);
+  gst_object_unref (send);
+  gst_object_unref (recv);
+}
+
+static void
+wr_negotiate (GstElement * send, gpointer pipeline)
+{
+  g_signal_emit_by_name (send, "create-offer", NULL,
+      gst_promise_new_with_change_func (wr_offer, pipeline, NULL));
+}
+
+/* Received video decoded: after loss it asks for keyframes. */
+static void
+wr_pad (GstElement * recv, GstPad * pad, gpointer pipeline)
+{
+  GstElement *bin;
+
+  if (GST_PAD_DIRECTION (pad) != GST_PAD_SRC)
+    return;
+  bin = gst_parse_bin_from_description ("queue ! rtpvp8depay "
+      "request-keyframe=true wait-for-keyframe=true ! vp8dec ! "
+      "fakesink sync=true", TRUE, NULL);
+  gst_bin_add (pipeline, bin);
+  gst_element_sync_state_with_parent (bin);
+  gst_pad_link (pad, bin->sinkpads->data);
+}
+
+static GstElement *
+wr_netsim (GstElement * send, GObject * transport, gpointer data)
+{
+  return gst_parse_bin_from_description ("netsim drop-probability=0.1",
+      TRUE, NULL);
+}
+
+/* libnice's threads, closing their sockets when the pipeline stops, warn
+ * that poll failed (macOS): not this test's concern. While it stops,
+ * that one warning is dropped; any other is kept (and fails the test). */
+static void
+wr_shutdown_warning (const gchar * domain, GLogLevelFlags level,
+    const gchar * message, gpointer other)
+{
+  if (message && strstr (message, "poll(2) failed due to: Bad file "
+          "descriptor"))
+    return;
+  g_log_default_handler (domain, level, message, NULL);
+  g_atomic_int_set ((gint *) other, TRUE);
+}
+
+/* A WebRTC connection losing 10 % on the way: its entry (connected, with
+ * its streams); the sender hears of the loss from the receiver, the
+ * receiver keeps asking for keyframes. */
+static void
+test_webrtc_problems (void)
+{
+  GstElement *pipeline, *send, *recv;
+  GError *error = NULL;
+  gchar *loss, *keyframes, *levels;
+  JsonNode *node;
+  gint64 end;
+  gint other = FALSE;
+
+  if (!has_elements ("webrtcbin", "nicesrc", "vp8enc", "vp8dec", "netsim",
+          NULL)) {
+    g_test_skip ("webrtcbin, libnice, VP8 or netsim not installed");
+    return;
+  }
+  pipeline = gst_parse_launch ("webrtcbin name=wr-send "
+      "bundle-policy=max-bundle webrtcbin name=wr-recv "
+      "bundle-policy=max-bundle videotestsrc is-live=true ! "
+      "video/x-raw,width=320,height=180 ! vp8enc deadline=1 ! rtpvp8pay ! "
+      "application/x-rtp,media=video,encoding-name=VP8,payload=96 ! wr-send.",
+      &error);
+  g_assert_no_error (error);
+  send = gst_bin_get_by_name (GST_BIN (pipeline), "wr-send");
+  recv = gst_bin_get_by_name (GST_BIN (pipeline), "wr-recv");
+  g_signal_connect (send, "request-aux-sender", G_CALLBACK (wr_netsim), NULL);
+  g_signal_connect (send, "on-negotiation-needed", G_CALLBACK (wr_negotiate),
+      pipeline);
+  g_signal_connect (send, "on-ice-candidate", G_CALLBACK (wr_ice), recv);
+  g_signal_connect (recv, "on-ice-candidate", G_CALLBACK (wr_ice), send);
+  g_signal_connect (recv, "pad-added", G_CALLBACK (wr_pad), pipeline);
+  gst_element_set_state (pipeline, GST_STATE_PLAYING);
+
+  /* Connected, with a stream each way. */
+  end = g_get_monotonic_time () + 20 * G_USEC_PER_SEC;
+  do {
+    g_usleep (250 * G_TIME_SPAN_MILLISECOND);
+    get_status ("api/levels", "GET", NULL, &levels, NULL);
+    if (strstr (levels, "\"kind\":\"webrtc\",\"connection\":\"connected\"") &&
+        strstr (levels, "\"direction\":\"send\",\"codec\":\"VP8\"") &&
+        strstr (levels, "\"direction\":\"receive\",\"codec\":\"VP8\""))
+      break;
+    g_clear_pointer (&levels, g_free);
+  } while (g_get_monotonic_time () < end);
+  g_assert_nonnull (levels);
+  g_free (levels);
+
+  loss = element_finding ("webrtc-loss", "wr-send");
+  expect_finding (loss, 30, &node);
+  g_assert_nonnull (strstr (json_object_get_string_member
+          (json_node_get_object (node), "text"), "the far end lost"));
+  json_node_unref (node);
+  keyframes = element_finding ("webrtc-keyframes", "wr-recv");
+  expect_finding (keyframes, 30, &node);
+  json_node_unref (node);
+
+  gst_object_unref (send);
+  gst_object_unref (recv);
+  {
+    GLogLevelFlags fatal = g_log_set_always_fatal (G_LOG_FATAL_MASK);
+    guint id = g_log_set_handler ("GLib", G_LOG_LEVEL_WARNING,
+        wr_shutdown_warning, &other);
+
+    stop_pipeline (pipeline);
+    g_log_remove_handler ("GLib", id);
+    g_log_set_always_fatal (fatal);
+    g_assert_false (g_atomic_int_get (&other));
+  }
+  g_free (loss);
+  g_free (keyframes);
+}
+
 static void
 test_check_silent_source (void)
 {
@@ -6746,6 +6973,8 @@ main (int argc, char **argv)
   g_test_add_func ("/server/counts-burst", test_counts_burst);
   g_test_add_func ("/server/video-pictures", test_video_pictures);
   g_test_add_func ("/server/metadata-messages", test_metadata_messages);
+  g_test_add_func ("/server/webrtc-entry", test_webrtc_entry);
+  g_test_add_func ("/server/webrtc-problems", test_webrtc_problems);
   g_test_add_func ("/server/metadata-without-caps",
       test_metadata_without_caps);
   g_test_add_func ("/server/pages-latency", test_pages_latency);

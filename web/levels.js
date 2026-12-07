@@ -274,10 +274,62 @@ export function qosRows(qos) {
   "Buffers, in its QoS messages: dropped before the sink."]];
 }
 
+// A webrtcbin (since 0.17): the connection, its route, and a row per
+// stream and direction.
+function webrtcRows(t) {
+  const known = (v) => v !== null && v !== undefined;
+  const ms = (v) => (known(v) ? `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`
+    : "—");
+  const rows = [
+    ["state", [t.connection, t.ice && `ICE ${t.ice}`,
+      t.dtls && `DTLS ${t.dtls}`].filter(Boolean).join(" · ") || "—",
+    "The connection, its ICE path and its encryption (DTLS)."],
+  ];
+  const r = t.route ?? {};
+  if (r.local || r.remote)
+    rows.push(["route", `${r.local ?? "?"} ↔ ${r.remote ?? "?"}` +
+      (r.protocol ? `, ${r.protocol.toUpperCase()}` : ""),
+    "This side ↔ the far side. host: direct; srflx: through NAT (STUN); " +
+      "relay: through a TURN server."]);
+  if (known(t.rtt_ms))
+    rows.push(["round trip", ms(t.rtt_ms), "From the far end's reports."]);
+  for (const s of t.streams ?? []) {
+    const send = s.direction === "send";
+    const parts = [s.codec || s.media];
+    if (known(s.packets))
+      parts.push(`${s.packets} packets`);
+    if (known(s.bitrate))
+      parts.push(`${Math.round(s.bitrate / 1000)} kbit/s`);
+    if (send && known(s.fraction_lost))
+      parts.push(`lost ${(s.fraction_lost * 100).toFixed(1)} %`);
+    else if (!send && known(s.lost))
+      parts.push(`lost ${s.lost}`);
+    if (known(s.jitter_ms))
+      parts.push(`jitter ${ms(s.jitter_ms)}`);
+    const keyframes = (s.pli ?? 0) + (s.fir ?? 0);
+    if (s.nack)
+      parts.push(`NACK ${s.nack}`);
+    if (keyframes)
+      parts.push(`keyframe requests ${keyframes}`);
+    if (s.discarded)
+      parts.push(`discarded ${s.discarded}`);
+    if (s.duplicated)
+      parts.push(`duplicated ${s.duplicated}`);
+    rows.push([`${s.media || "stream"} ${send ? "sent" : "received"}`,
+      parts.join(" · "), send
+        ? "Loss and jitter as the far end reports them; requests are " +
+          "from the far end (NACK: send again; keyframe: a whole picture)."
+        : "Loss and jitter as they arrive; requests are this side's."]);
+  }
+  return { title: "WebRTC", rows };
+}
+
 // An SRT element's or a jitter buffer's own counts (since 0.15): a
 // section title and its rows; an SRT listener, rows per caller.
 export function transportRows(t, unit) {
   const n = (v) => (v === null || v === undefined ? "—" : String(v));
+  if (t.kind === "webrtc")
+    return webrtcRows(t);
   if (t.kind === "rtp") {
     const rows = [
       ["pushed", n(t.pushed), "Packets passed on so far."],

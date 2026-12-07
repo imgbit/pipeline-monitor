@@ -17,8 +17,8 @@ variable, without changing your application, and open http://127.0.0.1:8765/.
 - The pipeline as a graph, live: elements, pads, links, nested bins, states
 - Problems found and named, with what they mean: data stopped or blocked,
   formats that do not match, a pipeline stuck in a state, full queues,
-  sinks behind their time, frames dropped before the sink, SRT and RTP
-  losses, and more
+  sinks behind their time, frames dropped before the sink, SRT, RTP and
+  WebRTC losses, and more
 - Errors and warnings per element, collapsed when they repeat
 - Negotiated caps on every pad and link
 - Pinned pads: buffers per second, gaps, timestamps, delay; a picture of
@@ -29,7 +29,9 @@ variable, without changing your application, and open http://127.0.0.1:8765/.
 - Sinks against the pipeline clock: how early or late buffers arrive, and
   what they drop
 - SRT and RTP: packets lost, recovered and dropped, RTT, as the elements
-  count them
+  count them; WebRTC: the connection, its route (direct, through NAT or a
+  TURN relay), and each stream's packets, loss, jitter and keyframe
+  requests
 - appsrc and appsink: their queues, and which appsink feeds which appsrc
 - Recordings you can play back or send, and GStreamer's `.dot` files,
   without Graphviz

@@ -158,6 +158,11 @@ typedef struct
   PmTransportTotals last;
   gboolean have_last;
   guint64 dropped[HISTORY], lost[HISTORY], late[HISTORY];
+  /* WebRTC: the far end's loss (per mille, -1 none) and keyframe requests
+   * per second; seconds disconnected in a row. */
+  gint loss_permille[HISTORY];
+  guint64 keyframes[HISTORY];
+  guint disconnected_for;
   guint64 ticks;
 } PmTransportState;
 
@@ -800,6 +805,70 @@ grown (guint64 now, guint64 before, gboolean have)
   return have && now > before ? now - before : 0;
 }
 
+/* WebRTC: the connection failed or stays disconnected; the far end
+ * reports losing over 2 % of what is sent; keyframe requests more than
+ * once a second. (Loss of received streams: their jitter buffers' own
+ * rule.) */
+#define WEBRTC_DISCONNECTED_S 5
+#define WEBRTC_LOSS_PERMILLE 20
+
+static void
+add_webrtc (GPtrArray * findings, PmElementRef * ref, PmTransportState * t,
+    const PmTransportTotals * now)
+{
+  guint64 keyframes = history_sum (t->keyframes);
+  gint loss = 0, reports = 0;
+  guint i;
+
+  for (i = 0; i < HISTORY; i++)
+    if (t->loss_permille[i] >= 0 && i < t->ticks) {
+      loss += t->loss_permille[i];
+      reports++;
+    }
+  if (now->failed) {
+    PmFinding *f = finding_new ("webrtc-failed", PM_ERROR, ref->id,
+        ref->path, 0, NULL);
+
+    f->text = g_strdup_printf ("%s: the WebRTC connection failed",
+        ref->path);
+    f->hint = g_strdup (now->ice_failed ? "ICE found no way between the "
+        "peers: a firewall, NAT without a STUN or TURN server, or "
+        "candidates that never arrived." : "The connection could not be "
+        "made secure (DTLS) or was lost.");
+    g_ptr_array_add (findings, f);
+  } else if (t->disconnected_for > WEBRTC_DISCONNECTED_S) {
+    PmFinding *f = finding_new ("webrtc-disconnected", PM_WARNING, ref->id,
+        ref->path, 0, NULL);
+
+    f->text = g_strdup_printf ("%s: WebRTC disconnected for %u s",
+        ref->path, t->disconnected_for);
+    f->hint = g_strdup ("The peer stopped answering; ICE may still get it "
+        "back.");
+    g_ptr_array_add (findings, f);
+  }
+  if (reports > 0 && loss / reports > WEBRTC_LOSS_PERMILLE) {
+    PmFinding *f = finding_new ("webrtc-loss", PM_WARNING, ref->id,
+        ref->path, 0, NULL);
+
+    f->text = g_strdup_printf ("%s: the far end lost %.1f %% of the packets "
+        "sent in the last %d s", ref->path, loss / reports / 10.0, HISTORY);
+    f->hint = g_strdup ("As the receiver reports it (RTCP): the network "
+        "drops them on the way.");
+    g_ptr_array_add (findings, f);
+  }
+  if (keyframes > HISTORY) {
+    PmFinding *f = finding_new ("webrtc-keyframes", PM_WARNING, ref->id,
+        ref->path, 0, NULL);
+
+    f->text = g_strdup_printf ("%s: %" G_GUINT64_FORMAT " keyframe requests "
+        "in the last %d s", ref->path, keyframes, HISTORY);
+    f->hint = g_strdup ("PLI and FIR: the receiver keeps losing the picture "
+        "and asks for a whole frame, after loss or when its decoder falls "
+        "behind.");
+    g_ptr_array_add (findings, f);
+  }
+}
+
 /* SRT dropping packets (they missed their latency), jitter buffers losing
  * packets or getting them late: as the elements count them. */
 static void
@@ -825,9 +894,17 @@ add_transport (PmFindings * self, GPtrArray * findings, GHashTable * seen)
     t->dropped[slot] = grown (now.dropped, t->last.dropped, t->have_last);
     t->lost[slot] = grown (now.lost, t->last.lost, t->have_last);
     t->late[slot] = grown (now.late, t->last.late, t->have_last);
+    t->keyframes[slot] = grown (now.keyframes, t->last.keyframes,
+        t->have_last);
+    t->loss_permille[slot] = now.send_loss >= 0 ?
+        (gint) (now.send_loss * 1000 + 0.5) : -1;
+    t->disconnected_for = now.disconnected ? t->disconnected_for + 1 : 0;
     t->last = now;
     t->have_last = TRUE;
-    if (now.kind != PM_TRANSPORT_RTP && history_sum (t->dropped) > 0) {
+    if (now.kind == PM_TRANSPORT_WEBRTC) {
+      add_webrtc (findings, ref, t, &now);
+    } else if (now.kind != PM_TRANSPORT_RTP &&
+        history_sum (t->dropped) > 0) {
       PmFinding *f = finding_new ("srt-dropped", PM_WARNING, ref->id,
           ref->path, 0, NULL);
 
