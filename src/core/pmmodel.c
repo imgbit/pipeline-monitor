@@ -1547,6 +1547,25 @@ pad_moved (PmPad * pad)
 
 /* Sources in PLAYING for at least min_us whose src pads have no caps and
  * no data has gone through: they have not produced anything. */
+/* Whether elements of this factory can have inputs (a sink pad template:
+ * always, sometimes or on request). One with none requested yet, such as
+ * an rtpfunnel nothing sends through, is not a source. */
+static gboolean
+can_have_inputs (const gchar * factory)
+{
+  GstElementFactory *f = factory ? gst_element_factory_find (factory) : NULL;
+  const GList *t;
+  gboolean found = FALSE;
+
+  if (f == NULL)
+    return FALSE;
+  for (t = gst_element_factory_get_static_pad_templates (f); t && !found;
+      t = t->next)
+    found = ((GstStaticPadTemplate *) t->data)->direction == GST_PAD_SINK;
+  gst_object_unref (f);
+  return found;
+}
+
 GPtrArray *
 pm_model_silent_sources (PmModel * model, gint64 min_us)
 {
@@ -1563,7 +1582,8 @@ pm_model_silent_sources (PmModel * model, gint64 min_us)
 
     if (element->is_bin || element->state != GST_STATE_PLAYING ||
         now - element->state_since < min_us ||
-        count_pads (model, element, GST_PAD_SINK) > 0)
+        count_pads (model, element, GST_PAD_SINK) > 0 ||
+        can_have_inputs (element->factory))
       continue;
     for (i = 0; i < element->pads->len; i++) {
       PmPad *pad = g_hash_table_lookup (model->pads,

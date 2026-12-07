@@ -6707,17 +6707,25 @@ test_webrtc_problems (void)
   g_free (keyframes);
 }
 
+/* A source that sends nothing is reported; a funnel nothing goes into yet
+ * (as inside a webrtcbin that only receives) is no source. */
 static void
 test_check_silent_source (void)
 {
   GstElement *pipeline = run_pipeline ("appsrc name=sl-src is-live=true ! "
-      "fakesink async=false");
+      "fakesink async=false funnel name=sl-funnel ! fakesink async=false");
   gchar *id = element_finding ("silent", "sl-src");
+  gchar *funnel = element_finding ("silent", "sl-funnel");
+  gchar *findings;
   JsonNode *node;
 
   expect_finding (id, 9, &node);
   json_node_unref (node);
+  get_status ("api/findings", "GET", NULL, &findings, NULL);
+  g_assert_null (strstr (findings, funnel));
+  g_free (findings);
   stop_pipeline (pipeline);
+  g_free (funnel);
   g_free (id);
 }
 
