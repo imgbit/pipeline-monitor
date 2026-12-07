@@ -4791,6 +4791,11 @@ def check_command(browser, serve, tool):
     time.sleep(3)
     server.terminate()
     server.wait()
+    # This recording, by name: other tests may record into the same folder
+    # meanwhile.
+    own = max((f for f in os.listdir(RECORDINGS)
+               if re.fullmatch(r"pipeline-monitor-serve-[0-9-]+\.jsonl", f)),
+              key=lambda f: os.path.getmtime(os.path.join(RECORDINGS, f)))
 
     def run(*args):
         proc = subprocess.Popen([tool, "--no-browser", "--port", "0",
@@ -4825,9 +4830,10 @@ def check_command(browser, serve, tool):
         assert browser.wait(f"{status}.textContent === 'viewer' && "
                             "location.hash === '#viewer'", timeout=10), \
             "the command's page is not a viewer"
-        assert browser.wait(f"{rows}.length >= 1"), "no recordings listed"
-        path = os.path.join(RECORDINGS, browser.eval(f"{rows}[0].dataset.name"))
-        browser.eval(f"{rows}[0].querySelector('.rec-open').click()")
+        row = f"[...{rows}].find(r => r.dataset.name === {json.dumps(own)})"
+        assert browser.wait(f"!!{row}"), "this recording is not listed"
+        path = os.path.join(RECORDINGS, own)
+        browser.eval(f"{row}.querySelector('.rec-open').click()")
         assert browser.wait(f"!{banner}.hidden"), \
             "recording not opened in the command's viewer"
         # It may start before its pipeline: go there, once the button shows.
