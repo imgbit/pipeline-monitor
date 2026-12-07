@@ -22,8 +22,9 @@ variable, without changing your application, and open http://127.0.0.1:8765/.
 - Errors and warnings per element, collapsed when they repeat
 - Negotiated caps on every pad and link
 - Pinned pads: buffers per second, gaps, timestamps, delay; a picture of
-  raw video and a level meter of raw audio; the events and queries that
-  pass them, with their answers
+  raw video and a level meter of raw audio; the metadata they carry
+  (captions, timecodes, KLV, ID3, …); the events and queries that pass
+  them, with their answers
 - Queue fill, latency per element, which thread runs each element and its
   CPU
 - Sinks against the pipeline clock: how early or late buffers arrive, and
@@ -81,6 +82,18 @@ on them or use Properties → Unblock.
 
 For anything else (other distributions, an older GStreamer, a GStreamer
 built yourself, e.g. with Cerbero), build from source.
+
+### Try it in Docker
+
+```sh
+docker build -t pipeline-monitor -f packaging/docker/Dockerfile \
+  https://github.com/imgbit/pipeline-monitor.git#v0.17.0
+docker run --rm -p 127.0.0.1:8765:8765 pipeline-monitor
+```
+
+Then open http://127.0.0.1:8765/: a demo pipeline with video and audio
+runs inside. To see your own, add it to the command:
+`docker run --rm -p 127.0.0.1:8765:8765 pipeline-monitor gst-launch-1.0 …`.
 
 ## Build from source
 
@@ -148,6 +161,9 @@ Then open the address it prints, by default http://127.0.0.1:8765/.
 - Options go in brackets, e.g. `pipeline-monitor(port=9000,record=on)`:
   the port, recording from the start, holding the program until the page
   is open, and more; see [Options](https://imaginarybit.com/pipeline-monitor/guide/options.html).
+- Add-on modules can add more: e.g. decoders for metadata the plugin
+  shows only as bytes. It loads them from `pipeline-monitor/addons` next
+  to its plugin folder and from `PM_ADDONS_PATH`; `addons=none` loads none.
 - Try the example, with video, audio, subtitles and a branch added and
   removed every two seconds: `./examples/run-example.sh --serve` (on
   Windows, run `build\examples\serve.exe` with `GST_PLUGIN_PATH` set as

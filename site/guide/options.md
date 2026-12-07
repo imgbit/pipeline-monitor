@@ -92,7 +92,7 @@ hints, and errors and warnings.
 
 ```
 appsrc-scenarios (pid 27033) at http://127.0.0.1:8765/
-  GStreamer 1.28.8, pipeline-monitor 0.16.0
+  GStreamer 1.28.8, pipeline-monitor 0.17.0
 camera0  PLAYING  live  running 0:00:08.205  latency 0 ns  clock GstSystemClock
   3 elements; queues, fullest first: out0 0 %
 display  PLAYING  live  running 0:00:08.205  latency 0 ns  clock GstSystemClock
