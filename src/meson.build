@@ -53,5 +53,8 @@ pipeline_monitor_tool = executable('pipeline-monitor',
   dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep, soup_dep, json_glib_dep, gmodule_dep, gst_net_dep],
   install : true)
 
-# The header add-on modules are built with (GPL, see its first lines).
-install_headers('addon/pipeline-monitor/addon.h', subdir : 'pipeline-monitor')
+# The header add-on modules are built with (GPL-2.0-or-later, see its first
+# lines); not with -Dlgpl_only=true (packages).
+if not get_option('lgpl_only')
+  install_headers('addon/pipeline-monitor/addon.h', subdir : 'pipeline-monitor')
+endif

@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY . /src
 # Where Debian and Ubuntu's GStreamer looks: /usr/lib/<multiarch>.
 RUN meson setup /build /src --prefix=/usr --libdir lib/$(gcc -print-multiarch) \
-      --buildtype=release \
+      --buildtype=release -Dlgpl_only=true \
     && meson compile -C /build \
     && DESTDIR=/out meson install -C /build
 

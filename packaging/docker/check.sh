@@ -29,4 +29,7 @@ for element in videotestsrc0 x264enc0 mux avenc_aac0; do
 done
 docker exec "$name" pipeline-monitor status | tee /dev/stderr |
   grep -q "pipeline0  PLAYING"
+# Only LGPL inside: not the add-on module header (GPL-2.0-or-later).
+docker exec "$name" sh -c '! ls /usr/include/pipeline-monitor 2>/dev/null' ||
+  { echo "the image has the GPL add-on header"; exit 1; }
 echo "docker check passed: $image"

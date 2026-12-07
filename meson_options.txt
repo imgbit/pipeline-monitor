@@ -1,2 +1,4 @@
 option('fuzz', type : 'boolean', value : false,
   description : 'Build the fuzz targets with libFuzzer (clang only)')
+option('lgpl_only', type : 'boolean', value : false,
+  description : 'Only LGPL code: do not install the add-on module header (GPL-2.0-or-later) and do not build the GPL test modules')

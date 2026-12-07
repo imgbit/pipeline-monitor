@@ -139,38 +139,44 @@ test('fuzz-recording', fuzz_recording,
   env : test_env, timeout : 60)
 
 # Add-on modules for test_addons: built with addon.h only, one per variant.
-addon_inc = include_directories('../src/addon')
-addon_modules = []
-addon_args = []
-foreach v : ['a', 'b', 'c', 'o', 'x', 'm', 'k']
-  m = shared_module('addon_' + v, 'addon_dummy.c',
-    c_args : ['-DVARIANT=\'@0@\''.format(v), '-DVARIANT_NAME="@0@"'.format(v)],
-    include_directories : addon_inc,
-    dependencies : [gst_dep],
-    name_prefix : '',
-    gnu_symbol_visibility : 'hidden')
+# They and the tests that use them are GPL-2.0-or-later (as addon.h): not
+# with -Dlgpl_only=true.
+addon_klv = []
+if not get_option('lgpl_only')
+  addon_inc = include_directories('../src/addon')
+  addon_modules = []
+  addon_args = []
+  foreach v : ['a', 'b', 'c', 'o', 'x', 'm', 'k']
+    m = shared_module('addon_' + v, 'addon_dummy.c',
+      c_args : ['-DVARIANT=\'@0@\''.format(v), '-DVARIANT_NAME="@0@"'.format(v)],
+      include_directories : addon_inc,
+      dependencies : [gst_dep],
+      name_prefix : '',
+      gnu_symbol_visibility : 'hidden')
+    addon_modules += m
+    addon_args += '-DADDON_@0@="@1@"'.format(v.to_upper(), m.full_path().replace('\\', '/'))
+    if v == 'k'
+      addon_klv = m
+    endif
+  endforeach
+  m = shared_module('addon_none', 'addon_none.c', name_prefix : '')
   addon_modules += m
-  addon_args += '-DADDON_@0@="@1@"'.format(v.to_upper(), m.full_path().replace('\\', '/'))
-  if v == 'k'
-    addon_klv = m
-  endif
-endforeach
-m = shared_module('addon_none', 'addon_none.c', name_prefix : '')
-addon_modules += m
-addon_args += '-DADDON_NONE="@0@"'.format(m.full_path().replace('\\', '/'))
+  addon_args += '-DADDON_NONE="@0@"'.format(m.full_path().replace('\\', '/'))
 
-test_addons = executable('test_addons',
-  'test_addons.c', 'addon_layout.c', '../src/core/pmjson.c', '../src/core/pmmodel.c', '../src/core/pmthread.c', '../src/core/pmperf.c',
-  '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmaddons.c', '../src/core/pmmeta.c', '../src/core/pmvideo.c',
-  '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
-  '../src/core/pmfindings.c',
-  c_args : core_args + addon_args,
-  include_directories : [include_directories('../src/core'), addon_inc],
-  dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep, json_glib_dep, gmodule_dep, gst_net_dep])
+  test_addons = executable('test_addons',
+    'test_addons.c', 'addon_layout.c', '../src/core/pmjson.c', '../src/core/pmmodel.c', '../src/core/pmthread.c', '../src/core/pmperf.c',
+    '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmaddons.c', '../src/core/pmmeta.c', '../src/core/pmvideo.c',
+    '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
+    '../src/core/pmfindings.c',
+    c_args : core_args + addon_args,
+    include_directories : [include_directories('../src/core'), addon_inc],
+    dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep, json_glib_dep, gmodule_dep, gst_net_dep])
 
-test('addons', test_addons,
-  depends : addon_modules,
-  timeout : 60)
+  test('addons', test_addons,
+    depends : addon_modules,
+    timeout : 60)
+
+endif
 
 test_meta = executable('test_meta',
   'test_meta.c', '../src/core/pmmeta.c', '../src/core/pmdomain.c', '../src/core/pmjson.c',
@@ -182,8 +188,8 @@ test('meta', test_meta, timeout : 60)
 # The page, in Chrome; with the KLV-decoding test module for one check.
 if python.found()
   test('ui', python,
-    args : [files('test_ui.py'), serve, '--tool', pipeline_monitor_tool,
-      '--klv-addon', addon_klv.full_path()],
+    args : [files('test_ui.py'), serve, '--tool', pipeline_monitor_tool] +
+      (get_option('lgpl_only') ? [] : ['--klv-addon', addon_klv.full_path()]),
     env : test_env,
     depends : [gstpipelinemonitor, serve, pipeline_monitor_tool, addon_klv],
     timeout : 240)

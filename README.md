@@ -223,6 +223,13 @@ a recording of it helps most.
 
 LGPL-2.1-or-later, see [LICENSE](LICENSE).
 
+The header add-on modules are built with,
+`src/addon/pipeline-monitor/addon.h`, and the test files that use it
+(`tests/addon_dummy.c`, `tests/addon_layout.c`) are GPL-2.0-or-later, see
+[LICENSES/GPL-2.0-or-later.txt](LICENSES/GPL-2.0-or-later.txt). Nothing of
+them is in the plugin or the command. `-Dlgpl_only=true` builds and installs
+only LGPL code; the packages are built that way.
+
 The pipeline-monitor and imaginarybit names and logos are not covered by the
 LGPL: all rights reserved.
 
