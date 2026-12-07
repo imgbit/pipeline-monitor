@@ -44,6 +44,7 @@ jobs:
               libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
               gstreamer1.0-plugins-base \
               gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+              gstreamer1.0-nice \
               libsoup-3.0-dev libjson-glib-dev python3 python3-markdown clang \
               graphviz &&
               installed=yes && break
@@ -120,8 +121,8 @@ jobs:
               libglib2.0-dev-bin libgstreamer1.0-dev \
               libgstreamer-plugins-base1.0-dev \
               gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-              gstreamer1.0-plugins-bad libsoup-3.0-dev libjson-glib-dev \
-              python3 && exit 0
+              gstreamer1.0-plugins-bad gstreamer1.0-nice libsoup-3.0-dev \
+              libjson-glib-dev python3 && exit 0
             echo "apt-get failed or hung (try $try)"
           done
           exit 1
@@ -144,7 +145,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install dependencies
         timeout-minutes: 15
-        run: brew install meson ninja pkgconf gstreamer libsoup json-glib
+        run: brew install meson ninja pkgconf gstreamer libnice-gstreamer libsoup json-glib
       - name: Build
         run: meson setup build && meson compile -C build
       - name: Test
@@ -168,7 +169,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install dependencies
         timeout-minutes: 15
-        run: brew install meson ninja pkgconf gstreamer libsoup json-glib
+        run: brew install meson ninja pkgconf gstreamer libnice-gstreamer libsoup json-glib
       - name: Build
         run: |
           meson setup build -Db_sanitize=thread -Db_lundef=false
