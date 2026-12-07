@@ -1,5 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 Łukasz Huńczak */
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
+#include <gmodule.h>
 #include "pmprops.h"
 #include "pmjson.h"
 #include "pmlevels.h"
@@ -117,6 +118,54 @@ append_structure (GString * json, const GstStructure * s)
   g_string_append (json, ",\"fields\":{");
   gst_structure_foreach (s, append_field, json);
   g_string_append (json, "}}");
+}
+
+/* A webrtcbin's session description as its SDP text: {"type":..., "sdp_type":
+ * "offer", "sdp": "v=0..."}. Its layout is public (an enum, then the
+ * GstSDPMessage); the text comes from libgstsdp, which webrtcbin has
+ * loaded: found at run time, so pipeline-monitor does not need it. FALSE
+ * (only the type is written) when it is not there. */
+static gboolean
+append_session (GString * json, gconstpointer value)
+{
+  static gchar *(*as_text) (gconstpointer message);
+  static gsize looked;
+  static const gchar *types[] = { NULL, "offer", "pranswer", "answer",
+    "rollback"
+  };
+  const struct
+  {
+    gint type;
+    gconstpointer sdp;
+  } *description = value;
+  gchar *text;
+
+  if (g_once_init_enter (&looked)) {
+    GModule *self = g_module_open (NULL, G_MODULE_BIND_LAZY);
+
+    if (self == NULL || !g_module_symbol (self, "gst_sdp_message_as_text",
+            (gpointer *) & as_text))
+      as_text = NULL;
+    g_once_init_leave (&looked, 1);
+  }
+  if (description == NULL) {
+    g_string_append (json, "null");
+    return TRUE;
+  }
+  if (as_text == NULL || description->sdp == NULL)
+    return FALSE;
+  text = as_text (description->sdp);
+  if (text == NULL)
+    return FALSE;
+  g_string_append (json, "{\"type\":\"GstWebRTCSessionDescription\","
+      "\"sdp_type\":");
+  pm_json_append_string (json, description->type > 0 && description->type <
+      (gint) G_N_ELEMENTS (types) ? types[description->type] : "?");
+  g_string_append (json, ",\"sdp\":");
+  pm_json_append_string (json, text);
+  g_string_append_c (json, '}');
+  g_free (text);
+  return TRUE;
 }
 
 /* Any value as JSON: plain types as such, enums as {"nick","value"},
@@ -279,6 +328,9 @@ pm_props_append_value (GString * json, const GValue * value)
       g_string_append (json, "null");
     g_string_append_c (json, '}');
     g_free (text);
+  } else if (g_str_equal (g_type_name (type), "GstWebRTCSessionDescription")
+      && append_session (json, g_value_get_boxed (value))) {
+    /* written */
   } else {
     g_string_append (json, "{\"type\":");
     pm_json_append_string (json, g_type_name (type));

@@ -1825,6 +1825,22 @@ test_recorder_secrets (void)
   g_assert_nonnull (strstr (out, "\"value\":18446744073709551615"));
   g_free (out);
 
+  /* A WebRTC session description: its ICE password, in each media. */
+  out = pm_recorder_hide_secrets ("{\"properties\":[{\"name\":"
+      "\"local-description\",\"value\":{\"type\":"
+      "\"GstWebRTCSessionDescription\",\"sdp_type\":\"answer\",\"sdp\":"
+      "\"v=0\\r\\nm=video 9 UDP/TLS/RTP/SAVPF 96\\r\\na=ice-ufrag:uf1\\r\\n"
+      "a=ice-pwd:Secret/Pw+1\\r\\nm=audio 9 UDP/TLS/RTP/SAVPF 97\\r\\n"
+      "a=ice-pwd:Secret/Pw+1\\r\\n\"}}]}");
+  g_assert_null (strstr (out, "Secret"));
+  g_assert_nonnull (strstr (out, "a=ice-pwd:(hidden)\\r\\nm=audio"));
+  g_assert_nonnull (strstr (out, "a=ice-ufrag:uf1"));
+  g_free (out);
+  out = pm_recorder_hide_secrets_text ("local-description=\"v=0\\r\\n"
+      "a=ice-pwd:Secret\\r\\na=mid:video0\"");
+  g_assert_null (strstr (out, "Secret"));
+  g_assert_nonnull (strstr (out, "a=mid:video0"));
+  g_free (out);
 }
 
 /* A recording: header, messages, end line; listed, downloadable by name,
@@ -6681,6 +6697,22 @@ test_webrtc_problems (void)
   } while (g_get_monotonic_time () < end);
   g_assert_nonnull (levels);
   g_free (levels);
+
+  /* Its session descriptions as SDP, the ICE password hidden. */
+  {
+    gchar *path = g_strdup_printf ("api/properties?element=%" G_GINT64_FORMAT,
+        element_id ("wr-recv"));
+    gchar *props = NULL;
+
+    g_assert_cmpuint (get_status (path, "GET", NULL, &props, NULL), ==,
+        SOUP_STATUS_OK);
+    g_assert_nonnull (strstr (props, "\"type\":\"GstWebRTCSessionDescription\","
+            "\"sdp_type\":\"answer\",\"sdp\":\"v=0"));
+    g_assert_nonnull (strstr (props, "a=rtpmap:96 VP8/90000"));
+    g_assert_nonnull (strstr (props, "a=ice-pwd:(hidden)"));
+    g_free (props);
+    g_free (path);
+  }
 
   loss = element_finding ("webrtc-loss", "wr-send");
   expect_finding (loss, 30, &node);

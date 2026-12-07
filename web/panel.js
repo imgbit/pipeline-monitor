@@ -405,7 +405,67 @@ function valueText(v) {
     return v.object;
   if (v.type === "GstSample")
     return v.caps ? `sample: ${summarizeCaps(v.caps)}` : "sample";
+  if (typeof v.sdp === "string")
+    return `${v.type} · ${v.sdp_type ?? "?"}`;
   return `(${v.type})`;
+}
+
+// SDP line names, for the session description's table.
+const SDP_NAMES = { v: "version", o: "origin", s: "session name",
+  t: "timing", c: "connection", b: "bandwidth", i: "information" };
+
+// A session description (SDP) in groups: the session, then each media
+// stream, a row per attribute (repeated ones, such as codecs or candidates,
+// together, a line each): [{title, rows: Map name -> [values]}].
+export function sdpGroups(sdp) {
+  const groups = [{ title: "session", rows: new Map() }];
+  for (const line of sdp.split(/\r?\n/)) {
+    const m = /^([a-z])=(.*)$/.exec(line);
+    if (!m)
+      continue;
+    const [, letter, rest] = m;
+    if (letter === "m") {
+      const [media, ...more] = rest.split(" ");
+      groups.push({ title: media, rows: new Map([["media", [more.join(" ")]]]) });
+      continue;
+    }
+    let key = SDP_NAMES[letter] ?? letter;
+    let value = rest;
+    if (letter === "a") {
+      const colon = rest.indexOf(":");
+      key = colon < 0 ? rest : rest.slice(0, colon);
+      value = colon < 0 ? "yes" : rest.slice(colon + 1);
+      if (/^(sendrecv|sendonly|recvonly|inactive)$/.test(rest))
+        [key, value] = ["direction", rest];
+    }
+    const rows = groups.at(-1).rows;
+    rows.set(key, [...rows.get(key) ?? [], value]);
+  }
+  return groups.filter((g) => g.rows.size);
+}
+
+export const HIDDEN_TIP = "Hidden, as a password may be: start the " +
+  "program with secrets=show to see it";
+
+// The same as a table: a heading per group, its rows below (details, and
+// pinned).
+export function sdpList(sdp) {
+  const groups = sdpGroups(sdp);
+  const dl = document.createElement("dl");
+  dl.className = "sdp";
+  for (const g of groups) {
+    add(dl, "dt", g.title, "sdp-group");
+    const inner = document.createElement("dl");
+    inner.className = "fields";
+    for (const [k, values] of g.rows) {
+      add(inner, "dt", k);
+      const dd = add(inner, "dd", values.join("\n"));
+      if (values.some((v) => v.includes("(hidden)")))
+        tip(dd, HIDDEN_TIP);
+    }
+    add(dl, "dd").appendChild(inner);
+  }
+  return dl;
 }
 
 export { valueText };
@@ -566,7 +626,7 @@ export function updateProperties(aside, id, data, pinning) {
     }
     const text = valueText(p.value);
     const isStruct = p.value && typeof p.value === "object" &&
-      "structure" in p.value;
+      ("structure" in p.value || typeof p.value.sdp === "string");
     if (isStruct) {
       const toggle = add(cell, "button", text, "caps-toggle");
       toggle.setAttribute("aria-expanded", String(openProps.has(key)));
@@ -577,8 +637,15 @@ export function updateProperties(aside, id, data, pinning) {
           openProps.add(key);
         updateProperties(aside, id, data, pinning);
       });
-      if (openProps.has(key))
+      if (openProps.has(key) && "structure" in p.value)
         cell.appendChild(fieldsList(p.value.fields));
+      else if (openProps.has(key)) {
+        // A session description: its own row, the panel's whole width.
+        const full = add(table, "tr", undefined, "sdp-full");
+        const td = add(full, "td");
+        td.colSpan = tr.cells.length;
+        td.appendChild(sdpList(p.value.sdp));
+      }
     } else {
       cell.textContent = propertyText(p);
       if (typeof p.value === "string" && p.value.includes("(hidden)"))

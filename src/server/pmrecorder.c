@@ -114,6 +114,21 @@ secret_name (const gchar * name)
   return secret;
 }
 
+/* An SDP's ICE password (a=ice-pwd:...), in any text. */
+static GRegex *
+ice_password (void)
+{
+  static GRegex *regex;
+
+  if (g_once_init_enter (&regex)) {
+    GRegex *r = g_regex_new ("(a=ice-pwd:)[^\\\\\\r\\n\"]+", G_REGEX_RAW,
+        0, NULL);
+
+    g_once_init_leave (&regex, r);
+  }
+  return regex;
+}
+
 /* user:password@ in a URI, in any text. */
 static GRegex *
 uri_login (void)
@@ -166,9 +181,12 @@ hide_in (JsonNode * node)
   } else if (JSON_NODE_HOLDS_VALUE (node) &&
       json_node_get_value_type (node) == G_TYPE_STRING) {
     const gchar *text = json_node_get_string (node);
-    gchar *hidden = g_regex_replace (uri_login (), text, -1, 0,
+    gchar *logins = g_regex_replace (uri_login (), text, -1, 0,
         "\\1(hidden)@", 0, NULL);
+    gchar *hidden = logins ? g_regex_replace (ice_password (), logins, -1, 0,
+        "\\1(hidden)", 0, NULL) : NULL;
 
+    g_free (logins);
     if (hidden != NULL && strcmp (hidden, text) != 0) {
       json_node_set_string (node, hidden);
       changed = TRUE;
@@ -220,8 +238,14 @@ pm_recorder_hide_secrets_text (const gchar * text)
 
     g_once_init_leave (&property, r);
   }
-  logins = g_regex_replace (uri_login (), text, -1, 0, "\\1(hidden)@", 0,
-      NULL);
+  {
+    gchar *uris = g_regex_replace (uri_login (), text, -1, 0,
+        "\\1(hidden)@", 0, NULL);
+
+    logins = uris ? g_regex_replace (ice_password (), uris, -1, 0,
+        "\\1(hidden)", 0, NULL) : NULL;
+    g_free (uris);
+  }
   if (logins == NULL)
     return g_strdup (text);
   hidden = g_regex_replace_eval (property, logins, -1, 0, 0,

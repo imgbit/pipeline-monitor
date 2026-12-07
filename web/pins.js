@@ -737,6 +737,9 @@ function isStructure(v) {
 // Cards for pinned element properties: one card per element, one row per
 // property, the fields of a structure below it. Numbers that keep growing
 // (counters) also show how fast they grow.
+// More rows than this in one structure: shown in a box that scrolls.
+const BOX_ROWS = 8;
+
 export class ElementPins extends Pins {
   // texts: {valueText(value), propertyText(property), isTime(property)}.
   constructor(layer, lines, handlers, texts, key = ELEMENT_PINS_KEY) {
@@ -857,6 +860,31 @@ export class ElementPins extends Pins {
       ? `${text} (+${state.rate.toFixed(1)}/s)` : text;
   }
 
+  // A box of rows that scrolls (items: {heading} or {label, text, title}):
+  // built again only when its labels change, otherwise its values are set
+  // in place, so the scroll position stays.
+  fillBox(cell, items) {
+    const labels = items.map((i) => i.heading ?? `· ${i.label}`).join("\n");
+    if (cell.dataset.labels !== labels) {
+      cell.dataset.labels = labels;
+      cell.replaceChildren();
+      cell.values = [];
+      let list = null;
+      for (const i of items) {
+        if (i.heading !== undefined) {
+          add(cell, "div", "pin-box-heading", i.heading);
+          list = null;
+          continue;
+        }
+        list ??= add(cell, "dl", "pin-box-list");
+        tip(add(list, "dt", undefined, i.label), i.title);
+        cell.values.push(add(list, "dd"));
+      }
+    }
+    items.filter((i) => i.heading === undefined)
+      .forEach((i, n) => { cell.values[n].textContent = i.text; });
+  }
+
   fillRows(pin) {
     const v = pin.stats;
     const found = new Map((v.properties || []).map((p) => [p.name, p]));
@@ -868,13 +896,34 @@ export class ElementPins extends Pins {
           text: p || v.not_answering === name ? "not answering" : "—" });
         continue;
       }
-      if (isStructure(p.value)) {
+      if (p.value && typeof p.value === "object" &&
+          typeof p.value.sdp === "string") {
+        // A session description: its type, then its groups and their
+        // attributes, in a box.
+        rows.push({ key: name, label: name, prop: name, title: p.blurb,
+          text: p.value.sdp_type ?? "" });
+        const items = [];
+        for (const g of this.texts.sdpGroups(p.value.sdp)) {
+          items.push({ heading: g.title });
+          for (const [k, values] of g.rows)
+            items.push({ label: k, text: values.join("\n"),
+              title: values.some((t) => t.includes("(hidden)"))
+                ? this.texts.hiddenTip : undefined });
+        }
+        rows.push({ key: `${name}.box`, box: items });
+      } else if (isStructure(p.value)) {
         rows.push({ key: name, label: name, prop: name, text: "",
           title: `${p.blurb}\n${p.value.structure}` });
-        for (const [field, fv] of Object.entries(p.value.fields))
-          rows.push({ key: `${name}.${field}`, label: field, field: true,
-            text: isStructure(fv) ? fv.structure
-              : this.withRate(pin, `${name}.${field}`, fv, v.time) });
+        const fields = Object.entries(p.value.fields).map(([field, fv]) => ({
+          key: `${name}.${field}`, label: field, field: true,
+          text: isStructure(fv) ? fv.structure
+            : this.withRate(pin, `${name}.${field}`, fv, v.time) }));
+        // Many fields (a stats structure): in a box, so the card stays
+        // its size.
+        if (fields.length > BOX_ROWS)
+          rows.push({ key: `${name}.box`, box: fields });
+        else
+          rows.push(...fields);
       } else if (this.texts.isTime(p)) {
         rows.push({ key: name, label: name, prop: name, title: p.blurb,
           text: this.texts.propertyText(p) });
@@ -891,20 +940,26 @@ export class ElementPins extends Pins {
       pin.dl.replaceChildren();
       pin.cells = {};
       for (const r of rows) {
-        const dt = add(pin.dl, "dt", r.field ? "field" : undefined, r.label);
+        if (r.box) {
+          pin.cells[r.key] = add(pin.dl, "dd", "pin-box");
+          continue;
+        }
+        const cls = r.field ? "field" : undefined;
+        const dt = add(pin.dl, "dt", cls, r.label);
         tip(dt, r.title);
         if (r.prop) {
           const x = button(dt, "pin-prop-close", "close", "Unpin this property");
           x.addEventListener("click", () => this.toggleProperty(pin.path,
             r.prop));
         }
-        pin.cells[r.key] = add(pin.dl, "dd", r.field ? "field" : undefined);
+        pin.cells[r.key] = add(pin.dl, "dd", cls);
       }
     }
-    for (const r of rows)
-      pin.cells[r.key].textContent = r.text;
-    pin.summary.textContent = pin.folded && rows.length
-      ? `${rows[0].label}: ${rows.find((r) => r.field)?.text ?? rows[0].text}`
-      : "";
+    for (const r of rows) {
+      if (r.box)
+        this.fillBox(pin.cells[r.key], r.box);
+      else
+        pin.cells[r.key].textContent = r.text;
+    }
   }
 }

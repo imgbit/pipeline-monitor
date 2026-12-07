@@ -537,7 +537,10 @@ default), `min`, `max`.
 `{"nick":"paused","value":3}`; flags `{"flags":["discont"]}`; caps
 `{"caps":"…"}`; structures `{"structure":"name","fields":{…}}`; fractions
 `"30/1"`; arrays and lists as JSON arrays; samples
-`{"type":"GstSample","caps":"…"}`; other types `{"type":"GType name"}`.
+`{"type":"GstSample","caps":"…"}`; since 0.17 a webrtcbin's session
+descriptions `{"type":"GstWebRTCSessionDescription","sdp_type":"offer",
+"sdp":"v=0…"}` (`a=ice-pwd` hidden unless `secrets=show`; `null` when
+there is none); other types `{"type":"GType name"}`.
 Text that is not valid UTF-8 is repaired with replacement characters.
 
 A getter that does not return within 300 ms: the property has

@@ -8,7 +8,7 @@ import { isTimeProperty, propertyText, setPropertyUnit, showDetails,
   updateLatencyDetails,
   updateProblemsDetails, updateProperties, updateQueueDetails,
   updateSinkTiming, valueText,
-  updateAppStream, updateAppLink }
+  updateAppStream, updateAppLink, sdpGroups, HIDDEN_TIP }
   from "./panel.js";
 import { LogView } from "./log.js";
 import { Tooltip, initTips, selectingIn, tip } from "./tooltip.js";
@@ -236,7 +236,8 @@ const elementPins = new ElementPins($("pins"), $("pin-lines"), {
     elementPins.sync(buildIndex(state.graph).elementPaths);
     update();
   },
-}, { valueText, propertyText, isTime: isTimeProperty },
+}, { valueText, propertyText, isTime: isTimeProperty, sdpGroups,
+  hiddenTip: HIDDEN_TIP },
 viewerMode ? null : undefined);
 
 pins.setUnit(TIME_UNITS.includes(loadString(TIME_UNIT_KEY))
