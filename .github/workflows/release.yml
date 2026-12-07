@@ -128,7 +128,10 @@ jobs:
         run: |
           # The add-on module header (GPL-2.0-or-later) is not packaged.
           gpl=$(dpkg -L pipeline-monitor | while read -r f; do
-            [ -f "$f" ] && grep -l "SPDX-License-Identifier: GPL" "$f"; done)
+            if [ -f "$f" ] && grep -q "SPDX-License-Identifier: GPL" "$f"; then
+              echo "$f"
+            fi
+          done)
           [ -z "$gpl" ] || { echo "GPL files in the package: $gpl"; exit 1; }
       - name: Load
         run: |
