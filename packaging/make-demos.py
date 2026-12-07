@@ -210,6 +210,8 @@ EPISODES = {
                      "autovideosink"),
         "seconds": 15,
         "pins": [("videotestsrc", "src"), ("autovideosink", "sink")],
+        # Selected when it opens: its QoS drops, as the problem page says.
+        "selected": "pipeline0/videoconvert0",
     },
 }
 
@@ -298,12 +300,14 @@ def record(name, demo, build, folder):
     return os.path.join(folder, made[0]), list(paths)
 
 
-def pin_view(path, pinned):
-    """Puts the pinned pads in the recording's header, as the page would."""
+def pin_view(path, pinned, selected=None):
+    """Puts the pinned pads (and the selected element) in the recording's
+    header, as the page would."""
     with open(path, encoding="utf-8") as f:
         lines = f.read().splitlines()
     header = json.loads(lines[0])
     header["view"]["pins"] = [{"path": p} for p in pinned]
+    header["view"]["selected"] = selected
     lines[0] = json.dumps(header, separators=(",", ":"), ensure_ascii=False)
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
@@ -337,7 +341,7 @@ def main():
         try:
             start = time.time()
             path, pinned = record(name, demo, args.build, folder)
-            pin_view(path, pinned)
+            pin_view(path, pinned, demo.get("selected"))
             found = private(path)
             if found:
                 sys.exit(f"{name}: the recording names {found}")
