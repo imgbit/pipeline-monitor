@@ -6650,6 +6650,15 @@ wr_shutdown_warning (const gchar * domain, GLogLevelFlags level,
   g_atomic_int_set ((gint *) other, TRUE);
 }
 
+/* libnice also tries UPnP port mapping, which may find its port taken on
+ * a busy machine and warn: not this test's concern (still printed). */
+static gboolean
+wr_not_upnp (const gchar * domain, GLogLevelFlags level,
+    const gchar * message, gpointer data)
+{
+  return g_strcmp0 (domain, "gupnp-context") != 0;
+}
+
 /* A WebRTC connection losing 10 % on the way: its entry (connected, with
  * its streams); the sender hears of the loss from the receiver, the
  * receiver keeps asking for keyframes. */
@@ -6668,6 +6677,7 @@ test_webrtc_problems (void)
     g_test_skip ("webrtcbin, libnice, VP8 or netsim not installed");
     return;
   }
+  g_test_log_set_fatal_handler (wr_not_upnp, NULL);
   pipeline = gst_parse_launch ("webrtcbin name=wr-send "
       "bundle-policy=max-bundle webrtcbin name=wr-recv "
       "bundle-policy=max-bundle videotestsrc is-live=true ! "
@@ -6742,6 +6752,7 @@ test_webrtc_problems (void)
     g_log_set_always_fatal (fatal);
     g_assert_false (g_atomic_int_get (&other));
   }
+  g_test_log_set_fatal_handler (NULL, NULL);
   g_free (loss);
   g_free (keyframes);
 }
