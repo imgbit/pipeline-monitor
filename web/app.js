@@ -1759,10 +1759,14 @@ function countOpened(url, tries = 20) {
     setTimeout(() => countOpened(url, tries - 1), 250);
 }
 
+// Recordings and the demo list are asked for again each time (an unchanged
+// file costs a short answer): a browser would keep a replaced one for a while.
+const FRESH = { cache: "no-cache" };
+
 async function openDemo(demo) {
   countOpened(demo.url);
   try {
-    const r = await fetch(demo.url);
+    const r = await fetch(demo.url, FRESH);
     if (!r.ok)
       throw new Error(r.statusText);
     openRecording(await r.text(), demo.title, { url: demo.url }, demo.title);
@@ -1779,7 +1783,7 @@ async function openLink(url) {
   dock.open("recordings");
   let text;
   try {
-    const r = await fetch(url);
+    const r = await fetch(url, FRESH);
     if (!r.ok)
       throw new Error(r.statusText);
     text = await r.text();
@@ -1799,7 +1803,7 @@ async function openLink(url) {
 // The site's demo recordings: [{title, file, kind, started, last, size}].
 async function loadDemos() {
   try {
-    const r = await fetch(siteList);
+    const r = await fetch(siteList, FRESH);
     const list = await r.json();
     const demos = list.map((d) => ({ ...d,
       url: new URL(d.file, new URL(siteList, location.href)).href }));
