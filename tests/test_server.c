@@ -6367,10 +6367,13 @@ wait_transport (const gchar * name, gboolean (*ready) (JsonObject * t))
   return NULL;
 }
 
+/* A loss can be counted before the first packet is passed on (within the
+ * jitter buffer's latency): both. */
 static gboolean
 some_lost (JsonObject * t)
 {
-  return json_object_get_int_member (t, "lost") > 0;
+  return json_object_get_int_member (t, "lost") > 0 &&
+      json_object_get_int_member (t, "pushed") > 0;
 }
 
 static gboolean
