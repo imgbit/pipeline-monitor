@@ -4792,9 +4792,10 @@ def check_command(browser, serve, tool):
     server.terminate()
     server.wait()
     # This recording, by name: other tests may record into the same folder
-    # meanwhile.
+    # meanwhile. (On Windows the program is serve.exe: "serve_exe".)
     own = max((f for f in os.listdir(RECORDINGS)
-               if re.fullmatch(r"pipeline-monitor-serve-[0-9-]+\.jsonl", f)),
+               if re.fullmatch(r"pipeline-monitor-serve(_exe)?-[0-9-]+\.jsonl",
+                               f)),
               key=lambda f: os.path.getmtime(os.path.join(RECORDINGS, f)))
 
     def run(*args):
