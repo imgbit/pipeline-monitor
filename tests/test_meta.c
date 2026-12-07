@@ -317,6 +317,193 @@ test_streams (void)
   gst_caps_unref (video);
 }
 
+/* A meta type the provider does not know: shown by its name ("GstFooMetaAPI"
+ * as "Foo"), with no fields. */
+static gboolean
+no_init (GstMeta * meta, gpointer params, GstBuffer * buffer)
+{
+  return TRUE;
+}
+
+static const GstMetaInfo *
+own_meta (const gchar * api_name, const gchar * impl_name)
+{
+  static const gchar *tags[] = { NULL };
+  GType api = gst_meta_api_type_register (api_name, tags);
+
+  return gst_meta_register (api, impl_name, sizeof (GstMeta), no_init, NULL,
+      NULL);
+}
+
+static void
+test_other_kinds (void)
+{
+  const PmPadProvider *p = pm_metadata_provider ();
+  gpointer state = p->start (NULL, NULL);
+  GstBuffer *b = gst_buffer_new ();
+  GstBuffer *buffers[1] = { b };
+  gchar *json;
+
+  gst_buffer_add_meta (b, own_meta ("GstPmSceneMetaAPI", "GstPmSceneMeta"),
+      NULL);
+  gst_buffer_add_meta (b, own_meta ("AppDepthMetaAPI", "AppDepthMeta"), NULL);
+  json = message (buffers, 1, state);
+  g_assert_nonnull (strstr (json, "{\"kind\":\"PmScene\",\"source\":"
+          "\"GstPmSceneMeta\""));
+  g_assert_nonnull (strstr (json, "{\"kind\":\"AppDepth\",\"source\":"
+          "\"AppDepthMeta\""));
+  g_free (json);
+  gst_buffer_unref (b);
+  p->stop (state);
+}
+
+/* Every AFD value and spec, and every caption type, by name. */
+static void
+test_names (void)
+{
+  static const struct
+  {
+    GstVideoAFDValue value;
+    const gchar *meaning;
+  } afd[] = {
+    {GST_VIDEO_AFD_16_9_TOP_ALIGNED, "16:9 box, top"},
+    {GST_VIDEO_AFD_14_9_TOP_ALIGNED, "14:9 box, top"},
+    {GST_VIDEO_AFD_GREATER_THAN_16_9, "box wider than 16:9, centre"},
+    {GST_VIDEO_AFD_4_3_FULL_16_9_FULL, "as the coded frame"},
+    {GST_VIDEO_AFD_4_3_FULL_4_3_PILLAR, "4:3, centre"},
+    {GST_VIDEO_AFD_16_9_LETTER_16_9_FULL, "16:9, centre"},
+    {GST_VIDEO_AFD_14_9_LETTER_14_9_PILLAR, "14:9, centre"},
+    {GST_VIDEO_AFD_4_3_FULL_14_9_CENTER, "4:3, protect 14:9"},
+    {GST_VIDEO_AFD_16_9_LETTER_14_9_CENTER, "16:9, protect 14:9"},
+    {GST_VIDEO_AFD_16_9_LETTER_4_3_CENTER, "16:9, protect 4:3"},
+    {GST_VIDEO_AFD_UNAVAILABLE, "reserved"},
+  };
+  static const struct
+  {
+    GstVideoAFDSpec spec;
+    const gchar *name;
+  } specs[] = {
+    {GST_VIDEO_AFD_SPEC_DVB_ETSI, "DVB"},
+    {GST_VIDEO_AFD_SPEC_SMPTE_ST2016_1, "SMPTE ST 2016-1"},
+  };
+  static const struct
+  {
+    GstVideoCaptionType type;
+    const gchar *name;
+  } captions[] = {
+    {GST_VIDEO_CAPTION_TYPE_CEA608_RAW, "CEA-608"},
+    {GST_VIDEO_CAPTION_TYPE_CEA608_S334_1A, "CEA-608 (S334-1A)"},
+    {GST_VIDEO_CAPTION_TYPE_CEA708_CDP, "CEA-708 (CDP)"},
+  };
+  const PmPadProvider *p = pm_metadata_provider ();
+  guint8 cc[3] = { 0x00, 0x14, 0x2c };
+  guint i;
+
+  for (i = 0; i < G_N_ELEMENTS (afd) + G_N_ELEMENTS (specs) +
+      G_N_ELEMENTS (captions); i++) {
+    gpointer state = p->start (NULL, NULL);
+    GstBuffer *b = gst_buffer_new ();
+    GstBuffer *buffers[1] = { b };
+    const gchar *want;
+    gchar *json, *field;
+
+    if (i < G_N_ELEMENTS (afd)) {
+      gst_buffer_add_video_afd_meta (b, 0, GST_VIDEO_AFD_SPEC_ATSC_A53,
+          afd[i].value);
+      want = afd[i].meaning;
+    } else if (i < G_N_ELEMENTS (afd) + G_N_ELEMENTS (specs)) {
+      guint j = i - G_N_ELEMENTS (afd);
+
+      gst_buffer_add_video_afd_meta (b, 0, specs[j].spec,
+          GST_VIDEO_AFD_16_9_TOP_ALIGNED);
+      want = specs[j].name;
+    } else {
+      guint j = i - G_N_ELEMENTS (afd) - G_N_ELEMENTS (specs);
+
+      gst_buffer_add_video_caption_meta (b, captions[j].type, cc, sizeof (cc));
+      want = captions[j].name;
+    }
+    json = message (buffers, 1, state);
+    field = g_strdup_printf ("\"%s\"", want);
+    if (strstr (json, field) == NULL)
+      g_error ("%u: %s not in %s", i, field, json);
+    g_free (field);
+    g_free (json);
+    gst_buffer_unref (b);
+    p->stop (state);
+  }
+}
+
+/* More kinds than it keeps, more fields than it shows, a value longer than
+ * it keeps, more bytes than it shows: cut, nothing lost on the way. */
+static void
+test_limits (void)
+{
+  static const gchar *tags[] = { NULL };
+  const PmPadProvider *p = pm_metadata_provider ();
+  gpointer state = p->start (NULL, NULL);
+  GstBuffer *b = gst_buffer_new ();
+  GstBuffer *buffers[1] = { b };
+  GstCustomMeta *custom;
+  gchar *long_text = g_strnfill (5000, 'x');
+  guint8 bytes[300] = { 0 };
+  gchar *json, *at;
+  guint i, items = 0;
+
+  for (i = 0; i < 30; i++) {
+    gchar *name = g_strdup_printf ("pm-many-%u", i);
+
+    gst_meta_register_custom (name, tags, NULL, NULL, NULL);
+    gst_buffer_add_custom_meta (b, name);
+    g_free (name);
+  }
+  custom = gst_buffer_add_custom_meta (b, "pm-test-meta");
+  gst_structure_set (gst_custom_meta_get_structure (custom), "a", G_TYPE_INT,
+      1, "b", G_TYPE_INT, 2, "c", G_TYPE_INT, 3, "d", G_TYPE_INT, 4, "e",
+      G_TYPE_INT, 5, NULL);
+  json = message (buffers, 1, state);
+  for (at = json; (at = strstr (at, "{\"kind\":")) != NULL; at++)
+    items++;
+  g_assert_cmpuint (items, ==, 24);
+  g_assert_null (strstr (json, "pm-many-29"));
+  g_free (json);
+  gst_buffer_unref (b);
+  p->stop (state);
+
+  state = p->start (NULL, NULL);
+  b = gst_buffer_new ();
+  buffers[0] = b;
+  custom = gst_buffer_add_custom_meta (b, "pm-test-meta");
+  gst_structure_set (gst_custom_meta_get_structure (custom), "a", G_TYPE_INT,
+      1, "b", G_TYPE_INT, 2, "c", G_TYPE_INT, 3, "d", G_TYPE_INT, 4, "e",
+      G_TYPE_INT, 5, NULL);
+  gst_buffer_add_video_caption_meta (b, GST_VIDEO_CAPTION_TYPE_CEA608_RAW,
+      bytes, sizeof (bytes));
+  json = message (buffers, 1, state);
+  g_assert_nonnull (strstr (json, "\"d\":\"4\"}"));
+  g_assert_null (strstr (json, "\"e\":"));
+  g_assert_nonnull (strstr (json, "00 00 …\""));
+  g_free (json);
+  gst_buffer_unref (b);
+  p->stop (state);
+
+  /* A field value over 4 KB: kept up to 4 KB. */
+  state = p->start (NULL, NULL);
+  b = gst_buffer_new ();
+  buffers[0] = b;
+  custom = gst_buffer_add_custom_meta (b, "pm-test-meta");
+  gst_structure_set (gst_custom_meta_get_structure (custom), "note",
+      G_TYPE_STRING, long_text, NULL);
+  json = message (buffers, 1, state);
+  /* Sent whole the first time: 4096 of them, not one more. */
+  g_assert_nonnull (strstr (json, long_text + 5000 - 4096));
+  g_assert_null (strstr (json, long_text + 5000 - 4097));
+  g_free (json);
+  gst_buffer_unref (b);
+  p->stop (state);
+  g_free (long_text);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -331,5 +518,8 @@ main (int argc, char **argv)
   g_test_add_func ("/meta/long-value", test_long_value);
   g_test_add_func ("/meta/caption-padding", test_caption_padding);
   g_test_add_func ("/meta/streams", test_streams);
+  g_test_add_func ("/meta/other-kinds", test_other_kinds);
+  g_test_add_func ("/meta/names", test_names);
+  g_test_add_func ("/meta/limits", test_limits);
   return g_test_run ();
 }

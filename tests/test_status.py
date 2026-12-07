@@ -691,7 +691,7 @@ def follow_ends(tool):
             element(3, "free", "fakesink"), element(4, "pulled", "fakesink"),
             element(5, "waiting", "fakesink"), element(6, "conv",
                                                        "videoconvert"),
-            element(7, "in", "srtsrc")]}])
+            element(7, "in", "srtsrc"), element(8, "rtc", "webrtcbin")]}])
 
     def sink(eid, name, **fields):
         return {"element": eid, "path": f"p/{name}", "pulls": False,
@@ -713,7 +713,25 @@ def follow_ends(tool):
         qos=[{"element": 6, "path": "p/conv", "processed": None,
               "dropped": 7}],
         transport=[{"element": 7, "path": "p/in", "kind": "srt-receive",
-                    "links": [link(9000), link(800)]}])
+                    "links": [link(9000), link(800)]},
+                   {"element": 8, "path": "p/rtc", "kind": "webrtc",
+                    "connection": "connected", "ice": "connected",
+                    "dtls": "connected", "rtt_ms": 41.5,
+                    "route": {"local": "srflx", "remote": "relay",
+                              "protocol": "udp"},
+                    "streams": [
+                        {"media": "video", "direction": "send",
+                         "codec": "VP8", "packets": 1200, "bytes": 900000,
+                         "bitrate": 2400000, "lost": None,
+                         "fraction_lost": 0.031, "jitter_ms": 2.5,
+                         "rtt_ms": 41.5, "nack": 12, "pli": 3, "fir": 1,
+                         "discarded": None, "duplicated": None},
+                        {"media": "audio", "direction": "receive",
+                         "codec": None, "packets": 800, "bytes": 64000,
+                         "bitrate": None, "lost": 4, "fraction_lost": None,
+                         "jitter_ms": None, "rtt_ms": None, "nack": 0,
+                         "pli": 0, "fir": 0, "discarded": 0,
+                         "duplicated": 0}]}])
     pads = {**msg("pads", pads=[{"pad": 30, "pad_path": "p/out:sink",
                                  "element": 2}]), "time": now + 200000}
     script = [(0, msg("hello", version="0.15.0", gstreamer="1.28.0",
@@ -739,9 +757,21 @@ def follow_ends(tool):
                            ("conv", "QoS: dropped 7 buffers\n"),
                            ("in", "SRT, receiving:\n  packets 9000 · lost "
                             "2 · retransmitted 2 · dropped 0 · RTT 12.5 ms · "
-                            "2.4 Mbit/s · latency 125 ms\n  packets 800")):
+                            "2.4 Mbit/s · latency 125 ms\n  packets 800"),
+                           ("rtc", "WebRTC: connected · ICE connected · DTLS "
+                            "connected\n  route srflx <-> relay, udp\n"
+                            "  round trip 41.5 ms\n"
+                            "  video sent: VP8 · 1200 packets · 2400 kbit/s "
+                            "· lost 3.1 % · jitter 2.5 ms · NACK 12 · "
+                            "keyframe requests 4\n"
+                            "  audio received: ? · 800 packets · lost 4\n")):
             code, out, _ = status(tool, "--url", url, "--element", name)
             check(text in out, f"--element {name} has {text!r}", out)
+        # Over a time: what the SRT links dropped meanwhile, summed.
+        code, out, _ = status(tool, "--url", url, "--element", "in",
+                              "--for", "1")
+        check(re.search(r"\n  dropped 0 during the [0-9.]+ s\n", out),
+              "--element in --for: the links' drops meanwhile", out)
         # --pad until the program ends: each second, then exit 3.
         code, out, err = status(tool, "--url", url, "--pad", "out:sink")
         check(code == 3 and "the program ended" in err and

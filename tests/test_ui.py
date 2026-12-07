@@ -2616,6 +2616,7 @@ def check_viewer(browser, rows, url):
     check_problem_recording(browser, os.path.join(RECORDINGS, name))
     check_pad_events(browser, os.path.join(RECORDINGS, name))
     check_recorded_media(browser, os.path.join(RECORDINGS, name))
+    check_media_notes(browser, os.path.join(RECORDINGS, name))
     check_finding_age(browser, os.path.join(RECORDINGS, name))
     check_performance_recording(browser, os.path.join(RECORDINGS, name))
     check_switch_recordings(browser, os.path.join(RECORDINGS, name))
@@ -3096,7 +3097,8 @@ def check_transport(browser, good):
                  "pads": [], "children": [
                      element(2, "in", "srtsrc", "GstSRTSrc"),
                      element(3, "jb", "rtpjitterbuffer",
-                             "GstRtpJitterBuffer")]}]}
+                             "GstRtpJitterBuffer"),
+                     element(4, "rtc", "webrtcbin", "GstWebRTCBin")]}]}
 
     def link(packets):
         return {"packets": packets, "lost": 4, "retransmitted": 4,
@@ -3110,7 +3112,25 @@ def check_transport(browser, good):
                   {"element": 3, "path": "p/jb", "kind": "rtp",
                    "pushed": 5000, "lost": 52, "late": 3, "duplicates": 0,
                    "jitter": 1500000, "rtx_requests": 40,
-                   "rtx_success": 37, "rtx_rtt": 20000000}]}
+                   "rtx_success": 37, "rtx_rtt": 20000000},
+                  {"element": 4, "path": "p/rtc", "kind": "webrtc",
+                   "connection": "connected", "ice": "connected",
+                   "dtls": "connected", "rtt_ms": 41.5,
+                   "route": {"local": "srflx", "remote": "relay",
+                             "protocol": "udp"},
+                   "streams": [
+                       {"media": "video", "direction": "send",
+                        "codec": "VP8", "packets": 1200, "bytes": 900000,
+                        "bitrate": 2400000, "lost": None,
+                        "fraction_lost": 0.031, "jitter_ms": 2.5,
+                        "rtt_ms": 41.5, "nack": 12, "pli": 3, "fir": 1,
+                        "discarded": None, "duplicated": None},
+                       {"media": "audio", "direction": "receive",
+                        "codec": None, "packets": 800, "bytes": 64000,
+                        "bitrate": None, "lost": 4, "fraction_lost": None,
+                        "jitter_ms": 12.25, "rtt_ms": None, "nack": 0,
+                        "pli": 0, "fir": 0, "discarded": 2,
+                        "duplicated": 1}]}]}
     # Recorded with jb selected: its section is there once the levels are,
     # though the panel was built before them.
     path = open_messages(browser, {**header, "view": {"selected": "p/jb"}},
@@ -3138,7 +3158,18 @@ def check_transport(browser, good):
               "caller 1 dropped": "Not through within the latency"}),
             ("jb", ("RTP", "lost\n52", "late\n3", "jitter\n1.5 ms",
                     "37 of 40 · RTT 20.0 ms"),
-             {"lost": "Never arrived", "late": "Arrived after their time"})):
+             {"lost": "Never arrived", "late": "Arrived after their time"}),
+            ("rtc", ("WebRTC",
+                     "state\nconnected · ICE connected · DTLS connected",
+                     "route\nsrflx ↔ relay, UDP", "round trip\n42 ms",
+                     "video sent\nVP8 · 1200 packets · 2400 kbit/s · "
+                     "lost 3.1 % · jitter 2.5 ms · NACK 12 · keyframe "
+                     "requests 4",
+                     "audio received\naudio · 800 packets · lost 4 · "
+                     "jitter 12 ms · discarded 2 · duplicated 1"),
+             {"route": "relay: through a TURN server",
+              "video sent": "as the far end reports them",
+              "audio received": "as they arrive"})):
         node = browser.eval(f"{element_selector(name)}?.dataset.id")
         assert browser.click_until(
             f'#graph .node[data-id="{node}"] > rect.box',
@@ -3900,6 +3931,82 @@ def check_recorded_media(browser, good):
     assert not browser.errors, f"errors in the page: {browser.errors}"
     browser.click("#viewing-close")
     os.remove(file)
+
+
+# A pinned raw pad with nothing of its kind in the recording says why: no
+# levels kept; pictures only with record-pictures=on; pictures kept, but
+# none of this pad at this moment.
+def check_media_notes(browser, good):
+    with open(good) as f:
+        header = json.loads(f.readline())
+    started = header["started"]
+
+    def pad(pad_id, owner, caps):
+        return {"id": pad_id, "name": "src", "path": f"p/{owner}:src",
+                "direction": "src", "presence": "always", "ghost": False,
+                "mode": "push", "caps": caps}
+
+    def element(element_id, name, factory, pads):
+        return {"id": element_id, "name": name, "path": f"p/{name}",
+                "factory": factory, "type": "GstElement", "bin": False,
+                "state": "PLAYING", "children": [], "pads": pads}
+    graph = {"type": "graph", "protocol": 1, "time": started, "links": [],
+             "threads": [], "pipelines": [{
+                 "id": 1, "name": "p", "path": "p", "factory": "pipeline",
+                 "type": "GstPipeline", "bin": True, "state": "PLAYING",
+                 "pads": [], "children": [
+                     element(2, "mic", "audiotestsrc", [pad(
+                         12, "mic", "audio/x-raw, format=(string)S16LE")]),
+                     element(3, "cam", "videotestsrc", [pad(
+                         13, "cam", "video/x-raw, format=(string)I420")]),
+                     element(4, "cam2", "videotestsrc", [pad(
+                         14, "cam2", "video/x-raw, format=(string)I420")])]}]}
+    at = started + 1000000
+    pads = {"type": "pads", "protocol": 1, "time": at, "pads": [
+        {"pad": i, "pad_path": f"p/{name}:src"}
+        for i, name in ((12, "mic"), (13, "cam"), (14, "cam2"))]}
+    end = {"type": "end", "protocol": 1, "time": at + 1000000,
+           "reason": "stopped"}
+    view = {"view": {"pins": [{"path": f"p/{n}:src"}
+                              for n in ("mic", "cam", "cam2")]}}
+
+    def card(name):
+        return ("[...document.querySelectorAll('.pin-card')].find(c => "
+                f"c.querySelector('.pin-title')?.textContent === '{name}:src')")
+
+    cards = ("[...document.querySelectorAll('.pin-card')].map(c => "
+             "c.querySelector('.pin-title')?.textContent + ': ' + "
+             "c.innerText.slice(0, 80)).join(' | ')")
+
+    step = "document.getElementById('play-step').textContent"
+
+    def shows(name, text):
+        assert browser.wait(f"{card(name)}?.innerText.includes("
+                            f"{json.dumps(text)})"), \
+            f"{name}: no {text!r} in {browser.eval(card(name) + '?.innerText')}" \
+            f" (cards: {browser.eval(cards)}, at " \
+            f"{browser.eval(step)})"
+
+    picture = {"format": "I420", "width": 2, "height": 2, "picture": {
+        "width": 1, "height": 1, "pts": 0, "brightness_avg": 1,
+        "brightness_max": 1, "black": False, "unchanged_for": 0,
+        "rgb": base64.b64encode(bytes([255] * 3)).decode()}}
+    for n, (messages, texts) in enumerate((
+            ([graph, pads, end],
+             (("mic", "Audio levels are not kept in this recording."),
+              ("cam", "Pictures are kept with record-pictures=on."))),
+            ([graph, pads, {"type": "video", "protocol": 1, "time": at,
+                            "video": [{"pad": 13, "pad_path": "p/cam:src",
+                                       **picture}]}, end],
+             (("cam2", "No picture at this moment."),)))):
+        path = open_messages(browser, {**header, **view}, messages,
+                             f"media-notes-{n}.jsonl")
+        browser.click("#step-next")
+        for name, text in texts:
+            shows(name, text)
+        browser.click("#viewing-close")
+        os.remove(path)
+    assert not browser.errors, f"errors in the page: {browser.errors}"
 
 
 # A recording saved around a problem names it in its title.
