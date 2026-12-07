@@ -597,7 +597,8 @@ export class Pins {
     const l = s.last;
     // The window grows for sparse streams; say over how long.
     const over = w && w.seconds > 1.5 ? ` (${Math.round(w.seconds)} s)` : "";
-    const rate = w ? `${w.buffers_per_s.toFixed(1)}${pin.video ? " ≈ fps" : ""}` +
+    const fps = pin.video && w?.buffers_per_s > 0 ? " ≈ fps" : "";
+    const rate = w ? `${w.buffers_per_s.toFixed(1)}${fps}` +
       over : "—";
     set("rate", rate);
     set("bytes", w ? `${formatBytes(w.bytes_per_s)}/s` : "—");

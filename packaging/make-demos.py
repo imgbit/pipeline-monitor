@@ -41,20 +41,30 @@ def launch(args, env=None):
                    stdout=subprocess.DEVNULL)
 
 
+def swelling(live, buffers, seconds=10):
+    """Stereo audio that swells and fades every few seconds (two tones
+    beating), so the meters move."""
+    src = (f"audiotestsrc is-live={'true' if live else 'false'} "
+           f"num-buffers={buffers} volume=0.4")
+    return (f"{src} freq=440 ! swell. {src} freq={440 + 1 / seconds:g} ! "
+            "swell. "
+            "audiomixer name=swell ! audioconvert ! "
+            "audio/x-raw,rate=48000,channels=2")
+
+
 def make_movie():
     """20 s of H.264 video and AAC audio in an MP4."""
     os.makedirs(MEDIA, exist_ok=True)
     movie = f"{MEDIA}/movie.mp4"
-    # Made again when it is the older, mono one.
-    marker = f"{MEDIA}/movie-stereo"
+    # Made again when it is an older one (mono, or a steady tone).
+    marker = f"{MEDIA}/movie-swelling-10s"
     if not os.path.exists(marker) and os.path.exists(movie):
         os.remove(movie)
     if not os.path.exists(movie):
         launch(("videotestsrc num-buffers=600 pattern=ball ! "
                 "video/x-raw,format=I420,width=1280,height=720,"
                 "framerate=30/1 ! x264enc ! h264parse ! queue ! mux. "
-                "audiotestsrc num-buffers=940 ! "
-                "audio/x-raw,rate=48000,channels=2 ! "
+                f"{swelling(False, 940)} ! "
                 "avenc_aac ! aacparse ! queue ! mux. "
                 f"mp4mux name=mux ! filesink location={movie}").split())
         open(marker, "w").close()
@@ -93,8 +103,8 @@ DEMOS = {
                      "queue name=video-queue ! "
                      "x264enc speed-preset=slower tune=zerolatency ! "
                      "h264parse ! mux. "
-                     "audiotestsrc num-buffers=2344 ! "
-                     "audio/x-raw,rate=48000,channels=2 ! "
+                     # Encoded about 4x faster than it plays: a slower swell.
+                     f"{swelling(False, 2344, 25)} ! "
                      "queue name=audio-queue ! "
                      "avenc_aac ! aacparse ! mux. "
                      "mp4mux name=mux ! "
@@ -115,8 +125,7 @@ DEMOS = {
                      "video/x-raw,width=1920,height=1080,framerate=30/1 ! "
                      "x264enc speed-preset=veryslow threads=2 ! h264parse ! "
                      "queue ! mux. "
-                     "audiotestsrc is-live=true num-buffers=560 ! "
-                     "audio/x-raw,rate=48000,channels=2 ! avenc_aac ! "
+                     f"{swelling(True, 560)} ! avenc_aac ! "
                      "aacparse ! "
                      "queue ! mux. "
                      "mp4mux name=mux ! "
@@ -154,8 +163,6 @@ DEMOS = {
                      "split. ! x264enc ! h264parse ! mp4mux ! "
                      f"filesink location={MEDIA}/tee.mp4"),
         "seconds": 8,
-        # The one frame the display got before the tee was held.
-        "pins": [("videoconvert", "src")],
     },
     "playbin3-snapshot": {
         "title": "A snapshot of playbin3: every element, every property",
