@@ -5042,14 +5042,15 @@ test_performance (void)
   stop_pipeline (pipeline);
 }
 
-/* The average share of a core the thread named name had in a few
- * "performance" messages. */
+/* The lowest share of a core the thread named name had in a few
+ * "performance" messages (the rule wants every sample busy, not the
+ * average). */
 static gdouble
-mean_cpu (const gchar * name)
+lowest_cpu (const gchar * name)
 {
   SoupSession *session = soup_session_new ();
   gchar *url = server_url ("ws");
-  gdouble sum = 0;
+  gdouble lowest = G_MAXDOUBLE;
   WsClient client;
   gint n, seen = 0;
 
@@ -5066,7 +5067,7 @@ mean_cpu (const gchar * name)
 
       if (g_strcmp0 (json_object_get_string_member (t, "name"), name) == 0 &&
           !json_object_get_null_member (t, "cpu")) {
-        sum += json_object_get_double_member (t, "cpu");
+        lowest = MIN (lowest, json_object_get_double_member (t, "cpu"));
         seen++;
       }
     }
@@ -5076,7 +5077,7 @@ mean_cpu (const gchar * name)
   ws_disconnect (&client);
   g_free (url);
   g_object_unref (session);
-  return seen ? sum / seen : 0;
+  return seen ? lowest : 0;
 }
 
 /* A sink that syncs to the clock asks for more frames of noise than any
@@ -5129,15 +5130,15 @@ test_busy_thread (void)
       g_error ("unexpected busy-thread finding: %s", last);
     json_node_unref (found);
   } else {
-    gdouble mean = mean_cpu ("bt-src:src");
+    gdouble lowest = lowest_cpu ("bt-src:src");
 
     /* Short of a whole core, samples go above and below the threshold. */
-    if (mean >= 0.98)
-      g_error ("bt-src:src at %.0f %% of a core, but not reported; "
-          "findings: %s", mean * 100, last);
+    if (lowest >= 0.98)
+      g_error ("bt-src:src at %.0f %% of a core or more, but not reported; "
+          "findings: %s", lowest * 100, last);
     else {
-      gchar *why = g_strdup_printf ("bt-src:src got only %.0f %% of a core "
-          "on this machine, too uneven to show", mean * 100);
+      gchar *why = g_strdup_printf ("bt-src:src got as little as %.0f %% of "
+          "a core on this machine, too uneven to show", lowest * 100);
 
       g_test_skip (why);
       g_free (why);
