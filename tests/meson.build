@@ -80,10 +80,12 @@ test_server = executable('test_server',
   include_directories : include_directories('../src/core', '../src/server'),
   dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep, soup_dep, json_glib_dep, gmodule_dep, gst_net_dep, gst_sdp_dep])
 
+# Many tests wait real seconds (problems after 5 s): about 230 s on a
+# slow macOS runner.
 test('server', test_server,
   env : test_env,
   depends : [gstpipelinemonitor],
-  timeout : 240)
+  timeout : 360)
 
 test_options = executable('test_options', 'test_options.c',
   c_args : ['-DGST_USE_UNSTABLE_API'],
