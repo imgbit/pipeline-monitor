@@ -6850,6 +6850,47 @@ test_check_stalled (void)
   g_free (text);
 }
 
+/* Data still moving upstream while a sink gets none: the element nearest
+ * the sink that gets data but gives none is named (identity set to drop
+ * everything); not a valve closed on purpose. */
+static void
+test_check_stalled_sink (void)
+{
+  GstElement *pipeline = run_pipeline ("videotestsrc is-live=true ! "
+      "video/x-raw,width=16,height=16,framerate=30/1 ! tee name=ss-split "
+      "ss-split. ! queue ! identity name=ss-stuck ! fakesink name=ss-sink "
+      "async=false ss-split. ! queue ! valve name=ss-valve ! fakesink "
+      "async=false");
+  GstElement *stuck = gst_bin_get_by_name (GST_BIN (pipeline), "ss-stuck");
+  GstElement *valve = gst_bin_get_by_name (GST_BIN (pipeline), "ss-valve");
+  gchar *id = element_finding ("stalled", "ss-stuck");
+  gchar *closed = element_finding ("stalled", "ss-valve");
+  gchar *findings;
+  JsonNode *node;
+  const gchar *text;
+
+  g_usleep (G_USEC_PER_SEC);
+  g_object_set (stuck, "drop-probability", 1.0, NULL);
+  g_object_set (valve, "drop", TRUE, NULL);
+  expect_finding (id, 12, &node);
+  text = json_object_get_string_member (json_node_get_object (node), "text");
+  g_assert_nonnull (strstr (text, "gets data but has sent nothing for"));
+  g_assert_nonnull (strstr (text, "(to pipeline"));
+  g_assert_nonnull (strstr (text, "/ss-sink)"));
+  json_node_unref (node);
+  get_status ("api/findings", "GET", NULL, &findings, NULL);
+  g_assert_null (strstr (findings, closed));
+  g_free (findings);
+  /* Flowing again: gone. */
+  g_object_set (stuck, "drop-probability", 0.0, NULL);
+  g_assert_true (finding_gone (id, 5));
+  gst_object_unref (stuck);
+  gst_object_unref (valve);
+  stop_pipeline (pipeline);
+  g_free (id);
+  g_free (closed);
+}
+
 /* Sources whose pads get no caps are not silent while data goes through:
  * filesrc (its template is ANY) pulled from or pushing, and an appsrc with
  * no caps pushing buffer lists. All at once, to wait only once. */
@@ -7140,6 +7181,7 @@ main (int argc, char **argv)
   g_test_add_func ("/server/check-late-sink", test_check_late_sink);
   g_test_add_func ("/server/check-silent-source", test_check_silent_source);
   g_test_add_func ("/server/check-stalled", test_check_stalled);
+  g_test_add_func ("/server/check-stalled-sink", test_check_stalled_sink);
   g_test_add_func ("/server/sources-not-silent", test_sources_not_silent);
   g_test_add_func ("/server/origin-check", test_origin_check);
   g_test_add_func ("/server/port-fallback", test_port_fallback);

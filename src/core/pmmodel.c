@@ -1343,6 +1343,7 @@ pm_spot_free (PmSpot * spot)
   g_free (spot->path);
   g_free (spot->element_path);
   g_free (spot->detail);
+  g_free (spot->other);
   g_free (spot);
 }
 
@@ -1665,6 +1666,93 @@ pm_model_stalled_sources (PmModel * model, gint now_ms, gint min_ms,
       gchar *seconds = g_strdup_printf ("%d", quiet / 1000);
 
       g_ptr_array_add (found, spot_new (element, NULL, seconds));
+      g_free (seconds);
+    }
+  }
+  g_mutex_unlock (&model->lock);
+  return found;
+}
+
+/* The push timing of a pad still in the model: its last push's end (0:
+ * none), whether one is held, whether EOS went out. */
+static gboolean
+pad_timing (PmPad * pad, gint * end, gboolean * held, gboolean * ended)
+{
+  GstPad *object = g_weak_ref_get (&pad->ref);
+  PmPushTiming *t;
+
+  if (object == NULL)
+    return FALSE;
+  t = g_object_get_qdata (G_OBJECT (object), timing_quark ());
+  *end = t ? g_atomic_int_get (&t->end_ms) : 0;
+  *held = t && g_atomic_int_get (&t->start_ms) != 0;
+  *ended = t && g_atomic_int_get (&t->ended);
+  gst_object_unref (object);
+  return TRUE;
+}
+
+typedef struct
+{
+  gint now_ms, min_ms;
+} PmRecent;
+
+/* A src pad that pushed within min_ms. */
+static gboolean
+pushed_recently (gpointer key, PmPad * pad, gpointer data)
+{
+  PmRecent *r = data;
+  gint end;
+  gboolean held, ended;
+
+  return pad->direction == GST_PAD_SRC && pad_timing (pad, &end, &held,
+      &ended) && !ended && end != 0 && r->now_ms - (end - 1) < r->min_ms;
+}
+
+GPtrArray *
+pm_model_stalled_sinks (PmModel * model, gint now_ms, gint min_ms)
+{
+  GPtrArray *found = spots_new ();
+  GHashTableIter iter;
+  gpointer value;
+  PmRecent recent = { now_ms, min_ms };
+
+  g_mutex_lock (&model->lock);
+  g_hash_table_iter_init (&iter, model->elements);
+  while (g_hash_table_iter_next (&iter, NULL, &value)) {
+    PmElement *element = value;
+    guint i;
+
+    if (!is_sink (model, element) || element->state != GST_STATE_PLAYING)
+      continue;
+    for (i = 0; i < element->pads->len; i++) {
+      gpointer start = g_ptr_array_index (element->pads, i);
+      PmPad *pad = g_hash_table_lookup (model->pads, start);
+      PmLink *link = g_hash_table_lookup (model->links_by_sink, start);
+      PmPad *feeder, *into;
+      PmLink *on;
+      gpointer moving;
+      gint end;
+      gboolean held, ended;
+      gchar *seconds;
+      PmSpot *spot;
+
+      if (pad == NULL || link == NULL || sparse_caps (pad->caps))
+        continue;
+      feeder = g_hash_table_lookup (model->pads, link->src);
+      if (feeder == NULL || !pad_timing (feeder, &end, &held, &ended) ||
+          end == 0 || held || ended || now_ms - (end - 1) < min_ms)
+        continue;
+      /* Where data still moves: the element it goes into gets data and
+       * gives none towards this sink. */
+      moving = nearest_pad (model, start, FALSE, pushed_recently, &recent);
+      on = moving ? g_hash_table_lookup (model->links_by_src, moving) : NULL;
+      into = on ? g_hash_table_lookup (model->pads, on->sink) : NULL;
+      if (into == NULL || into->element == element)
+        continue;
+      seconds = g_strdup_printf ("%d", (now_ms - (end - 1)) / 1000);
+      spot = spot_new (into->element, NULL, seconds);
+      spot->other = element_path (element);
+      g_ptr_array_add (found, spot);
       g_free (seconds);
     }
   }

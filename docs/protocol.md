@@ -255,8 +255,11 @@ the task has ended.
   10 s). Since 0.18 `stalled`: at a source in PLAYING, whose data stopped
   after flowing for `stalled-after` (5 s), with no push held; a live
   source that ended its stream (EOS) while its pipeline plays on counts
-  too, a source that is not live ending its stream does not. Subtitle,
-  text and metadata streams are left out.
+  too, a source that is not live ending its stream does not. Also at the
+  element nearest a sink that still gets data but has given none towards
+  it while the sink, which had data, got none for that time (not a valve
+  set to drop, not an output-selector). Subtitle, text and metadata
+  streams are left out.
 - `text` says what was found, `hint` what it means; both state only what
   was observed.
 - `count`, `first`, `last` when the problem repeats.

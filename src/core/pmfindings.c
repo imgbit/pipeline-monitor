@@ -495,6 +495,52 @@ srt_listener_once (GstElement * element)
       "listener") == 0;
 }
 
+/* An element that still gets data but gives none towards a sink that has
+ * had none for a while; not one that drops on purpose (a valve set to
+ * drop, an output-selector's other branches). */
+static void
+add_stalled_sinks (PmFindings * self, GPtrArray * findings)
+{
+  GPtrArray *stalled = pm_model_stalled_sinks (self->model,
+      pm_model_now_ms (), self->stalled_ms);
+  GHashTable *named = g_hash_table_new (g_int64_hash, g_int64_equal);
+  guint i;
+
+  for (i = 0; i < stalled->len; i++) {
+    PmSpot *s = g_ptr_array_index (stalled, i);
+    GstElement *element;
+
+    /* Once per element, also when it feeds several sinks. */
+    if (g_hash_table_contains (named, &s->element))
+      continue;
+    g_hash_table_add (named, &s->element);
+    element = pm_model_get_element (self->model, s->element);
+    GstElementFactory *factory = element ?
+        gst_element_get_factory (element) : NULL;
+    const gchar *name = factory ?
+        gst_plugin_feature_get_name (GST_PLUGIN_FEATURE (factory)) : "";
+    gboolean on_purpose = g_strcmp0 (name, "output-selector") == 0;
+    PmFinding *f;
+
+    if (g_strcmp0 (name, "valve") == 0)
+      g_object_get (element, "drop", &on_purpose, NULL);
+    if (element != NULL)
+      gst_object_unref (element);
+    if (on_purpose)
+      continue;
+    f = finding_new ("stalled", PM_WARNING, s->element, s->element_path, 0,
+        NULL);
+    f->text = g_strdup_printf ("%s gets data but has sent nothing for %s s "
+        "(to %s)", s->path, s->detail, s->other);
+    f->hint = g_strdup ("Data still arrives at it, but nothing comes out: "
+        "it may be waiting (e.g. a decoder for a keyframe after losses), "
+        "dropping everything, or stuck.");
+    g_ptr_array_add (findings, f);
+  }
+  g_hash_table_unref (named);
+  g_ptr_array_unref (stalled);
+}
+
 /* Sources whose data stopped after flowing; a live source that ended its
  * stream (EOS) while its pipeline plays on counts too (a file's end does
  * not). */
@@ -505,6 +551,7 @@ add_stalled (PmFindings * self, GPtrArray * findings)
 
   if (self->stalled_ms <= 0)
     return;
+  add_stalled_sinks (self, findings);
   for (pass = 0; pass < 2; pass++) {
     gboolean ended = pass == 1;
     GPtrArray *stalled = pm_model_stalled_sources (self->model,

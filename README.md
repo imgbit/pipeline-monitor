@@ -16,7 +16,8 @@ variable, without changing your application, and open http://127.0.0.1:8765/.
 
 - The pipeline as a graph, live: elements, pads, links, nested bins, states
 - Problems found and named, with what they mean: data stopped or blocked,
-  a stream that stalled (the sender or the network went away),
+  a stream that stalled (the sender or the network went away, or an
+  element that stopped giving output),
   formats that do not match, a pipeline stuck in a state, full queues,
   sinks behind their time, frames dropped before the sink, SRT, RTP and
   WebRTC losses, and more

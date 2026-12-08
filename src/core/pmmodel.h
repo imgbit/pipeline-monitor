@@ -141,6 +141,8 @@ typedef struct
   /* The pad's path if there is one, else the element's; the element's. */
   gchar *path, *element_path;
   gchar *detail;
+  /* A second place it concerns (a stalled sink's path), or NULL. */
+  gchar *other;
 } PmSpot;
 
 void pm_spot_free (PmSpot * spot);
@@ -152,6 +154,11 @@ GPtrArray *pm_model_silent_sources (PmModel * model, gint64 min_us);
  * metadata) are left out. detail: seconds. */
 GPtrArray *pm_model_stalled_sources (PmModel * model, gint now_ms,
     gint min_ms, gboolean ended);
+/* Sinks in PLAYING that got no data for min_ms while data still moves
+ * upstream: each spot is the element nearest to the sink that still gets
+ * data (its outputs quiet), with detail (seconds) and other (the sink). */
+GPtrArray *pm_model_stalled_sinks (PmModel * model, gint now_ms,
+    gint min_ms);
 void pm_model_record_missing (PmModel * model, gpointer element,
     const gchar * what);
 GPtrArray *pm_model_missing_plugins (PmModel * model);
