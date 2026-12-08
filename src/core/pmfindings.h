@@ -27,6 +27,9 @@ void pm_findings_set_perf (PmFindings * findings, PmPerf * perf);
 #define PM_LEFTOVER_GRACE_US (30 * G_USEC_PER_SEC)
 #define PM_LEFTOVER_WINDOW_US (300 * G_USEC_PER_SEC)
 /* Other times, for tests. */
+/* A source quiet this long after sending is "stalled" (0: off). */
+#define PM_STALLED_AFTER_MS 5000
+void pm_findings_set_stalled_after (PmFindings * findings, gint ms);
 void pm_findings_set_leftover_times (PmFindings * findings, gint64 grace_us,
     gint64 window_us);
 void pm_findings_free (PmFindings * findings);

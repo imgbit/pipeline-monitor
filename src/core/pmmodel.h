@@ -146,6 +146,12 @@ typedef struct
 void pm_spot_free (PmSpot * spot);
 GPtrArray *pm_model_starved_sinks (PmModel * model, guint64 pipeline);
 GPtrArray *pm_model_silent_sources (PmModel * model, gint64 min_us);
+/* Sources in PLAYING whose data stopped: they pushed, then nothing for
+ * min_ms (now_ms on the push clock), without a push held; ended: those
+ * that sent EOS, else those that did not. Sparse streams (subtitles,
+ * metadata) are left out. detail: seconds. */
+GPtrArray *pm_model_stalled_sources (PmModel * model, gint now_ms,
+    gint min_ms, gboolean ended);
 void pm_model_record_missing (PmModel * model, gpointer element,
     const gchar * what);
 GPtrArray *pm_model_missing_plugins (PmModel * model);
@@ -178,6 +184,9 @@ typedef struct
   /* When the last push ended, the same way (0: none yet). */
   gint end_ms;
   gint moved;
+  /* EOS went out of the pad (cleared by stream-start or a flush): it
+   * stopped on purpose. */
+  gint ended;
   gint thread;
   gint other_thread;
   /* The tracer's appsink -> appsrc data for this pad (freed with g_free),

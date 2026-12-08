@@ -7,6 +7,7 @@
 #include "pmlevels.h"
 #include "pmsinks.h"
 #include "pmmodel.h"
+#include "pmfindings.h"
 #include "pmserver.h"
 
 #include <stdlib.h>
@@ -26,6 +27,8 @@ struct _GstPipelineMonitorTracer
   gboolean log;
   gboolean flow;
   gboolean wait;
+  /* stalled-after: ms, 0 = off. */
+  gint stalled_ms;
   /* appsinks and appsrcs made; pairing: both exist. */
   gint appsinks, appsrcs, pairing;
 };
@@ -659,6 +662,7 @@ do_pad_push_event_pre (GstTracer * tracer, GstClockTime ts, GstPad * pad,
   if (type != GST_EVENT_EOS && type != GST_EVENT_STREAM_START &&
       type != GST_EVENT_FLUSH_STOP)
     return;
+  g_atomic_int_set (&pm_push_timing (pad)->ended, type == GST_EVENT_EOS);
   peer = gst_pad_get_peer (pad);
   if (peer == NULL)
     return;
@@ -1083,6 +1087,7 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
   record->pictures = FALSE;
   record->last_us = PM_RECORD_LAST_US;
   record->problems_max = PM_RECORD_PROBLEMS_MAX;
+  self->stalled_ms = PM_STALLED_AFTER_MS;
   g_object_get (self, "params", &params, NULL);
   if (params == NULL)
     return DEFAULT_PORT;
@@ -1103,6 +1108,11 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
     self->log = get_bool_option (s, "log", TRUE);
     self->flow = get_bool_option (s, "flow", TRUE);
     self->wait = get_bool_option (s, "wait", FALSE);
+    /* stalled-after=5s: a source quiet this long after sending; off. */
+    self->stalled_ms = g_strcmp0 (gst_structure_get_string (s,
+            "stalled-after"), "off") == 0 ? 0 :
+        (gint) (get_time_option (s, "stalled-after", PM_STALLED_AFTER_MS *
+            (gint64) 1000, G_USEC_PER_SEC, 600 * G_USEC_PER_SEC) / 1000);
     /* addons=none: no modules; addons=NAME+NAME: these providers where
      * several fill a domain. */
     {
@@ -1214,6 +1224,7 @@ gst_pipeline_monitor_tracer_constructed (GObject * object)
     g_free ((gchar *) record.dir);
     return;
   }
+  pm_server_set_stalled_after (self->server, self->stalled_ms);
   pm_server_set_recordings (self->server, &record);
   g_free ((gchar *) record.dir);
   pm_model_set_changed_func (self->model,

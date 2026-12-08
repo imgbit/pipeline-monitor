@@ -68,6 +68,8 @@ typedef struct
 #define PM_RECORD_FILE_MAX (100 * 1024 * 1024)
 #define PM_RECORD_TOTAL_MAX (1024 * 1024 * 1024)
 
+/* A source quiet this long after sending is "stalled" (0: off). */
+void pm_server_set_stalled_after (PmServer * server, gint ms);
 void pm_server_set_recordings (PmServer * server,
     const PmRecordOptions * options);
 void pm_server_set_viewer (PmServer * server, const gchar * opened);

@@ -1602,6 +1602,76 @@ pm_model_silent_sources (PmModel * model, gint64 min_us)
   return found;
 }
 
+/* Caps of streams that are quiet between items by nature. */
+static gboolean
+sparse_caps (const gchar * caps)
+{
+  static const gchar *const sparse[] = { "text/", "subpicture/",
+    "application/x-subtitle", "application/x-ssa", "application/x-ass",
+    "application/x-klv", "meta/", "application/x-onvif-metadata",
+    "application/x-id3", "closedcaption/", NULL
+  };
+  guint i;
+
+  for (i = 0; caps != NULL && sparse[i] != NULL; i++)
+    if (g_str_has_prefix (caps, sparse[i]))
+      return TRUE;
+  return FALSE;
+}
+
+GPtrArray *
+pm_model_stalled_sources (PmModel * model, gint now_ms, gint min_ms,
+    gboolean ended)
+{
+  GPtrArray *found = spots_new ();
+  GHashTableIter iter;
+  gpointer value;
+
+  g_mutex_lock (&model->lock);
+  g_hash_table_iter_init (&iter, model->elements);
+  while (g_hash_table_iter_next (&iter, NULL, &value)) {
+    PmElement *element = value;
+    gint quiet = -1;
+    guint i;
+
+    if (element->is_bin || element->state != GST_STATE_PLAYING ||
+        count_pads (model, element, GST_PAD_SINK) > 0)
+      continue;
+    for (i = 0; i < element->pads->len; i++) {
+      PmPad *pad = g_hash_table_lookup (model->pads,
+          g_ptr_array_index (element->pads, i));
+      GstPad *object;
+      PmPushTiming *t;
+      gint end = 0, since;
+
+      if (pad == NULL || pad->direction != GST_PAD_SRC ||
+          sparse_caps (pad->caps))
+        continue;
+      object = g_weak_ref_get (&pad->ref);
+      if (object == NULL)
+        continue;
+      t = g_object_get_qdata (G_OBJECT (object), timing_quark ());
+      if (t != NULL && g_atomic_int_get (&t->start_ms) == 0 &&
+          ! !g_atomic_int_get (&t->ended) == ! !ended)
+        end = g_atomic_int_get (&t->end_ms);
+      gst_object_unref (object);
+      if (end == 0)
+        continue;
+      since = now_ms - (end - 1);
+      /* The source counts as stalled when all its streams are. */
+      quiet = quiet < 0 ? since : MIN (quiet, since);
+    }
+    if (quiet >= min_ms) {
+      gchar *seconds = g_strdup_printf ("%d", quiet / 1000);
+
+      g_ptr_array_add (found, spot_new (element, NULL, seconds));
+      g_free (seconds);
+    }
+  }
+  g_mutex_unlock (&model->lock);
+  return found;
+}
+
 /* A link that failed while building. src_name and sink_name are used when
  * the pads are not in the model (pads of elements outside a pipeline). */
 void

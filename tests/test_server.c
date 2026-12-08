@@ -6779,6 +6779,77 @@ test_check_silent_source (void)
   g_free (id);
 }
 
+/* Sources whose data stopped after flowing (stalled-after, 5 s): a live
+ * source that stops sending; a live one that ends its stream while the
+ * pipeline plays on. Not: a source that is not live ending its stream (a
+ * file's end), and a subtitle stream quiet between lines. All at once, to
+ * wait only once. */
+static void
+test_check_stalled (void)
+{
+  GstElement *pipeline = run_pipeline (
+      "appsrc name=st-stops is-live=true format=time "
+      "caps=video/x-raw,format=GRAY8,width=16,height=16,framerate=30/1 ! "
+      "fakesink async=false "
+      "appsrc name=st-ends is-live=true format=time "
+      "caps=video/x-raw,format=GRAY8,width=16,height=16,framerate=30/1 ! "
+      "fakesink async=false "
+      "appsrc name=st-file format=time "
+      "caps=video/x-raw,format=GRAY8,width=16,height=16,framerate=30/1 ! "
+      "fakesink async=false "
+      "appsrc name=st-text is-live=true format=time "
+      "caps=text/x-raw,format=utf8 ! fakesink async=false");
+  const gchar *names[] = { "st-stops", "st-ends", "st-file", "st-text" };
+  gchar *stops = element_finding ("stalled", "st-stops");
+  gchar *ends = element_finding ("stalled", "st-ends");
+  gchar *file = element_finding ("stalled", "st-file");
+  gchar *text = element_finding ("stalled", "st-text");
+  gchar *findings;
+  JsonNode *node;
+  guint i, n;
+
+  for (i = 0; i < G_N_ELEMENTS (names); i++) {
+    GstElement *src = gst_bin_get_by_name (GST_BIN (pipeline), names[i]);
+
+    for (n = 0; n < 10; n++) {
+      GstBuffer *b = gst_buffer_new_allocate (NULL, i == 3 ? 4 : 256, NULL);
+      GstFlowReturn ret;
+
+      gst_buffer_memset (b, 0, 0, gst_buffer_get_size (b));
+      GST_BUFFER_PTS (b) = n * GST_SECOND / 30;
+      GST_BUFFER_DURATION (b) = GST_SECOND / 30;
+      g_signal_emit_by_name (src, "push-buffer", b, &ret);
+      gst_buffer_unref (b);
+    }
+    if (i == 1 || i == 2) {
+      GstFlowReturn ret;
+
+      g_signal_emit_by_name (src, "end-of-stream", &ret);
+    }
+    gst_object_unref (src);
+  }
+
+  g_assert_true (expect_finding (stops, 12, &node) != NULL);
+  g_assert_nonnull (strstr (json_object_get_string_member
+          (json_node_get_object (node), "text"), "stopped sending data"));
+  g_assert_cmpstr (json_object_get_string_member (json_node_get_object
+          (node), "severity"), ==, "warning");
+  json_node_unref (node);
+  g_assert_true (expect_finding (ends, 5, &node) != NULL);
+  g_assert_nonnull (strstr (json_object_get_string_member
+          (json_node_get_object (node), "text"), "ended its stream"));
+  json_node_unref (node);
+  get_status ("api/findings", "GET", NULL, &findings, NULL);
+  g_assert_null (strstr (findings, file));
+  g_assert_null (strstr (findings, text));
+  g_free (findings);
+  stop_pipeline (pipeline);
+  g_free (stops);
+  g_free (ends);
+  g_free (file);
+  g_free (text);
+}
+
 /* Sources whose pads get no caps are not silent while data goes through:
  * filesrc (its template is ANY) pulled from or pushing, and an appsrc with
  * no caps pushing buffer lists. All at once, to wait only once. */
@@ -7068,6 +7139,7 @@ main (int argc, char **argv)
   g_test_add_func ("/server/check-full-queue", test_check_full_queue);
   g_test_add_func ("/server/check-late-sink", test_check_late_sink);
   g_test_add_func ("/server/check-silent-source", test_check_silent_source);
+  g_test_add_func ("/server/check-stalled", test_check_stalled);
   g_test_add_func ("/server/sources-not-silent", test_sources_not_silent);
   g_test_add_func ("/server/origin-check", test_origin_check);
   g_test_add_func ("/server/port-fallback", test_port_fallback);

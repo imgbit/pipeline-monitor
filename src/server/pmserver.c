@@ -1491,7 +1491,7 @@ static gboolean
 flight_worth (const gchar * id, const gchar * severity)
 {
   static const gchar *const stopped[] = { "full", "blocked", "stuck",
-    "starved", "flow", NULL
+    "starved", "flow", "stalled", NULL
   };
   const gchar *colon = id ? strchr (id, ':') : NULL;
   guint i;
@@ -2566,6 +2566,12 @@ pm_server_set_viewer (PmServer * self, const gchar * opened)
 }
 
 /* Sets the recordings folder and limits; with record, starts recording. */
+void
+pm_server_set_stalled_after (PmServer * self, gint ms)
+{
+  pm_findings_set_stalled_after (self->findings, ms);
+}
+
 void
 pm_server_set_recordings (PmServer * self, const PmRecordOptions * options)
 {

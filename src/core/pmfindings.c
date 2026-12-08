@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Łukasz Huńczak */
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "pmfindings.h"
+#include <gst/base/gstbasesrc.h>
 #include "pmsinks.h"
 #include "pmtransport.h"
 #include "pmjson.h"
@@ -178,6 +179,8 @@ struct _PmFindings
   guint64 tick;
   PmPerf *perf;
   gint64 leftover_grace, leftover_window;
+  /* A source quiet this long is stalled (0: not looked for). */
+  gint stalled_ms;
   /* Pipeline id -> PmLeftoverHistory. */
   GHashTable *leftovers;
 };
@@ -270,6 +273,7 @@ pm_findings_new (PmModel * model)
       g_free);
   f->leftover_grace = PM_LEFTOVER_GRACE_US;
   f->leftover_window = PM_LEFTOVER_WINDOW_US;
+  f->stalled_ms = PM_STALLED_AFTER_MS;
   return f;
 }
 
@@ -285,6 +289,12 @@ pm_findings_set_leftover_times (PmFindings * f, gint64 grace_us,
 {
   f->leftover_grace = grace_us;
   f->leftover_window = window_us;
+}
+
+void
+pm_findings_set_stalled_after (PmFindings * f, gint ms)
+{
+  f->stalled_ms = ms;
 }
 
 void
@@ -463,6 +473,79 @@ add_spots (GPtrArray * findings, GPtrArray * spots, const gchar * kind,
 }
 
 #define BLOCKED_AFTER_MS 3000
+
+/* An SRT listener that does not take a caller again after one left (its
+ * default): the hint for a stalled srtsrc. */
+static gboolean
+srt_listener_once (GstElement * element)
+{
+  GParamSpec *mode = g_object_class_find_property (G_OBJECT_GET_CLASS
+      (element), "mode");
+  gboolean keep = TRUE;
+  gint value = 0;
+  GEnumValue *name;
+
+  if (mode == NULL || !G_IS_PARAM_SPEC_ENUM (mode) ||
+      g_object_class_find_property (G_OBJECT_GET_CLASS (element),
+          "keep-listening") == NULL)
+    return FALSE;
+  g_object_get (element, "mode", &value, "keep-listening", &keep, NULL);
+  name = g_enum_get_value (G_PARAM_SPEC_ENUM (mode)->enum_class, value);
+  return !keep && name != NULL && g_strcmp0 (name->value_nick,
+      "listener") == 0;
+}
+
+/* Sources whose data stopped after flowing; a live source that ended its
+ * stream (EOS) while its pipeline plays on counts too (a file's end does
+ * not). */
+static void
+add_stalled (PmFindings * self, GPtrArray * findings)
+{
+  gint pass;
+
+  if (self->stalled_ms <= 0)
+    return;
+  for (pass = 0; pass < 2; pass++) {
+    gboolean ended = pass == 1;
+    GPtrArray *stalled = pm_model_stalled_sources (self->model,
+        pm_model_now_ms (), self->stalled_ms, ended);
+    guint i;
+
+    for (i = 0; i < stalled->len; i++) {
+      PmSpot *s = g_ptr_array_index (stalled, i);
+      GstElement *element = pm_model_get_element (self->model, s->element);
+      PmFinding *f;
+
+      if (ended && (element == NULL || !GST_IS_BASE_SRC (element) ||
+              !gst_base_src_is_live (GST_BASE_SRC (element)))) {
+        if (element != NULL)
+          gst_object_unref (element);
+        continue;
+      }
+      f = finding_new ("stalled", PM_WARNING, s->element, s->element_path,
+          0, NULL);
+      f->text = ended ? g_strdup_printf ("%s ended its stream %s s ago; "
+          "the pipeline is still playing, with no data", s->path, s->detail) :
+          g_strdup_printf ("%s stopped sending data %s s ago", s->path,
+          s->detail);
+      if (element != NULL && srt_listener_once (element))
+        f->hint = g_strdup ("It is an SRT listener with keep-listening=false "
+            "(the default): once the sender has left, it does not take it "
+            "again. Set keep-listening=true to accept the sender back.");
+      else if (ended)
+        f->hint = g_strdup ("A live source ended its stream (EOS), but the "
+            "program kept the pipeline playing: no more data will come "
+            "unless it is restarted.");
+      else
+        f->hint = g_strdup ("Its input stopped: the sender, the network or "
+            "the device. The elements after it get no data either.");
+      if (element != NULL)
+        gst_object_unref (element);
+      g_ptr_array_add (findings, f);
+    }
+    g_ptr_array_unref (stalled);
+  }
+}
 
 /* Pushes that have not returned for 3 s, where the thread is held. */
 static void
@@ -1394,6 +1477,7 @@ pm_findings_tick (PmFindings * self, gint64 stuck_after_us)
 
   add_flow (self, findings);
   add_blocked (self, findings);
+  add_stalled (self, findings);
   add_stuck (self, findings, stuck_after_us);
   add_structure (self, findings);
   add_queues (self, findings, seen);

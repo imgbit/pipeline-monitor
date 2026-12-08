@@ -252,7 +252,11 @@ the task has ended.
   reports losing over 2 % of what is sent, on average over 10 s; loss of
   received streams is their jitter buffers' `rtp-lost`),
   `webrtc-keyframes` (more than 10 keyframe requests, PLI and FIR, in
-  10 s).
+  10 s). Since 0.18 `stalled`: at a source in PLAYING, whose data stopped
+  after flowing for `stalled-after` (5 s), with no push held; a live
+  source that ended its stream (EOS) while its pipeline plays on counts
+  too, a source that is not live ending its stream does not. Subtitle,
+  text and metadata streams are left out.
 - `text` says what was found, `hint` what it means; both state only what
   was observed.
 - `count`, `first`, `last` when the problem repeats.
