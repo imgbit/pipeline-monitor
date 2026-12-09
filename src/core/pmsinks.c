@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Łukasz Huńczak */
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "pmsinks.h"
+#include "pmsinkcheck.h"
 #include "pmjson.h"
 
 #include <gst/base/gstbasesink.h>
@@ -26,6 +27,8 @@ typedef struct
   } slots[4], now;
   guint slot;
   gint64 slot_start;
+  /* What reaches it: its picture or sound looked at. */
+  PmSinkCheck *check;
 } PmSinkTiming;
 
 #define SLOT_US (250 * G_TIME_SPAN_MILLISECOND)
@@ -35,6 +38,7 @@ timing_free (gpointer data)
 {
   PmSinkTiming *s = data;
 
+  pm_sink_check_free (s->check);
   g_mutex_clear (&s->lock);
   g_free (s);
 }
@@ -75,6 +79,7 @@ timing_for (GstPad * pad, PmPushTiming * t)
   s->last_running = GST_CLOCK_TIME_NONE;
   g_mutex_init (&s->lock);
   s->slot_start = g_get_monotonic_time ();
+  s->check = pm_sink_check_new ();
   into->sink_free = timing_free;
   g_atomic_pointer_set (&into->sink, s);
   return s;
@@ -87,6 +92,31 @@ pm_sinks_linked (GstPad * pad)
 
   if (t)
     g_atomic_pointer_set (&t->not_sink, NULL);
+}
+
+void
+pm_sinks_push_caps (GstPad * pad, PmPushTiming * t, GstEvent * event)
+{
+  PmSinkTiming *s = timing_for (pad, t);
+  GstCaps *caps;
+
+  if (s == NULL)
+    return;
+  gst_event_parse_caps (event, &caps);
+  pm_sink_check_caps (s->check, caps);
+}
+
+gboolean
+pm_sinks_check_state (GstElement * element, gint64 now_us,
+    PmSinkCheckState * state)
+{
+  PmPushTiming *into = pm_push_timing_peek (GST_BASE_SINK_PAD (element));
+  PmSinkTiming *s = into ? g_atomic_pointer_get (&into->sink) : NULL;
+
+  if (s == NULL)
+    return FALSE;
+  pm_sink_check_state (s->check, now_us, state);
+  return state->kind != PM_SINK_CHECK_NONE;
 }
 
 void
@@ -128,6 +158,9 @@ pm_sinks_push_buffer (GstPad * pad, PmPushTiming * t, GstBuffer * buffer)
   GstClockTime ts, running, base;
   GstClockTimeDiff arrived, due;
 
+  /* Its picture or sound, also when it does not sync. */
+  if (s != NULL)
+    pm_sink_check_buffer (s->check, buffer, g_get_monotonic_time ());
   if (s == NULL || !s->has_segment || s->segment.format != GST_FORMAT_TIME ||
       !gst_base_sink_get_sync (GST_BASE_SINK (sink)))
     return;

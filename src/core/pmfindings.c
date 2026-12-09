@@ -181,6 +181,9 @@ struct _PmFindings
   gint64 leftover_grace, leftover_window;
   /* A source quiet this long is stalled (0: not looked for). */
   gint stalled_ms;
+  /* A picture frozen or black, sound silent this long (0: not looked
+   * for). */
+  gint frozen_ms, black_ms, silence_ms;
   /* Pipeline id -> PmLeftoverHistory. */
   GHashTable *leftovers;
 };
@@ -274,6 +277,8 @@ pm_findings_new (PmModel * model)
   f->leftover_grace = PM_LEFTOVER_GRACE_US;
   f->leftover_window = PM_LEFTOVER_WINDOW_US;
   f->stalled_ms = PM_STALLED_AFTER_MS;
+  f->frozen_ms = PM_FROZEN_AFTER_MS;
+  f->silence_ms = PM_SILENCE_AFTER_MS;
   return f;
 }
 
@@ -295,6 +300,15 @@ void
 pm_findings_set_stalled_after (PmFindings * f, gint ms)
 {
   f->stalled_ms = ms;
+}
+
+void
+pm_findings_set_checks (PmFindings * f, gint frozen_ms, gint black_ms,
+    gint silence_ms)
+{
+  f->frozen_ms = frozen_ms;
+  f->black_ms = black_ms;
+  f->silence_ms = silence_ms;
 }
 
 void
@@ -806,6 +820,97 @@ sink_filter (GstElement * element, gboolean top_level)
   GType type = g_type_from_name ("GstBaseSink");
 
   return type != 0 && g_type_is_a (G_OBJECT_TYPE (element), type);
+}
+
+static PmFinding *
+sink_finding (const gchar * kind, PmElementRef * ref, gchar * text,
+    const gchar * hint)
+{
+  PmFinding *f = finding_new (kind, PM_WARNING, ref->id, ref->path, 0, NULL);
+
+  f->text = text;
+  f->hint = g_strdup (hint);
+  return f;
+}
+
+/* What reaches the sinks: a picture frozen or black; sound silent, one
+ * of two channels silent, clipping, dropouts. */
+static void
+add_sink_checks (PmFindings * self, GPtrArray * findings)
+{
+  GPtrArray *sinks = pm_model_find_elements (self->model, sink_filter);
+  gint64 now = g_get_monotonic_time ();
+  guint i;
+
+  for (i = 0; i < sinks->len; i++) {
+    PmElementRef *ref = g_ptr_array_index (sinks, i);
+    PmSinkCheckState s;
+    guint c;
+
+    /* Only while it plays and gets data: else the picture or sound of
+     * the past (no data now is a stall, reported as such). */
+    if (GST_STATE (ref->element) != GST_STATE_PLAYING ||
+        !pm_sinks_check_state (ref->element, now, &s) ||
+        now - s.last_us > 2 * G_USEC_PER_SEC)
+      continue;
+    if (self->frozen_ms > 0 && s.frozen_since != 0 &&
+        now - s.frozen_since >= self->frozen_ms * (gint64) 1000)
+      g_ptr_array_add (findings, sink_finding ("frozen", ref,
+              g_strdup_printf ("Frozen picture at %s for %d s: frames keep "
+                  "coming, the picture does not change", ref->path,
+                  (gint) ((now - s.frozen_since) / G_USEC_PER_SEC)),
+              "Something before it repeats the same picture: a stuck "
+              "camera, a decoder repeating its last frame, a sender "
+              "showing one image."));
+    if (self->black_ms > 0 && s.black_since != 0 &&
+        now - s.black_since >= self->black_ms * (gint64) 1000)
+      g_ptr_array_add (findings, sink_finding ("black", ref,
+              g_strdup_printf ("Black picture at %s for %d s", ref->path,
+                  (gint) ((now - s.black_since) / G_USEC_PER_SEC)),
+              "The picture is black or nearly: a camera covered or off, a "
+              "source not started yet, a wrong format or colour range."));
+    if (self->silence_ms > 0 && s.silent_since != 0 &&
+        now - s.silent_since >= self->silence_ms * (gint64) 1000)
+      g_ptr_array_add (findings, sink_finding ("silence", ref,
+              g_strdup_printf ("Silence at %s for %d s: %s", ref->path,
+                  (gint) ((now - s.silent_since) / G_USEC_PER_SEC),
+                  s.silent_zero ? "every sample is 0" : "below -60 dBFS"),
+              s.silent_zero ? "Nothing produces sound: a muted or stopped "
+              "source, a mixer input switched off, nothing connected." :
+              "Something is there but far too quiet: a muted or "
+              "disconnected input, a very low gain, the wrong input."));
+    for (c = 0; self->silence_ms > 0 && s.channels == 2 && c < 2; c++) {
+      gint64 since = s.channel_silent_since[c];
+
+      if (since == 0 || s.channel_silent_since[1 - c] != 0 ||
+          now - since < self->silence_ms * (gint64) 1000)
+        continue;
+      g_ptr_array_add (findings, sink_finding ("channel-silent", ref,
+              g_strdup_printf ("The %s channel is silent at %s for %d s "
+                  "while the %s has sound%s", c ? "right" : "left",
+                  ref->path, (gint) ((now - since) / G_USEC_PER_SEC),
+                  c ? "left" : "right",
+                  s.channel_zero[c] ? " (every sample is 0)" : ""),
+              "One side of a stereo pair has no sound: a cable or input "
+              "not connected, a mono source on one channel only, a "
+              "channel mix that drops it."));
+    }
+    if (s.clipping_seconds >= 2)
+      g_ptr_array_add (findings, sink_finding ("clipping", ref,
+              g_strdup_printf ("Clipping at %s: samples at full scale in "
+                  "%u of the last 3 s", ref->path, s.clipping_seconds),
+              "The level is too high before it: you hear distortion. "
+              "Lower a gain or volume earlier in the pipeline."));
+    if (s.dropouts >= 3)
+      g_ptr_array_add (findings, sink_finding ("dropouts", ref,
+              g_strdup_printf ("Audio dropouts at %s: %u in the last 10 s "
+                  "(the longest %d ms)", ref->path, s.dropouts,
+                  (gint) (s.dropout_longest / 1000)),
+              "Samples are missing or empty for a moment: you hear clicks "
+              "or cracks. Something before it cannot keep up (the CPU, "
+              "the network, a device), or the timestamps jump."));
+  }
+  g_ptr_array_unref (sinks);
 }
 
 /* Sinks dropping buffers (too late to show): basesink's "dropped". */
@@ -1529,6 +1634,7 @@ pm_findings_tick (PmFindings * self, gint64 stuck_after_us)
   add_structure (self, findings);
   add_queues (self, findings, seen);
   add_sinks (self, findings, seen);
+  add_sink_checks (self, findings);
   add_qos (self, findings, seen);
   add_transport (self, findings, seen);
   add_apps (self, findings, seen);

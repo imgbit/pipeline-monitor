@@ -27,8 +27,8 @@ struct _GstPipelineMonitorTracer
   gboolean log;
   gboolean flow;
   gboolean wait;
-  /* stalled-after: ms, 0 = off. */
-  gint stalled_ms;
+  /* stalled-after, frozen-after, black-after, silence-after: ms, 0 = off. */
+  gint stalled_ms, frozen_ms, black_ms, silence_ms;
   /* appsinks and appsrcs made; pairing: both exist. */
   gint appsinks, appsrcs, pairing;
 };
@@ -654,6 +654,8 @@ do_pad_push_event_pre (GstTracer * tracer, GstClockTime ts, GstPad * pad,
   GstEventType type = GST_EVENT_TYPE (event);
   GstPad *peer;
 
+  if (type == GST_EVENT_CAPS)
+    pm_sinks_push_caps (pad, pm_push_timing (pad), event);
   if (type == GST_EVENT_SEGMENT) {
     pm_sinks_push_segment (pad, pm_push_timing (pad), event);
     if (g_atomic_int_get (&GST_PIPELINE_MONITOR_TRACER (tracer)->pairing))
@@ -1067,6 +1069,21 @@ invalid:
   return def;
 }
 
+/* A time option in ms (0: off): "off", or as get_time_option (0 to
+ * 10 min; 0 means at once, for black-after=0). */
+static gint
+ms_option (const GstStructure * s, const gchar * name, gint def_ms)
+{
+  const gchar *str = gst_structure_get_string (s, name);
+
+  if (g_strcmp0 (str, "off") == 0)
+    return 0;
+  if (!gst_structure_has_field (s, name))
+    return def_ms;
+  return MAX ((gint) (get_time_option (s, name, def_ms * (gint64) 1000, 0,
+              600 * G_USEC_PER_SEC) / 1000), 1);
+}
+
 /* Options come from
  * GST_TRACERS="pipeline-monitor(port=9000,ui-dir=web,log=false)". */
 static guint
@@ -1088,6 +1105,9 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
   record->last_us = PM_RECORD_LAST_US;
   record->problems_max = PM_RECORD_PROBLEMS_MAX;
   self->stalled_ms = PM_STALLED_AFTER_MS;
+  self->frozen_ms = PM_FROZEN_AFTER_MS;
+  self->black_ms = 0;
+  self->silence_ms = PM_SILENCE_AFTER_MS;
   g_object_get (self, "params", &params, NULL);
   if (params == NULL)
     return DEFAULT_PORT;
@@ -1108,11 +1128,13 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
     self->log = get_bool_option (s, "log", TRUE);
     self->flow = get_bool_option (s, "flow", TRUE);
     self->wait = get_bool_option (s, "wait", FALSE);
-    /* stalled-after=5s: a source quiet this long after sending; off. */
-    self->stalled_ms = g_strcmp0 (gst_structure_get_string (s,
-            "stalled-after"), "off") == 0 ? 0 :
-        (gint) (get_time_option (s, "stalled-after", PM_STALLED_AFTER_MS *
-            (gint64) 1000, G_USEC_PER_SEC, 600 * G_USEC_PER_SEC) / 1000);
+    /* How long before a problem: stalled-after=5s (a source quiet after
+     * sending), frozen-after=10s, black-after (off unless set),
+     * silence-after=30s; off for none. */
+    self->stalled_ms = ms_option (s, "stalled-after", PM_STALLED_AFTER_MS);
+    self->frozen_ms = ms_option (s, "frozen-after", PM_FROZEN_AFTER_MS);
+    self->black_ms = ms_option (s, "black-after", 0);
+    self->silence_ms = ms_option (s, "silence-after", PM_SILENCE_AFTER_MS);
     /* addons=none: no modules; addons=NAME+NAME: these providers where
      * several fill a domain. */
     {
@@ -1225,6 +1247,8 @@ gst_pipeline_monitor_tracer_constructed (GObject * object)
     return;
   }
   pm_server_set_stalled_after (self->server, self->stalled_ms);
+  pm_server_set_checks (self->server, self->frozen_ms, self->black_ms,
+      self->silence_ms);
   pm_server_set_recordings (self->server, &record);
   g_free ((gchar *) record.dir);
   pm_model_set_changed_func (self->model,

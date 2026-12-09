@@ -30,6 +30,12 @@ void pm_findings_set_perf (PmFindings * findings, PmPerf * perf);
 /* A source quiet this long after sending is "stalled" (0: off). */
 #define PM_STALLED_AFTER_MS 5000
 void pm_findings_set_stalled_after (PmFindings * findings, gint ms);
+/* A picture frozen or black, sound silent this long at a sink is a
+ * problem (ms; 0: off). Black is off by default (dark scenes, fades). */
+#define PM_FROZEN_AFTER_MS 10000
+#define PM_SILENCE_AFTER_MS 30000
+void pm_findings_set_checks (PmFindings * findings, gint frozen_ms,
+    gint black_ms, gint silence_ms);
 void pm_findings_set_leftover_times (PmFindings * findings, gint64 grace_us,
     gint64 window_us);
 void pm_findings_free (PmFindings * findings);

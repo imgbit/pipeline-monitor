@@ -16,7 +16,7 @@ plugin_sources = files(
   'core/pmaudio.c', 'core/pmdomain.c', 'core/pmaddons.c', 'core/pmmeta.c',
   'core/pmvideo.c',
   'core/pmlevels.c',
-  'core/pmsinks.c',
+  'core/pmsinks.c', 'core/pmsinkcheck.c',
   'core/pmtransport.c',
   'core/pmprops.c',
   'core/pmlatency.c',
@@ -44,7 +44,7 @@ plugin_build_dir = meson.current_build_dir()
 # The pipeline-monitor command: shows recordings without a program.
 pipeline_monitor_tool = executable('pipeline-monitor',
   'tool/pipeline-monitor.c', 'tool/pmstatus.c',
-  'core/pmjson.c', 'core/pmmodel.c', 'core/pmthread.c', 'core/pmperf.c', 'core/pmmonitor.c', 'core/pmpadlog.c', 'core/pmaudio.c', 'core/pmdomain.c', 'core/pmaddons.c', 'core/pmmeta.c', 'core/pmvideo.c', 'core/pmlevels.c', 'core/pmsinks.c', 'core/pmtransport.c',
+  'core/pmjson.c', 'core/pmmodel.c', 'core/pmthread.c', 'core/pmperf.c', 'core/pmmonitor.c', 'core/pmpadlog.c', 'core/pmaudio.c', 'core/pmdomain.c', 'core/pmaddons.c', 'core/pmmeta.c', 'core/pmvideo.c', 'core/pmlevels.c', 'core/pmsinks.c', 'core/pmsinkcheck.c', 'core/pmtransport.c',
   'core/pmprops.c', 'core/pmlatency.c', 'core/pmfindings.c',
   'server/pmrecorder.c', 'server/pmflight.c', 'server/pmserver.c',
   ui_resources,

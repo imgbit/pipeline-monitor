@@ -1556,7 +1556,8 @@ static gboolean
 flight_worth (const gchar * id, const gchar * severity)
 {
   static const gchar *const stopped[] = { "full", "blocked", "stuck",
-    "starved", "flow", "stalled", NULL
+    "starved", "flow", "stalled", "frozen", "black", "silence",
+    "channel-silent", "dropouts", NULL
   };
   const gchar *colon = id ? strchr (id, ':') : NULL;
   guint i;
@@ -2638,6 +2639,13 @@ void
 pm_server_set_stalled_after (PmServer * self, gint ms)
 {
   pm_findings_set_stalled_after (self->findings, ms);
+}
+
+void
+pm_server_set_checks (PmServer * self, gint frozen_ms, gint black_ms,
+    gint silence_ms)
+{
+  pm_findings_set_checks (self->findings, frozen_ms, black_ms, silence_ms);
 }
 
 void

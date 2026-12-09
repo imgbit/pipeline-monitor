@@ -259,7 +259,16 @@ the task has ended.
   element nearest a sink that still gets data but has given none towards
   it while the sink, which had data, got none for that time (not a valve
   set to drop, not an output-selector). Subtitle, text and metadata
-  streams are left out.
+  streams are left out. Since 0.18, from what reaches every sink (raw
+  video or audio in system memory, looked at on each buffer), while it
+  plays and gets data: `frozen` (frames keep coming but the picture stopped
+  changing as it did before, for `frozen-after`: 10 s), `black` (only with
+  `black-after`), `silence` (it had sound, then nothing above -60 dBFS for
+  `silence-after`: 30 s; the text says whether every sample is 0),
+  `channel-silent` (the left or right channel silent that long while the
+  other has sound), `clipping` (samples at full scale in at least 2 of the
+  last 3 s), `dropouts` (3 or more in the last 10 s: samples missing or
+  doubled between buffers, or 2 to 60 ms of exact zeros inside sound).
 - `text` says what was found, `hint` what it means; both state only what
   was observed.
 - `count`, `first`, `last` when the problem repeats.

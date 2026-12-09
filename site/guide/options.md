@@ -17,6 +17,9 @@ GST_TRACERS="pipeline-monitor(port=9000,record=on)" ./my-program
 | `record-last=30s` | `30s` | with `record=problems`: how much before the problem is kept (`5s` to `10m`) |
 | `record-problems-max=N` | `5` | with `record=problems`: the most files in one run |
 | `stalled-after=5s` | `5s` | a stream that was flowing and gets no data this long is a problem ("stalled"); `off` for none (`1s` to `10m`) |
+| `frozen-after=10s` | `10s` | frames keep coming but the picture stopped changing this long at a sink; `off` for none |
+| `black-after=5s` | off | a black picture this long at a sink is a problem (off by default: dark scenes and fades are black too); `black-after=0` for every black frame |
+| `silence-after=30s` | `30s` | sound gone this long at a sink, or one of two channels silent while the other plays; `off` for none |
 | `recordings=PATH` | `~/.local/share/pipeline-monitor/recordings` (Windows: `%LOCALAPPDATA%\pipeline-monitor\recordings`) | where recordings go (on Windows write the path with `/`) |
 | `record-file-max=SIZE` | `100M` | a recording ends at this size |
 | `record-total-max=SIZE` | `1G` | above this, the oldest recordings are deleted |
@@ -45,7 +48,8 @@ For a program that runs for hours with no one watching:
 `GST_TRACERS="pipeline-monitor(record=problems)"`. It keeps the last 30 s
 in memory and writes nothing until a problem appears: an error, or data
 that stops moving (a full queue, a blocked push, a stuck or starved
-pipeline, a stream that stalled). Then it saves those seconds and 5 s more as a recording, and
+pipeline, a stream that stalled, a frozen or black picture, silence, a
+silent channel, audio dropouts). Then it saves those seconds and 5 s more as a recording, and
 prints where:
 
 ```

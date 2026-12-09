@@ -6,6 +6,7 @@
 #include <gst/gst.h>
 
 #include "pmmodel.h"
+#include "pmsinkcheck.h"
 
 G_BEGIN_DECLS
 
@@ -14,6 +15,7 @@ G_BEGIN_DECLS
  * render-delay). Called on the streaming thread that pushes out of pad;
  * nothing is done for pads that do not go into a GstBaseSink. */
 void pm_sinks_push_segment (GstPad * pad, PmPushTiming * t, GstEvent * event);
+void pm_sinks_push_caps (GstPad * pad, PmPushTiming * t, GstEvent * event);
 void pm_sinks_push_buffer (GstPad * pad, PmPushTiming * t, GstBuffer * buffer);
 
 /* Over the last second, in ns: how long before they were due its buffers
@@ -26,6 +28,11 @@ typedef struct
 } PmMargin;
 
 gboolean pm_sinks_margin (GstElement * sink, PmMargin * m);
+
+/* What a sink's checks found so far (see pmsinkcheck.h); FALSE when it
+ * gets nothing they look at. */
+gboolean pm_sinks_check_state (GstElement * sink, gint64 now_us,
+    PmSinkCheckState * state);
 
 /* pad was linked: whether its peer is a sink is found again (a new pad
  * can have the address of one gone). Any thread. */

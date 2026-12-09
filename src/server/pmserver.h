@@ -70,6 +70,9 @@ typedef struct
 
 /* A source quiet this long after sending is "stalled" (0: off). */
 void pm_server_set_stalled_after (PmServer * server, gint ms);
+/* A picture frozen or black, sound silent this long (ms; 0: off). */
+void pm_server_set_checks (PmServer * server, gint frozen_ms, gint black_ms,
+    gint silence_ms);
 void pm_server_set_recordings (PmServer * server,
     const PmRecordOptions * options);
 void pm_server_set_viewer (PmServer * server, const gchar * opened);
