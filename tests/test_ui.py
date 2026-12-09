@@ -1193,6 +1193,41 @@ def check_paths(browser):
 FAULTY_PIPELINE = "videotestsrc ! tee name=ft ! fakesink ft. ! fakesink"
 
 
+def check_mute_problems(browser, url, counter, rows):
+    """Mute one problem, then its kind everywhere: out of the list, the
+    count and the graph; kept after a reload; back with the muted button."""
+    count = f"Number({counter}.querySelector('.count')?.textContent ?? 0)"
+    row = ("[...document.querySelectorAll('.finding')].find(r => "
+           "r.textContent.includes('blocked at'))")
+    muted = "document.getElementById('findings-muted')"
+    before = browser.eval(count)
+    kind = browser.eval(f"{row}.querySelectorAll('.log-mute')[1]"
+                        ".textContent").split(" ", 1)[1]
+    for button, chip in ((0, " at "), (1, f"all {kind}")):
+        browser.eval(f"{row}.querySelectorAll('.log-mute')[{button}].click()")
+        assert browser.wait(f"!{rows}.textContent.includes('blocked at')"), \
+            "a muted problem is still listed"
+        assert browser.wait(f"{count} === {before} - 1"), \
+            browser.eval(f"{counter}.outerHTML")
+        assert browser.wait(f"{muted}.textContent.includes({chip!r})"), \
+            browser.eval(f"{muted}.textContent")
+        if button == 0:
+            browser.call("Page.navigate", url=url)
+            assert browser.wait(f"{muted}?.textContent.includes(' at ')",
+                                timeout=10), "muting not kept"
+            assert browser.wait(f"{count} === {before} - 1", timeout=10), \
+                "a muted problem counted after a reload"
+            open_panel(browser, "problems")
+            assert not browser.eval(f"{rows}.textContent"
+                                    ".includes('blocked at')")
+        browser.eval(f"{muted}.querySelector('.unmute').click()")
+        assert browser.wait(f"{rows}.textContent.includes('blocked at') && "
+                            f"!{muted}.textContent"), "unmuting failed"
+        assert browser.wait(f"{count} === {before}")
+    assert browser.wait("!!document.querySelector('#graph "
+                        ".pad.problem-warning')"), "mark not back"
+
+
 def check_findings(browser, serve):
     server, url = start_server(serve, FAULTY_PIPELINE)
     try:
@@ -1217,6 +1252,7 @@ def check_findings(browser, serve):
                             ".pad.problem-warning')"), "pad not marked"
         assert browser.wait("!!document.querySelector('#graph "
                             ".edge.problem-warning')"), "link not marked"
+        check_mute_problems(browser, url, counter, rows)
         browser.eval("[...document.querySelectorAll('.finding-place')]"
                      ".find(b => b.textContent.includes('blocked at'))"
                      ".click()")

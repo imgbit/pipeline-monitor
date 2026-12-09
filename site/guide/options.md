@@ -20,6 +20,8 @@ GST_TRACERS="pipeline-monitor(port=9000,record=on)" ./my-program
 | `frozen-after=10s` | `10s` | frames keep coming but the picture stopped changing this long at a sink; `off` for none |
 | `black-after=5s` | off | a black picture this long at a sink is a problem (off by default: dark scenes and fades are black too); `black-after=0` for every black frame |
 | `silence-after=30s` | `30s` | sound gone this long at a sink, or one of two channels silent while the other plays; `off` for none |
+| `clipping=off`, `dropouts=off` | on | no clipping or audio dropout problems |
+| `ignore=frozen:display+clipping` | – | problems not to report: a kind everywhere (`clipping`), or at one element (`frozen:display`: its name, or its path such as `pipeline0/display`), joined by `+`. They are not shown, counted, or recorded |
 | `recordings=PATH` | `~/.local/share/pipeline-monitor/recordings` (Windows: `%LOCALAPPDATA%\pipeline-monitor\recordings`) | where recordings go (on Windows write the path with `/`) |
 | `record-file-max=SIZE` | `100M` | a recording ends at this size |
 | `record-total-max=SIZE` | `1G` | above this, the oldest recordings are deleted |
@@ -131,8 +133,14 @@ Hints explain what an observation means; none is a guess.
 | `--watch` | again every second |
 | `FILE.jsonl` (`--at 12.5`) | a recording, or the moment 12.5 s in |
 | `--json` | the plugin's own messages, one per line ([format](https://github.com/imgbit/pipeline-monitor/blob/main/docs/protocol.md)) |
+| `--ignore frozen:display+clipping` | leaves out these problems, also from the exit code; as the `ignore` option |
 
 It exits with 1 when it finds an error (warnings do not count; with
 `--for`, an error problem or logged error at any moment of that time), 3
 when no program is running with the tracer, so scripts can use it as it
 is: `pipeline-monitor status --for 30` checks a program in CI.
+
+To ignore or mute a problem at one element, name your pipelines and
+elements (`name=camera2`): unnamed ones are numbered in the order they are
+made (`pipeline0`, `fakesink1`), which can change from one run to the
+next.

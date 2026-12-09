@@ -80,8 +80,10 @@
   formats that do not match, sinks behind their time or dropping late
   buffers, frames dropped before the sink, SRT packets dropped, RTP
   packets lost, a thread that uses a whole core where the pipeline must
-  keep up, elements still alive after leaving their pipeline. Each names
-  its element.
+  keep up, elements still alive after leaving their pipeline, a frozen
+  or black picture, silence, a silent channel, clipping and audio
+  dropouts. Each names its element. **mute** hides one in this browser,
+  **all …** every one of its kind; the recordings still have them.
 - **Log:** the program's errors and warnings, per element; mute an
   element's.
 - **Recordings:** **Record** saves everything the page shows over time,

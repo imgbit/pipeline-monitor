@@ -268,7 +268,8 @@ the task has ended.
   `channel-silent` (the left or right channel silent that long while the
   other has sound), `clipping` (samples at full scale in at least 2 of the
   last 3 s), `dropouts` (3 or more in the last 10 s: samples missing or
-  doubled between buffers, or 2 to 60 ms of exact zeros inside sound).
+  doubled between buffers, or 2 to 60 ms of exact zeros inside sound). Problems
+  left out with the tracer's `ignore` option (since 0.18) are not sent.
 - `text` says what was found, `hint` what it means; both state only what
   was observed.
 - `count`, `first`, `last` when the problem repeats.
