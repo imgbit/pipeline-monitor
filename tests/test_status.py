@@ -19,6 +19,10 @@ import tempfile
 import threading
 import time
 
+# A Windows console cannot print every character the output has.
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 
 def status(tool, *args):
     r = subprocess.run([tool, "status", *args], capture_output=True,

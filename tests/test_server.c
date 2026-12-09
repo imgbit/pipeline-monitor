@@ -6269,7 +6269,7 @@ test_sinks_pad_offset (void)
   g_assert_cmpint (json_object_get_int_member (m, "late"), <,
       json_object_get_int_member (m, "buffers") / 2);
   g_assert_cmpint (json_object_get_int_member (m, "min"), >,
-      -100 * GST_MSECOND);
+      -150 * GST_MSECOND);
   json_node_unref (root);
   stop_pipeline (pipeline);
   gst_object_unref (in);

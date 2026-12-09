@@ -46,6 +46,10 @@ TRANSFORM = "document.querySelector('#graph > g').getAttribute('transform')"
 AUTO_FIT = "document.getElementById('auto-fit').getAttribute('aria-pressed')"
 NODES = "document.querySelectorAll('#graph .node').length"
 
+# A Windows console cannot print every character the output has.
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 
 def find_chrome():
     candidates = [os.environ.get("CHROME"),
