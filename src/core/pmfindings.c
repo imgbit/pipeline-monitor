@@ -530,8 +530,8 @@ add_stalled_sinks (PmFindings * self, GPtrArray * findings)
       continue;
     f = finding_new ("stalled", PM_WARNING, s->element, s->element_path, 0,
         NULL);
-    f->text = g_strdup_printf ("%s gets data but has sent nothing for %s s "
-        "(to %s)", s->path, s->detail, s->other);
+    f->text = g_strdup_printf ("No %s at %s for %s s: %s gets data but has "
+        "sent nothing", s->media, s->other, s->detail, s->path);
     f->hint = g_strdup ("Data still arrives at it, but nothing comes out: "
         "it may be waiting (e.g. a decoder for a keyframe after losses), "
         "dropping everything, or stuck.");

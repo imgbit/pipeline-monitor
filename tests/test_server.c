@@ -6874,9 +6874,9 @@ test_check_stalled_sink (void)
   g_object_set (valve, "drop", TRUE, NULL);
   expect_finding (id, 12, &node);
   text = json_object_get_string_member (json_node_get_object (node), "text");
-  g_assert_nonnull (strstr (text, "gets data but has sent nothing for"));
-  g_assert_nonnull (strstr (text, "(to pipeline"));
-  g_assert_nonnull (strstr (text, "/ss-sink)"));
+  g_assert_true (g_str_has_prefix (text, "No video at pipeline"));
+  g_assert_nonnull (strstr (text, "/ss-sink for "));
+  g_assert_nonnull (strstr (text, "/ss-stuck gets data but has sent nothing"));
   json_node_unref (node);
   get_status ("api/findings", "GET", NULL, &findings, NULL);
   g_assert_null (strstr (findings, closed));

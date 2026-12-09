@@ -143,6 +143,8 @@ typedef struct
   gchar *detail;
   /* A second place it concerns (a stalled sink's path), or NULL. */
   gchar *other;
+  /* What that sink gets: "video", "audio" or "data" (static), or NULL. */
+  const gchar *media;
 } PmSpot;
 
 void pm_spot_free (PmSpot * spot);
@@ -156,7 +158,8 @@ GPtrArray *pm_model_stalled_sources (PmModel * model, gint now_ms,
     gint min_ms, gboolean ended);
 /* Sinks in PLAYING that got no data for min_ms while data still moves
  * upstream: each spot is the element nearest to the sink that still gets
- * data (its outputs quiet), with detail (seconds) and other (the sink). */
+ * data (its outputs quiet), with detail (seconds), other (the sink) and
+ * media (what the sink gets). */
 GPtrArray *pm_model_stalled_sinks (PmModel * model, gint now_ms,
     gint min_ms);
 void pm_model_record_missing (PmModel * model, gpointer element,

@@ -1752,6 +1752,10 @@ pm_model_stalled_sinks (PmModel * model, gint now_ms, gint min_ms)
       seconds = g_strdup_printf ("%d", (now_ms - (end - 1)) / 1000);
       spot = spot_new (into->element, NULL, seconds);
       spot->other = element_path (element);
+      spot->media = pad->caps == NULL ? "data" :
+          g_str_has_prefix (pad->caps, "video/") ||
+          g_str_has_prefix (pad->caps, "image/") ? "video" :
+          g_str_has_prefix (pad->caps, "audio/") ? "audio" : "data";
       g_ptr_array_add (found, spot);
       g_free (seconds);
     }
