@@ -2385,6 +2385,59 @@ def check_format_finding(browser, serve):
 
 
 # Record, stop, snapshot, download and delete from the panel.
+# A recording saved around a problem while the Recordings panel is closed
+# shows as a count on its button; opening the panel clears it. Those there
+# when the page opened count as seen. (The page hears of the new file when
+# the list is sent again: here after a delete.)
+def check_problem_count(browser, serve):
+    def recording(name, kind):
+        started = int(time.time() * 1e6)
+        header = {"format": "pipeline-monitor-recording", "version": 1,
+                  "protocol": 1, "kind": kind, "started": started,
+                  "hello": {"version": "0", "program": "t", "pid": 1}}
+        if kind == "problem":
+            header["reason"] = "p/q has been full for 5 s"
+        with open(os.path.join(RECORDINGS, name), "w") as f:
+            f.write(json.dumps(header) + "\n" + json.dumps(
+                {"type": "end", "protocol": 1, "time": started + 1000000,
+                 "reason": kind}) + "\n")
+
+    old = "pipeline-monitor-t-20261209-100000-problem-full.jsonl"
+    new = "pipeline-monitor-t-20261209-100100-problem-stalled.jsonl"
+    dummy = "pipeline-monitor-t-20261209-100200.jsonl"
+    recording(old, "problem")
+    server, url = start_server(serve, RESTART_PIPELINE)
+    counter = "document.getElementById('recordings-counter')"
+    badge = f"{counter}.querySelector('.count')"
+    try:
+        browser.call("Page.navigate", url=url)
+        assert browser.wait(f"!!{element_selector('q-r')}", timeout=10)
+        if not browser.eval("document.getElementById('recordings-panel')"
+                            ".hidden"):
+            browser.click("#recordings-close")
+        assert browser.wait("document.getElementById('recordings-panel')"
+                            ".hidden")
+        time.sleep(1)
+        assert browser.eval(f"!{badge}"), "an old one counted as new"
+        recording(new, "problem")
+        recording(dummy, "recording")
+        ws = WebSocket(url.replace("http://", "ws://").rstrip("/") + "/ws")
+        ws.send(json.dumps({"type": "record-delete", "name": dummy}))
+        assert browser.wait(f"{badge}?.textContent === '1' && "
+                            f"{badge}.classList.contains('warning')"), \
+            browser.eval(f"{counter}.outerHTML")
+        assert "since you last looked" in browser.eval(f"{counter}.title")
+        open_panel(browser, "recordings")
+        assert browser.wait(f"!{badge}"), browser.eval(f"{counter}.outerHTML")
+        ws.close()
+    finally:
+        server.terminate()
+        server.wait()
+        for name in (old, new, dummy):
+            if os.path.exists(os.path.join(RECORDINGS, name)):
+                os.remove(os.path.join(RECORDINGS, name))
+
+
 def check_recordings(browser, serve):
     server, url = start_server(serve, RESTART_PIPELINE)
     try:
@@ -5402,6 +5455,7 @@ def main():
             check_measure_restart(browser, serve)
             check_pins_restart(browser, serve)
             check_recordings(browser, serve)
+            check_problem_count(browser, serve)
             check_record_fails(browser, serve)
             if tool:
                 check_command(browser, serve, tool)

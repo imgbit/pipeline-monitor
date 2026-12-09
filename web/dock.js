@@ -51,6 +51,7 @@ export class Dock {
 
   open(name) {
     this.current = name;
+    this.onOpen?.(name);
     try {
       localStorage.setItem(this.key, name ?? "");
     } catch {

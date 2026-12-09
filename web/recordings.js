@@ -95,6 +95,10 @@ export class RecordingsView {
     this.demos = [];
     // The recording this tab shows: {name} or {file}, or null.
     this.shown = null;
+    // Recordings saved around a problem: the names known (null before the
+    // first list; those count as seen), and the ones not looked at yet.
+    this.problems = null;
+    this.unseen = new Set();
     this.connected = false;
     nodes.record.addEventListener("click", () => {
       this.showError(null);
@@ -211,6 +215,14 @@ export class RecordingsView {
     return this.list.find((r) => r.running);
   }
 
+  // The panel was opened: problem recordings are seen.
+  seen() {
+    if (this.unseen.size) {
+      this.unseen.clear();
+      this.render();
+    }
+  }
+
   setConnected(connected) {
     this.connected = connected;
     this.render();
@@ -219,6 +231,18 @@ export class RecordingsView {
   // A "recordings" message.
   apply(message) {
     this.list = message.recordings;
+    const saved = this.list.filter((r) => r.kind === "problem" && !r.running)
+      .map((r) => r.name);
+    if (this.problems === null)
+      this.problems = new Set(saved);
+    for (const name of saved) {
+      if (!this.problems.has(name) && !this.handlers.isOpen?.())
+        this.unseen.add(name);
+      this.problems.add(name);
+    }
+    for (const name of this.unseen)
+      if (!saved.includes(name))
+        this.unseen.delete(name);
     this.folder = message.folder;
     this.fileMax = message.file_max;
     this.totalMax = message.total_max;
@@ -300,7 +324,11 @@ export class RecordingsView {
     const recording = running?.kind === "recording";
     setCounter(counter, "Recordings", recording
       ? `● ${duration(running.last - running.started)} · ${size(running.size)}`
-      : running ? "saving…" : null, "recording");
+      : running ? "saving…" : this.unseen.size ? String(this.unseen.size)
+        : null, recording || running ? "recording" : "warning");
+    counter.title = this.unseen.size && !running
+      ? `${this.unseen.size} saved around a problem since you last looked`
+      : "";
     record.textContent = recording ? "■ Stop" : "● Record";
     // A snapshot takes a moment; nothing else starts meanwhile.
     record.disabled = !this.connected || (Boolean(running) && !recording);

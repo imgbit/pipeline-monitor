@@ -290,6 +290,7 @@ const recordings = new RecordingsView({
   addFile: $("add-file"),
   fileInput: $("file-input"),
 }, { send, view: pageView,
+  isOpen: () => dock.current === "recordings",
   open: (name) => viewerMode ? openStored(name) : openInViewer(name),
   openFile, openDemo, viewer: viewerMode, site: siteList !== null });
 
@@ -320,6 +321,11 @@ const dock = new Dock({
   performance: { button: $("performance-counter"),
     panel: $("performance-panel"), close: $("performance-close") },
 }, viewerMode ? "pipeline-monitor.viewer-panel" : "pipeline-monitor.panel");
+// Opening the recordings: the problem ones saved meanwhile are seen.
+dock.onOpen = (name) => {
+  if (name === "recordings")
+    recordings.seen();
+};
 
 // The last minute of "performance" messages, live.
 const PERF_WINDOW = 60 * 1000000;
