@@ -30,6 +30,7 @@
 #endif
 #ifdef __APPLE__
 #include <sys/random.h>
+#include <crt_externs.h>
 #endif
 
 #define PORT_ATTEMPTS 10
@@ -454,6 +455,69 @@ set_shown_response (PmServer * self, SoupServerMessage * msg,
   g_free (body);
 }
 
+/* The process's own arguments (argv), or NULL: GLib does not know the
+ * name when the program did not set it (a Python script). */
+static gchar **
+own_arguments (void)
+{
+#if defined(__APPLE__)
+  return g_strdupv (*_NSGetArgv ());
+#elif defined(G_OS_UNIX)
+  gchar *text = NULL;
+  gsize len = 0;
+  GPtrArray *args;
+  gsize i;
+
+  if (!g_file_get_contents ("/proc/self/cmdline", &text, &len, NULL))
+    return NULL;
+  args = g_ptr_array_new ();
+  for (i = 0; i < len; i += strlen (text + i) + 1)
+    g_ptr_array_add (args, g_strdup (text + i));
+  g_ptr_array_add (args, NULL);
+  g_free (text);
+  return (gchar **) g_ptr_array_free (args, FALSE);
+#else
+  return NULL;
+#endif
+}
+
+/* The program's name, without a folder (it may hold the user's name): the
+ * one GLib knows, else the process's; for an interpreter (python3 x.py)
+ * the script's, without its extension. NULL if none (to free). */
+static gchar *
+program_name (void)
+{
+  const gchar *known = g_get_prgname ();
+  gchar **args;
+  gchar *name = NULL;
+
+  if (known != NULL && *known != '\0' && *known != '<')
+    return g_path_get_basename (known);
+  args = own_arguments ();
+  if (args != NULL && args[0] != NULL) {
+    gchar *first = g_path_get_basename (args[0]);
+    guint i = 1;
+
+    /* An interpreter's options come before the script. */
+    if (g_str_has_prefix (first, "python") || g_str_has_prefix (first,
+            "Python")) {
+      while (args[i] != NULL && args[i][0] == '-')
+        i++;
+      if (args[i] != NULL) {
+        gchar *dot;
+
+        g_free (first);
+        first = g_path_get_basename (args[i]);
+        if ((dot = strrchr (first, '.')) != NULL && dot != first)
+          *dot = '\0';
+      }
+    }
+    name = first;
+  }
+  g_strfreev (args);
+  return name;
+}
+
 /* {"version","gstreamer","program","pid"[,"viewer"]}: what the page talks
  * to. */
 static gchar *
@@ -467,7 +531,7 @@ hello_body (PmServer * self)
   pm_json_append_string (json, VERSION);
   g_string_append_printf (json, ",\"gstreamer\":\"%u.%u.%u\",\"program\":",
       major, minor, micro);
-  program = g_get_prgname () ? g_path_get_basename (g_get_prgname ()) : NULL;
+  program = program_name ();
   pm_json_append_string (json, program);
   g_free (program);
   g_string_append_printf (json, ",\"pid\":%d%s", (gint) getpid (),
@@ -1332,8 +1396,7 @@ start_recording (PmServer * self, const gchar * kind, const gchar * view,
 
   if (self->state_thread != NULL)
     g_clear_pointer (&self->state_thread, g_thread_join);
-  /* The program's name without a folder: it may hold the user's name. */
-  program = g_path_get_basename (g_get_prgname () ? g_get_prgname () : "");
+  program = program_name ();
   if (!pm_recorder_start (self->recorder, kind, program, hello, view,
           error)) {
     g_free (program);
@@ -1594,8 +1657,7 @@ flight_save (PmServer * self)
   GPtrArray *lines = pm_flight_lines (self->flight, self->flight_bytes,
       &since);
   gchar *hello = hello_body (self);
-  gchar *program = g_path_get_basename (g_get_prgname () ? g_get_prgname ()
-      : "");
+  gchar *program = program_name ();
   gchar *path = pm_recorder_save (self->recorder, "problem", program,
       self->flight_label, hello, self->flight_reason, since, lines, &error);
   gchar *reason = pm_recorder_hide_secrets_text (self->flight_reason);
