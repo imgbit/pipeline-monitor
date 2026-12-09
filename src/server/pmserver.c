@@ -122,6 +122,8 @@ struct _PmServer
   guint64 flight_bytes;
   gint64 flight_save_at;
   gchar *flight_reason;
+  /* Its kind, for the file's name ("stalled", "error"...). */
+  gchar *flight_label;
   GHashTable *flight_seen;
   gint64 flight_last_save;
   guint flight_saved, flight_max;
@@ -1526,6 +1528,9 @@ flight_problem (PmServer * self, const gchar * key, const gchar * reason)
     /* At most 200 letters, cut at a whole one: the header must be UTF-8. */
     self->flight_reason = g_utf8_substring (reason, 0, MIN (200,
             g_utf8_strlen (reason, -1)));
+    g_free (self->flight_label);
+    self->flight_label = g_str_has_prefix (key, "log:") ? g_strdup ("error") :
+        g_strndup (key, strcspn (key, ":"));
   }
   g_hash_table_add (self->flight_seen, g_strdup (key));
 }
@@ -1591,8 +1596,8 @@ flight_save (PmServer * self)
   gchar *hello = hello_body (self);
   gchar *program = g_path_get_basename (g_get_prgname () ? g_get_prgname ()
       : "");
-  gchar *path = pm_recorder_save (self->recorder, "problem", program, hello,
-      self->flight_reason, since, lines, &error);
+  gchar *path = pm_recorder_save (self->recorder, "problem", program,
+      self->flight_label, hello, self->flight_reason, since, lines, &error);
   gchar *reason = pm_recorder_hide_secrets_text (self->flight_reason);
 
   if (path != NULL) {
@@ -2478,6 +2483,7 @@ pm_server_free (PmServer * self)
   g_clear_pointer (&self->flight, pm_flight_free);
   g_hash_table_unref (self->flight_seen);
   g_free (self->flight_reason);
+  g_free (self->flight_label);
   pm_recorder_free (self->recorder);
   g_hash_table_unref (self->recorded);
 

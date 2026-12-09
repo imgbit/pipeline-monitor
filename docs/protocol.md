@@ -757,7 +757,9 @@ Passwords in URIs (`rtsp://user:password@host` becomes
 `password`, `passwd`, `passphrase`, `pw`, `secret`, `token`,
 `credential(s)` or `auth`, or ends in `key`, are replaced by `(hidden)` before writing.
 
-Names: `pipeline-monitor-<program>-<YYYYMMDD-HHMMSS>[-snapshot|-problem][-N].jsonl`.
+Names: `pipeline-monitor-<program>-<YYYYMMDD-HHMMSS>[-snapshot|-problem][-N].jsonl`;
+since 0.18 a problem recording's name also ends with the kind of problem
+(`-problem-stalled`, `-problem-full`, `-problem-error` for a logged error).
 
 ## Example
 

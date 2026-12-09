@@ -813,7 +813,7 @@ main {
 
 .rec-row {
   display: grid;
-  grid-template-columns: 44px 76px minmax(140px, 1fr) 70px 70px minmax(120px, 1fr);
+  grid-template-columns: 44px 76px minmax(150px, 1.4fr) minmax(130px, 1fr) 70px 70px minmax(120px, 1fr);
   gap: 10px;
   align-items: baseline;
   padding: 3px 16px;
@@ -821,11 +821,13 @@ main {
 }
 
 .rec-row.running .rec-kind { color: var(--error); }
-.rec-kind, .rec-title {
+.rec-kind, .rec-title, .rec-name {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A demo's title takes the name's and the time's place. */
+.rec-row .rec-title { grid-column: span 2; }
 .rec-time, .rec-duration, .rec-size { font-variant-numeric: tabular-nums; }
 .rec-actions { display: flex; gap: 8px; align-items: baseline; }
 .rec-actions button { font-size: 12px; padding: 0 6px; }
@@ -839,12 +841,14 @@ main {
   border-radius: 3px;
 }
 .rec-error { color: var(--error); }
-/* Narrow screens: each recording on two lines, the title first, then its
+/* Narrow screens: each recording on lines of its own, the name (or a
+   demo's title) first, then its time, then its
    kind, length, size and buttons. */
 @media (max-width: 600px) {
   .rec-row { grid-template-columns: auto auto auto 1fr; row-gap: 2px;
     padding: 4px 12px; }
-  .rec-row .rec-time { grid-column: 1 / -1; grid-row: 1; }
+  .rec-row .rec-name, .rec-row .rec-title { grid-column: 1 / -1; grid-row: 1; }
+  .rec-row .rec-time { grid-column: 1 / -1; grid-row: 2; }
   .rec-actions { grid-column: 1 / -1; }
 }
 .rec-note { padding: 4px 16px; font-size: 11px; border-top: 1px solid var(--border); }

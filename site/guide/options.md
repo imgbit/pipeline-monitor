@@ -49,7 +49,7 @@ pipeline, a stream that stalled). Then it saves those seconds and 5 s more as a 
 prints where:
 
 ```
-pipeline-monitor: saved 35 s around "pipeline0/queue1 has been full for 5 s": …/pipeline-monitor-my-program-20261201-031502-problem.jsonl
+pipeline-monitor: saved 35 s around "pipeline0/queue1 has been full for 5 s": …/pipeline-monitor-my-program-20261201-031502-problem-full.jsonl
 ```
 
 It opens like any recording. The same problem is saved once per run, at

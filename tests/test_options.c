@@ -387,7 +387,8 @@ problem_files (const gchar * dir)
   const gchar *name;
 
   while (folder != NULL && (name = g_dir_read_name (folder)) != NULL)
-    if (g_str_has_suffix (name, "-problem.jsonl"))
+    if (strstr (name, "-problem-") != NULL &&
+        g_str_has_suffix (name, ".jsonl"))
       g_ptr_array_add (names, g_strdup (name));
   if (folder != NULL)
     g_dir_close (folder);
@@ -471,6 +472,9 @@ test_record_problems (void)
     g_usleep (4 * G_USEC_PER_SEC);
     files = problem_files (dir);
     g_assert_cmpuint (files->len, ==, 1);
+    /* Named with the kind of problem it was saved for. */
+    g_assert_true (g_str_has_suffix (g_ptr_array_index (files, 0),
+            "-problem-full.jsonl"));
     gst_element_set_state (pipeline, GST_STATE_NULL);
     gst_object_unref (pipeline);
 

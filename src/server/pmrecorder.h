@@ -23,9 +23,12 @@ gboolean pm_recorder_start (PmRecorder * self, const gchar * kind,
 gboolean pm_recorder_write (PmRecorder * self, const gchar * message);
 void pm_recorder_stop (PmRecorder * self, const gchar * reason);
 gboolean pm_recorder_running (PmRecorder * self);
+/* label: in the file's name after the kind (the kind of problem), or
+ * NULL. */
 gchar *pm_recorder_save (PmRecorder * self, const gchar * kind,
-    const gchar * program, const gchar * hello, const gchar * reason,
-    gint64 started, GPtrArray * messages, GError ** error);
+    const gchar * program, const gchar * label, const gchar * hello,
+    const gchar * reason, gint64 started, GPtrArray * messages,
+    GError ** error);
 
 gchar *pm_recorder_list_json (PmRecorder * self);
 gchar *pm_recorder_path (PmRecorder * self, const gchar * name);

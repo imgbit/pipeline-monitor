@@ -35,6 +35,13 @@ function duration(us) {
     : `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
 }
 
+// A file's name without the usual "pipeline-monitor-" and ".jsonl"; the
+// whole name in its tooltip.
+function nameCell(row, name) {
+  const short = name.replace(/^pipeline-monitor-/, "").replace(/\.jsonl$/, "");
+  return tip(add(row, "span", short || name, "rec-name"), name);
+}
+
 // A recording's kind; one saved around a problem names it in its tooltip.
 function kindCell(row, kind, reason) {
   const cell = add(row, "span", kind ?? "?", "rec-kind");
@@ -241,6 +248,7 @@ export class RecordingsView {
     row.dataset.file = f.file.name;
     add(add(row, "span", undefined, "rec-source"), "span", "file", "rec-tag");
     kindCell(row, f.dot ? ".dot" : f.kind, f.reason);
+    nameCell(row, f.file.name);
     tip(add(row, "span", new Date(f.started / 1000).toLocaleString(),
       "rec-time"), f.link ? `${f.file.name}, opened from ${f.link}`
       : `${f.file.name}, added from this computer (not uploaded)`);
@@ -268,7 +276,7 @@ export class RecordingsView {
     row.dataset.demo = d.url;
     add(add(row, "span", undefined, "rec-source"), "span", "demo", "rec-tag");
     add(row, "span", d.kind ?? "?", "rec-kind");
-    tip(add(row, "span", d.title, "rec-time rec-title"), d.title);
+    tip(add(row, "span", d.title, "rec-title"), d.title);
     add(row, "span", d.kind === "snapshot" ? "–"
       : d.started && d.last ? duration(d.last - d.started) : "",
     "rec-duration");
@@ -324,9 +332,9 @@ export class RecordingsView {
       row.dataset.name = r.name;
       add(row, "span", undefined, "rec-source");
       kindCell(row, r.kind, r.reason);
-      tip(add(row, "span", r.started
-        ? new Date(r.started / 1000).toLocaleString() : "?", "rec-time"),
-      r.name);
+      nameCell(row, r.name);
+      add(row, "span", r.started
+        ? new Date(r.started / 1000).toLocaleString() : "?", "rec-time");
       add(row, "span", r.kind === "snapshot" ? "–"
         : duration(r.last - r.started), "rec-duration");
       add(row, "span", size(r.size), "rec-size");

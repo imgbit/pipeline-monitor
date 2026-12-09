@@ -302,10 +302,11 @@ valid_name (const gchar * name)
   return TRUE;
 }
 
-/* pipeline-monitor-<program>-<YYYYMMDD-HHMMSS>[-snapshot][-N].jsonl, not
- * yet in the folder. */
+/* pipeline-monitor-<program>-<YYYYMMDD-HHMMSS>[-snapshot|-problem[-LABEL]]
+ * [-N].jsonl, not yet in the folder; label: the kind of problem. */
 static gchar *
-new_name (PmRecorder * self, const gchar * kind, const gchar * program)
+new_name (PmRecorder * self, const gchar * kind, const gchar * program,
+    const gchar * label)
 {
   GDateTime *now = g_date_time_new_now_local ();
   gchar *stamp = g_date_time_format (now, "%Y%m%d-%H%M%S");
@@ -321,6 +322,11 @@ new_name (PmRecorder * self, const gchar * kind, const gchar * program)
   g_string_append_printf (base, "-%s%s", stamp,
       g_strcmp0 (kind, "snapshot") == 0 ? "-snapshot" :
       g_strcmp0 (kind, "problem") == 0 ? "-problem" : "");
+  if (g_strcmp0 (kind, "problem") == 0 && label != NULL && *label != '\0') {
+    g_string_append_c (base, '-');
+    for (c = label; *c != '\0' && c - label < 24; c++)
+      g_string_append_c (base, g_ascii_isalnum (*c) || *c == '-' ? *c : '_');
+  }
   for (n = 1; name == NULL; n++) {
     gchar *candidate = n == 1 ?
         g_strconcat (base->str, NAME_SUFFIX, NULL) :
@@ -462,14 +468,14 @@ write_failed (PmRecorder * self)
  * program does. A name taken since new_name looked is tried again. */
 static FILE *
 open_new (PmRecorder * self, const gchar * kind, const gchar * program,
-    gchar ** name, GError ** error)
+    const gchar * label, gchar ** name, GError ** error)
 {
   gchar *path = NULL;
   FILE *file = NULL;
   gint fd = -1, tries;
 
   for (tries = 0; tries < 5; tries++) {
-    *name = new_name (self, kind, program);
+    *name = new_name (self, kind, program, label);
     path = g_build_filename (self->dir, *name, NULL);
     fd = g_open (path, O_WRONLY | O_CREAT | O_EXCL | O_BINARY, 0600);
     if (fd >= 0 || errno != EEXIST)
@@ -537,7 +543,7 @@ pm_recorder_start (PmRecorder * self, const gchar * kind,
   keep_total (self);
   g_clear_pointer (&self->failure, g_free);
 
-  self->file = open_new (self, kind, program, &self->name, error);
+  self->file = open_new (self, kind, program, NULL, &self->name, error);
   if (self->file == NULL)
     goto done;
   self->kind = g_strdup (kind);
@@ -610,8 +616,9 @@ pm_recorder_stop (PmRecorder * self, const gchar * reason)
  * messages (secrets hidden) and the end. Returns the file's path. */
 gchar *
 pm_recorder_save (PmRecorder * self, const gchar * kind,
-    const gchar * program, const gchar * hello, const gchar * reason,
-    gint64 started, GPtrArray * messages, GError ** error)
+    const gchar * program, const gchar * label, const gchar * hello,
+    const gchar * reason, gint64 started, GPtrArray * messages,
+    GError ** error)
 {
   gchar *name = NULL, *path = NULL, *end, *body;
   GString *header;
@@ -627,7 +634,7 @@ pm_recorder_save (PmRecorder * self, const gchar * kind,
         "Cannot create %s: %s", self->dir, g_strerror (err));
     goto done;
   }
-  file = open_new (self, kind, program, &name, error);
+  file = open_new (self, kind, program, label, &name, error);
   if (file == NULL)
     goto done;
   header = header_line (kind, started, hello, NULL, reason);
