@@ -6651,12 +6651,13 @@ wr_shutdown_warning (const gchar * domain, GLogLevelFlags level,
 }
 
 /* libnice also tries UPnP port mapping, which may find its port taken on
- * a busy machine and warn: not this test's concern (still printed). */
+ * a busy machine and warn (gupnp-context, gupnp-context-manager): not this
+ * test's concern (still printed). */
 static gboolean
 wr_not_upnp (const gchar * domain, GLogLevelFlags level,
     const gchar * message, gpointer data)
 {
-  return g_strcmp0 (domain, "gupnp-context") != 0;
+  return domain == NULL || !g_str_has_prefix (domain, "gupnp");
 }
 
 /* A WebRTC connection losing 10 % on the way: its entry (connected, with
