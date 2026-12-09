@@ -82,7 +82,7 @@
   packets lost, a thread that uses a whole core where the pipeline must
   keep up, elements still alive after leaving their pipeline, a frozen
   or black picture, silence, a silent channel, clipping, audio
-  dropouts and drift, sound out of sync with the picture. Each names its element. **mute** hides one in this browser,
+  dropouts and drift. Each names its element. **mute** hides one in this browser,
   **all …** every one of its kind; the recordings still have them.
 - **Log:** the program's errors and warnings, per element; mute an
   element's.

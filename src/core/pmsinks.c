@@ -29,12 +29,6 @@ typedef struct
   gint64 slot_start;
   /* What reaches it: its picture or sound looked at. */
   PmSinkCheck *check;
-  /* "audio" or "video" from its caps (NULL: other). */
-  const gchar *media;
-  /* For A/V sync: how late buffers arrive against their due time (ns),
-   * synced or not, averaged over a second; the last second's average. */
-  gint64 av_sum, av_start, av_last, av_last_at;
-  guint av_n;
 } PmSinkTiming;
 
 #define SLOT_US (250 * G_TIME_SPAN_MILLISECOND)
@@ -110,13 +104,6 @@ pm_sinks_push_caps (GstPad * pad, PmPushTiming * t, GstEvent * event)
     return;
   gst_event_parse_caps (event, &caps);
   pm_sink_check_caps (s->check, caps);
-  if (caps && gst_caps_get_size (caps) > 0) {
-    const gchar *name = gst_structure_get_name (gst_caps_get_structure (caps,
-            0));
-
-    g_atomic_pointer_set (&s->media, g_str_has_prefix (name, "audio/") ?
-        "audio" : g_str_has_prefix (name, "video/") ? "video" : NULL);
-  }
 }
 
 gboolean
@@ -130,34 +117,6 @@ pm_sinks_check_state (GstElement * element, gint64 now_us,
     return FALSE;
   pm_sink_check_state (s->check, now_us, state);
   return state->kind != PM_SINK_CHECK_NONE;
-}
-
-gboolean
-pm_sinks_av (GstElement * element, gint64 now_us, PmSinkAv * av)
-{
-  GstBaseSink *sink = GST_BASE_SINK (element);
-  PmPushTiming *into = pm_push_timing_peek (GST_BASE_SINK_PAD (sink));
-  PmSinkTiming *s = into ? g_atomic_pointer_get (&into->sink) : NULL;
-  gint64 late;
-
-  if (s == NULL || g_atomic_pointer_get (&s->media) == NULL)
-    return FALSE;
-  g_mutex_lock (&s->lock);
-  late = s->av_last;
-  if (s->av_last_at == 0 || now_us - s->av_last_at > 2 * G_USEC_PER_SEC) {
-    g_mutex_unlock (&s->lock);
-    return FALSE;
-  }
-  g_mutex_unlock (&s->lock);
-  av->media = g_atomic_pointer_get (&s->media);
-  av->sync = gst_base_sink_get_sync (sink);
-  av->ts_offset = gst_base_sink_get_ts_offset (sink);
-  av->late = late;
-  /* Synced: shown at its time, moved by ts-offset, or when it arrives if
-   * later. Not synced: when it arrives. */
-  av->shift = av->sync ? av->ts_offset + MAX (late, 0) : late +
-      av->ts_offset;
-  return TRUE;
 }
 
 void
@@ -202,7 +161,8 @@ pm_sinks_push_buffer (GstPad * pad, PmPushTiming * t, GstBuffer * buffer)
   /* Its picture or sound, also when it does not sync. */
   if (s != NULL)
     pm_sink_check_buffer (s->check, buffer, g_get_monotonic_time ());
-  if (s == NULL || !s->has_segment || s->segment.format != GST_FORMAT_TIME)
+  if (s == NULL || !s->has_segment || s->segment.format != GST_FORMAT_TIME ||
+      !gst_base_sink_get_sync (GST_BASE_SINK (sink)))
     return;
   ts = GST_BUFFER_PTS_IS_VALID (buffer) ? GST_BUFFER_PTS (buffer) :
       GST_BUFFER_DTS (buffer);
@@ -224,27 +184,8 @@ pm_sinks_push_buffer (GstPad * pad, PmPushTiming * t, GstBuffer * buffer)
   gst_object_unref (clock);
   due = due_of (GST_BASE_SINK (sink));
 
-  g_mutex_lock (&s->lock);
-  {
-    gint64 now = g_get_monotonic_time ();
-
-    if (now - s->av_start >= G_USEC_PER_SEC) {
-      if (s->av_n > 0 && now - s->av_start < 2 * G_USEC_PER_SEC) {
-        s->av_last = s->av_sum / (gint64) s->av_n;
-        s->av_last_at = now;
-      }
-      s->av_sum = 0;
-      s->av_n = 0;
-      s->av_start = now;
-    }
-    s->av_sum += arrived - due;
-    s->av_n++;
-  }
-  if (!gst_base_sink_get_sync (GST_BASE_SINK (sink))) {
-    g_mutex_unlock (&s->lock);
-    return;
-  }
   /* Kept as the margin itself: positive, that long before its time. */
+  g_mutex_lock (&s->lock);
   s->now.worst = s->now.n == 0 ? due - arrived : MIN (s->now.worst,
       due - arrived);
   s->now.sum += due - arrived;

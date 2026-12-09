@@ -139,8 +139,6 @@ typedef struct
   guint64 drops[HISTORY];
   guint64 ticks;
   guint behind;
-  /* Its audio out of sync with the video since (µs; 0: not). */
-  gint64 av_since;
 } PmSinkState;
 
 #define BEHIND_S 5
@@ -908,13 +906,7 @@ sink_filter (GstElement * element, gboolean top_level)
   return type != 0 && g_type_is_a (G_OBJECT_TYPE (element), type);
 }
 
-/* Audio out of sync with video: ahead, behind (ns), for this long; data
- * this late counts as a cause. Drift from 0.2 % (device clocks differ far
- * less). */
-#define AV_AHEAD_NS (45 * GST_MSECOND)
-#define AV_BEHIND_NS (125 * GST_MSECOND)
-#define AV_AFTER_US (3 * G_USEC_PER_SEC)
-#define AV_LATE_NS (20 * GST_MSECOND)
+/* Audio drift from 0.2 % (device clocks differ far less). */
 #define DRIFT_SHARE 0.002
 
 static PmFinding *
@@ -992,8 +984,9 @@ add_sink_checks (PmFindings * self, GPtrArray * findings)
     }
     if (s.clipping_seconds >= 2)
       g_ptr_array_add (findings, sink_finding ("clipping", ref,
-              g_strdup_printf ("Clipping at %s: samples at full scale in "
-                  "%u of the last 3 s", ref->path, s.clipping_seconds),
+              g_strdup_printf ("Clipping at %s: the sound is cut off at full "
+                  "scale in %u of the last 3 s", ref->path,
+                  s.clipping_seconds),
               "The level is too high before it: you hear distortion. "
               "Lower a gain or volume earlier in the pipeline."));
     if (fabs (s.drift) >= DRIFT_SHARE)
@@ -1014,133 +1007,6 @@ add_sink_checks (PmFindings * self, GPtrArray * findings)
               "or cracks. Something before it cannot keep up (the CPU, "
               "the network, a device), or the timestamps jump."));
   }
-  g_ptr_array_unref (sinks);
-}
-
-/* A time in ms, or s from 10 s. */
-static gchar *
-ms_text (gint64 ns)
-{
-  return ABS (ns) >= 10 * GST_SECOND ? g_strdup_printf ("%.0f s",
-      (gdouble) ABS (ns) / GST_SECOND) : g_strdup_printf ("%"
-      G_GINT64_FORMAT " ms", ABS (ns) / GST_MSECOND);
-}
-
-/* What moves a sink: ts-offset, not syncing, data arriving late. */
-static void
-av_causes (GString * text, PmElementRef * ref, const PmSinkAv * av)
-{
-  gchar *t;
-
-  if (!av->sync) {
-    g_string_append_printf (text, "%s%s does not sync (sync=false)",
-        text->len ? "; " : "", ref->path);
-    return;
-  }
-  if (av->ts_offset != 0) {
-    t = ms_text (av->ts_offset);
-    g_string_append_printf (text, "%sts-offset %s%s on %s",
-        text->len ? "; " : "", av->ts_offset < 0 ? "-" : "", t, ref->path);
-    g_free (t);
-  }
-  if (av->late > AV_LATE_NS) {
-    t = ms_text (av->late);
-    g_string_append_printf (text, "%s%s gets its data %s late",
-        text->len ? "; " : "", ref->path, t);
-    g_free (t);
-  }
-}
-
-static gint
-compare_shift (gconstpointer a, gconstpointer b)
-{
-  const PmSinkAv *x = *(PmSinkAv * const *) a, *y = *(PmSinkAv * const *) b;
-
-  return (x->shift > y->shift) - (x->shift < y->shift);
-}
-
-/* Audio against video in the same pipeline: when each sink shows its
- * buffers (ts-offset, sync=false, late data); out of sync beyond what
- * people notice (ITU-R BT.1359: audio 45 ms ahead, 125 ms behind) for
- * AV_AFTER_US. */
-static void
-add_av_sync (PmFindings * self, GPtrArray * findings)
-{
-  GPtrArray *sinks = pm_model_find_elements (self->model, sink_filter);
-  GPtrArray *avs = g_ptr_array_new_with_free_func (g_free);
-  GPtrArray *refs = g_ptr_array_new ();
-  gint64 now = g_get_monotonic_time ();
-  guint i, j;
-
-  for (i = 0; i < sinks->len; i++) {
-    PmElementRef *ref = g_ptr_array_index (sinks, i);
-    PmSinkAv *av = g_new0 (PmSinkAv, 1);
-
-    if (GST_STATE (ref->element) == GST_STATE_PLAYING &&
-        pm_sinks_av (ref->element, now, av)) {
-      g_ptr_array_add (avs, av);
-      g_ptr_array_add (refs, ref);
-    } else {
-      g_free (av);
-    }
-  }
-  for (i = 0; i < avs->len; i++) {
-    PmSinkAv *a = g_ptr_array_index (avs, i), *v;
-    PmElementRef *aref = g_ptr_array_index (refs, i), *vref = NULL;
-    PmSinkState *state = g_hash_table_lookup (self->sinks, &aref->id);
-    GPtrArray *videos;
-    gsize top = strcspn (aref->path, "/");
-    gint64 off;
-    gboolean bad;
-
-    if (!g_str_equal (a->media, "audio") || state == NULL)
-      continue;
-    videos = g_ptr_array_new ();
-    for (j = 0; j < avs->len; j++) {
-      PmElementRef *r = g_ptr_array_index (refs, j);
-
-      if (g_str_equal (((PmSinkAv *) g_ptr_array_index (avs, j))->media,
-              "video") && strncmp (r->path, aref->path, top) == 0 &&
-          (r->path[top] == '/' || r->path[top] == '\0'))
-        g_ptr_array_add (videos, g_ptr_array_index (avs, j));
-    }
-    if (videos->len == 0) {
-      state->av_since = 0;
-      g_ptr_array_unref (videos);
-      continue;
-    }
-    /* Several videos: the middle one. */
-    g_ptr_array_sort (videos, compare_shift);
-    v = g_ptr_array_index (videos, videos->len / 2);
-    g_ptr_array_unref (videos);
-    for (j = 0; j < avs->len; j++)
-      if (g_ptr_array_index (avs, j) == v)
-        vref = g_ptr_array_index (refs, j);
-    off = a->shift - v->shift;
-    bad = off < -AV_AHEAD_NS || off > AV_BEHIND_NS;
-    if (!bad)
-      state->av_since = 0;
-    else if (state->av_since == 0)
-      state->av_since = now;
-    if (bad && now - state->av_since >= AV_AFTER_US) {
-      GString *why = g_string_new (NULL);
-      gchar *t = ms_text (off);
-
-      av_causes (why, aref, a);
-      av_causes (why, vref, v);
-      g_ptr_array_add (findings, sink_finding ("av-sync", aref,
-              g_strdup_printf ("Audio at %s is %s %s the video at %s%s%s",
-                  aref->path, t, off > 0 ? "behind" : "ahead of",
-                  vref->path, why->len ? ": " : "", why->str),
-              "People notice sound more than 45 ms ahead of the picture or "
-              "125 ms behind it. Let both sinks sync (sync=true), even out "
-              "their ts-offset, or find why one gets its data late."));
-      g_free (t);
-      g_string_free (why, TRUE);
-    }
-  }
-  g_ptr_array_unref (refs);
-  g_ptr_array_unref (avs);
   g_ptr_array_unref (sinks);
 }
 
@@ -1866,7 +1732,6 @@ pm_findings_tick (PmFindings * self, gint64 stuck_after_us)
   add_queues (self, findings, seen);
   add_sinks (self, findings, seen);
   add_sink_checks (self, findings);
-  add_av_sync (self, findings);
   add_qos (self, findings, seen);
   add_transport (self, findings, seen);
   add_apps (self, findings, seen);

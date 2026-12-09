@@ -266,14 +266,11 @@ the task has ended.
   `black-after`), `silence` (it had sound, then nothing above -60 dBFS for
   `silence-after`: 30 s; the text says whether every sample is 0),
   `channel-silent` (the left or right channel silent that long while the
-  other has sound), `clipping` (samples at full scale in at least 2 of the
-  last 3 s), `dropouts` (3 or more in the last 10 s: samples missing or
+  other has sound), `clipping` (flat tops: 3 or more samples in a row at full
+  scale, 20 or more a second, in at least 2 of the last 3 s; S16 and F32), `dropouts` (3 or more in the last 10 s: samples missing or
   doubled between buffers, or 2 to 60 ms of exact zeros inside sound),
   `drift` (an audio sink's timestamps run 0.2 % or more faster or slower
-  than its samples, over the last 10 s), `av-sync` (at an audio sink: it
-  shows its sound more than 45 ms ahead of or 125 ms behind a video sink of
-  the same pipeline, for 3 s; from ts-offset, sync=false and data arriving
-  late. An offset in the timestamps themselves is not seen). Problems
+  than its samples, over the last 10 s). Problems
   left out with the tracer's `ignore` option (since 0.18) are not sent.
 - `text` says what was found, `hint` what it means; both state only what
   was observed.

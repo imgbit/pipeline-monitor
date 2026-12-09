@@ -322,6 +322,19 @@ static gdouble t_quiet_after_10s (guint c, guint64 n) {
 }
 static gdouble t_right_dead (guint c, guint64 n) { return c == 1 && n > 2 * RATE ? 0 : tone (c, n); }
 static gdouble t_clipping (guint c, guint64 n) { return tone (c, n) * 5; }
+static gdouble t_hot_master (guint c, guint64 n) {
+  /* A few flat tops a second (5 on each channel), as in a film's loud
+   * moments. */
+  guint64 k = n % (RATE / 5);
+  return k < 4 ? 1.0 : tone (c, n) * 3.2;
+}
+static gdouble t_peaks (guint c, guint64 n) {
+  /* Loud, mastered: single samples at full scale (and two in a row), not
+   * flat tops. */
+  guint64 k = n % 480;
+  return k == 0 || k == 200 || k == 201 ? (k == 0 ? -1.0 : 1.0) :
+      tone (c, n) * 3.2;
+}
 static gdouble t_cracks (guint c, guint64 n) {
   /* 20 ms of zeros every 2 s inside the tone. */
   return n % (2 * RATE) < RATE / 50 ? 0 : tone (c, n);
@@ -381,6 +394,16 @@ test_audio (void)
   now = feed_audio (check, t_clipping, 5, 0, 0);
   pm_sink_check_state (check, now, &s);
   g_assert_cmpuint (s.clipping_seconds, ==, 3);
+  pm_sink_check_free (check);
+  check = audio_check ("S16LE");
+  now = feed_audio (check, t_peaks, 5, 0, 0);
+  pm_sink_check_state (check, now, &s);
+  g_assert_cmpuint (s.clipping_seconds, ==, 0);
+  pm_sink_check_free (check);
+  check = audio_check ("S16LE");
+  now = feed_audio (check, t_hot_master, 5, 0, 0);
+  pm_sink_check_state (check, now, &s);
+  g_assert_cmpuint (s.clipping_seconds, ==, 0);
   pm_sink_check_free (check);
 
   /* Cracks: 20 ms of zeros every 2 s inside sound. */

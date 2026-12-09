@@ -51,7 +51,7 @@ For a program that runs for hours with no one watching:
 in memory and writes nothing until a problem appears: an error, or data
 that stops moving (a full queue, a blocked push, a stuck or starved
 pipeline, a stream that stalled, a frozen or black picture, silence, a
-silent channel, audio dropouts, audio and video out of sync). Then it saves those seconds and 5 s more as a recording, and
+silent channel, audio dropouts, audio drift). Then it saves those seconds and 5 s more as a recording, and
 prints where:
 
 ```
@@ -139,6 +139,11 @@ It exits with 1 when it finds an error (warnings do not count; with
 `--for`, an error problem or logged error at any moment of that time), 3
 when no program is running with the tracer, so scripts can use it as it
 is: `pipeline-monitor status --for 30` checks a program in CI.
+
+Some problems can be right and still expected: a muted call microphone is
+silence, a screen capture that goes idle or a still slide after motion is a
+frozen picture, a film whose own mix is very loud can clip. Turn them off
+with the `-after` options or `ignore`.
 
 To ignore or mute a problem at one element, name your pipelines and
 elements (`name=camera2`): unnamed ones are numbered in the order they are

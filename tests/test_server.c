@@ -7143,40 +7143,6 @@ test_check_many_streams (void)
   stop_pipeline (pipeline);
 }
 
-/* Audio against video: shifted by ts-offset in one pipeline (reported, at
- * its audio sink, with the cause), in sync in the other (nothing). */
-static void
-test_check_av_sync (void)
-{
-  const gchar *desc = "videotestsrc is-live=true ! video/x-raw,width=64,"
-      "height=36,framerate=30/1 ! fakesink name=%s-screen sync=true "
-      "audiotestsrc is-live=true ! audio/x-raw,rate=48000,channels=2 ! "
-      "fakesink name=%s-speaker sync=true ts-offset=%s";
-  gchar *a = g_strdup_printf (desc, "avs", "avs", "200000000");
-  gchar *b = g_strdup_printf (desc, "avok", "avok", "0");
-  GstElement *shifted = run_pipeline (a), *fine = run_pipeline (b);
-  gchar *id = element_finding ("av-sync", "avs-speaker");
-  gchar *other = element_finding ("av-sync", "avok-speaker");
-  gchar *findings;
-  JsonNode *node;
-  JsonObject *f = expect_finding (id, 15, &node);
-
-  g_assert_nonnull (strstr (json_object_get_string_member (f, "text"),
-          "200 ms behind the video"));
-  g_assert_nonnull (strstr (json_object_get_string_member (f, "text"),
-          "ts-offset 200 ms on"));
-  json_node_unref (node);
-  get_status ("api/findings", "GET", NULL, &findings, NULL);
-  g_assert_null (strstr (findings, other));
-  g_free (findings);
-  stop_pipeline (shifted);
-  stop_pipeline (fine);
-  g_free (id);
-  g_free (other);
-  g_free (a);
-  g_free (b);
-}
-
 int
 main (int argc, char **argv)
 {
@@ -7311,7 +7277,6 @@ main (int argc, char **argv)
   g_test_add_func ("/server/check-stalled", test_check_stalled);
   g_test_add_func ("/server/check-stalled-sink", test_check_stalled_sink);
   g_test_add_func ("/server/check-many-streams", test_check_many_streams);
-  g_test_add_func ("/server/check-av-sync", test_check_av_sync);
   g_test_add_func ("/server/sources-not-silent", test_sources_not_silent);
   g_test_add_func ("/server/origin-check", test_origin_check);
   g_test_add_func ("/server/port-fallback", test_port_fallback);

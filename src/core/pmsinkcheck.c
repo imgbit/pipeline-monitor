@@ -36,6 +36,12 @@
 /* A dropout: samples missing (or doubled) between buffers, more than
  * 2 ms; or exact zeros inside sound, 2 to 60 ms. */
 #define GAP_US 2000
+/* Clipping: this many samples in a row at full scale (a flat top; single
+ * peaks at full scale are normal in mastered music). */
+#define FLAT_TOP 3
+/* A second clips from this many flat tops: a gain set too high clips on
+ * most peaks; a hot master only now and then. */
+#define FLAT_TOPS_PER_SECOND 20
 /* Drift is measured over this long. */
 #define DRIFT_SECONDS 10
 #define ZERO_RUN_MIN_US 2000
@@ -51,6 +57,8 @@ typedef struct
    * whether the channel had sound before them. */
   guint64 zero_run;
   gboolean sound_before;
+  /* Samples at full scale in a row so far. */
+  guint full_run;
 } Channel;
 
 struct _PmSinkCheck
@@ -396,10 +404,23 @@ zero_runs (PmSinkCheck * check, const GstAudioBuffer * ab,
     Channel *ch = &check->channels[c];
 
     for (i = 0; i < ab->n_samples; i++) {
-      gboolean zero = format == GST_AUDIO_FORMAT_S16 ?
-          ((const gint16 *) ab->planes[0])[i * channels + c] == 0 :
-          ((const gfloat *) ab->planes[0])[i * channels + c] == 0.0f;
+      gboolean zero, full;
 
+      if (format == GST_AUDIO_FORMAT_S16) {
+        gint16 v = ((const gint16 *) ab->planes[0])[i * channels + c];
+
+        zero = v == 0;
+        full = v == G_MAXINT16 || v == G_MININT16;
+      } else {
+        gfloat v = ((const gfloat *) ab->planes[0])[i * channels + c];
+
+        zero = v == 0.0f;
+        full = fabsf (v) >= 1.0f;
+      }
+      if (!full)
+        ch->full_run = 0;
+      else if (++ch->full_run == FLAT_TOP)
+        check->clipped[check->clip_second % 4]++;
       if (zero) {
         ch->zero_run++;
         continue;
@@ -422,6 +443,7 @@ audio_buffer (PmSinkCheck * check, GstBuffer * buffer, gint64 now)
   gboolean sound[MAX_CHANNELS];
   gboolean any = FALSE, zero = TRUE;
   GstClockTime pts = GST_BUFFER_PTS (buffer), duration;
+  gboolean gap;
   GstAudioBuffer ab;
   gint64 run;
   guint c;
@@ -466,19 +488,19 @@ audio_buffer (PmSinkCheck * check, GstBuffer * buffer, gint64 now)
       check->clipped[s % 4] = 0;
     check->clip_second = second;
   }
-  for (c = 0; c < check->shown; c++)
-    check->clipped[check->clip_second % 4] += sums[c].clipped;
 
   /* Samples missing or doubled between this buffer and the last. */
   duration = GST_BUFFER_DURATION_IS_VALID (buffer) ? GST_BUFFER_DURATION
       (buffer) : gst_util_uint64_scale_int (gst_buffer_get_size (buffer) /
       MAX (GST_AUDIO_INFO_BPF (&check->ainfo), 1), GST_SECOND,
       MAX (GST_AUDIO_INFO_RATE (&check->ainfo), 1));
+  gap = FALSE;
   if (GST_CLOCK_TIME_IS_VALID (pts)) {
     if (GST_CLOCK_TIME_IS_VALID (check->next_pts)) {
       GstClockTimeDiff diff = GST_CLOCK_DIFF (check->next_pts, pts);
 
-      if (ABS (diff) > GAP_US * GST_USECOND)
+      gap = ABS (diff) > GAP_US * GST_USECOND;
+      if (gap)
         add_dropout (check, now, ABS (diff) / GST_USECOND);
     }
     check->next_pts = pts + duration;
@@ -491,12 +513,9 @@ audio_buffer (PmSinkCheck * check, GstBuffer * buffer, gint64 now)
         GST_AUDIO_INFO_RATE (&check->ainfo));
     gint64 second = now / G_USEC_PER_SEC, s;
 
-    if (GST_CLOCK_TIME_IS_VALID (check->drift_next)) {
-      GstClockTimeDiff diff = GST_CLOCK_DIFF (check->drift_next, pts);
-
-      if (ABS (diff) <= GAP_US * GST_USECOND)
-        check->drift += diff;
-    }
+    /* A gap (against the buffers' own durations) is a dropout. */
+    if (GST_CLOCK_TIME_IS_VALID (check->drift_next) && !gap)
+      check->drift += GST_CLOCK_DIFF (check->drift_next, pts);
     check->drift_next = pts + own;
     check->drift_duration += own;
     if (second != check->drift_second) {
@@ -569,7 +588,7 @@ pm_sink_check_state (PmSinkCheck * check, gint64 now_us,
 
     for (s = second - 3; s < second; s++)
       if (s > check->clip_second - 4 && s <= check->clip_second &&
-          check->clipped[s % 4] > 0)
+          check->clipped[s % 4] >= FLAT_TOPS_PER_SECOND)
         state->clipping_seconds++;
   }
   for (i = 0; i < DROPOUT_SLOTS; i++)
