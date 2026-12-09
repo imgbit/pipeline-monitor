@@ -53,6 +53,9 @@ typedef struct
   guint dropouts;
   gint64 dropout_longest;
   guint64 dropouts_total;
+  /* The timestamps run this much faster (positive) or slower than the
+   * samples, over the last 10 s (0.01: 1 %; 0: not known). */
+  gdouble drift;
 } PmSinkCheckState;
 
 PmSinkCheck *pm_sink_check_new (void);

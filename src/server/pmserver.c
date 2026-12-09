@@ -1557,7 +1557,7 @@ flight_worth (const gchar * id, const gchar * severity)
 {
   static const gchar *const stopped[] = { "full", "blocked", "stuck",
     "starved", "flow", "stalled", "frozen", "black", "silence",
-    "channel-silent", "dropouts", NULL
+    "channel-silent", "dropouts", "av-sync", "drift", NULL
   };
   const gchar *colon = id ? strchr (id, ':') : NULL;
   guint i;

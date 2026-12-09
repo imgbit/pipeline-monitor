@@ -36,6 +36,8 @@
 /* A dropout: samples missing (or doubled) between buffers, more than
  * 2 ms; or exact zeros inside sound, 2 to 60 ms. */
 #define GAP_US 2000
+/* Drift is measured over this long. */
+#define DRIFT_SECONDS 10
 #define ZERO_RUN_MIN_US 2000
 #define ZERO_RUN_MAX_US 60000
 #define DROPOUT_SLOTS 64
@@ -84,6 +86,13 @@ struct _PmSinkCheck
   gint64 silent_since;
   gboolean silent_zero;
   GstClockTime next_pts;
+  /* Drift: the timestamps against the samples (ns, gaps left out), and
+   * the samples' duration so far; per second of arrival, for the last
+   * DRIFT_SECONDS. */
+  GstClockTime drift_next;
+  gint64 drift, drift_duration;
+  gint64 drift_second;
+  gint64 drift_at[DRIFT_SECONDS + 1], drift_duration_at[DRIFT_SECONDS + 1];
   gint64 clip_second;
   guint64 clipped[4];
   gint64 dropout_at[DROPOUT_SLOTS], dropout_len[DROPOUT_SLOTS];
@@ -99,6 +108,7 @@ pm_sink_check_new (void)
 
   g_mutex_init (&check->lock);
   check->next_pts = GST_CLOCK_TIME_NONE;
+  check->drift_next = GST_CLOCK_TIME_NONE;
   return check;
 }
 
@@ -177,6 +187,9 @@ pm_sink_check_caps (PmSinkCheck * check, GstCaps * caps)
     check->silent_since = 0;
   }
   check->next_pts = GST_CLOCK_TIME_NONE;
+  check->drift_next = GST_CLOCK_TIME_NONE;
+  check->drift = check->drift_duration = check->drift_second = 0;
+  memset (check->drift_duration_at, 0, sizeof (check->drift_duration_at));
   check->kind = kind;
   g_mutex_unlock (&check->lock);
 }
@@ -470,6 +483,32 @@ audio_buffer (PmSinkCheck * check, GstBuffer * buffer, gint64 now)
     }
     check->next_pts = pts + duration;
   }
+  /* Drift: against the samples' own duration, whatever the buffer says. */
+  if (GST_CLOCK_TIME_IS_VALID (pts) && GST_AUDIO_INFO_RATE (&check->ainfo)) {
+    gint64 samples = gst_buffer_get_size (buffer) /
+        MAX (GST_AUDIO_INFO_BPF (&check->ainfo), 1);
+    GstClockTime own = gst_util_uint64_scale_int (samples, GST_SECOND,
+        GST_AUDIO_INFO_RATE (&check->ainfo));
+    gint64 second = now / G_USEC_PER_SEC, s;
+
+    if (GST_CLOCK_TIME_IS_VALID (check->drift_next)) {
+      GstClockTimeDiff diff = GST_CLOCK_DIFF (check->drift_next, pts);
+
+      if (ABS (diff) <= GAP_US * GST_USECOND)
+        check->drift += diff;
+    }
+    check->drift_next = pts + own;
+    check->drift_duration += own;
+    if (second != check->drift_second) {
+      for (s = check->drift_second + 1; s < second &&
+          s <= check->drift_second + DRIFT_SECONDS + 1; s++)
+        check->drift_duration_at[s % (DRIFT_SECONDS + 1)] = 0;
+      check->drift_second = second;
+    }
+    check->drift_at[second % (DRIFT_SECONDS + 1)] = check->drift;
+    check->drift_duration_at[second % (DRIFT_SECONDS + 1)] =
+        MAX (check->drift_duration, 1);
+  }
 
   if (gst_audio_buffer_map (&ab, &check->ainfo, buffer, GST_MAP_READ)) {
     run = zero_runs (check, &ab, sound);
@@ -541,5 +580,19 @@ pm_sink_check_state (PmSinkCheck * check, gint64 now_us,
           check->dropout_len[i]);
     }
   state->dropouts_total = check->dropouts_total;
+  /* Drift over the last DRIFT_SECONDS: both ends seen. */
+  if (check->kind == PM_SINK_CHECK_AUDIO &&
+      check->drift_second >= DRIFT_SECONDS &&
+      now_us / G_USEC_PER_SEC - check->drift_second <= 1) {
+    guint then = (check->drift_second - DRIFT_SECONDS) % (DRIFT_SECONDS + 1);
+    guint last = check->drift_second % (DRIFT_SECONDS + 1);
+    gint64 span = check->drift_duration_at[last] -
+        check->drift_duration_at[then];
+
+    if (check->drift_duration_at[then] != 0 && span > G_GINT64_CONSTANT (5) *
+        GST_SECOND)
+      state->drift = (gdouble) (check->drift_at[last] -
+          check->drift_at[then]) / span;
+  }
   g_mutex_unlock (&check->lock);
 }

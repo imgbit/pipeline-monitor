@@ -34,6 +34,18 @@ gboolean pm_sinks_margin (GstElement * sink, PmMargin * m);
 gboolean pm_sinks_check_state (GstElement * sink, gint64 now_us,
     PmSinkCheckState * state);
 
+/* For A/V sync: when a sink shows its buffers against their time on the
+ * clock (ns; positive: later), over the last second. */
+typedef struct
+{
+  const gchar *media;
+  gboolean sync;
+  gint64 ts_offset, late, shift;
+} PmSinkAv;
+
+/* FALSE when it gets no audio or video, or nothing in the last 2 s. */
+gboolean pm_sinks_av (GstElement * sink, gint64 now_us, PmSinkAv * av);
+
 /* pad was linked: whether its peer is a sink is found again (a new pad
  * can have the address of one gone). Any thread. */
 void pm_sinks_linked (GstPad * pad);

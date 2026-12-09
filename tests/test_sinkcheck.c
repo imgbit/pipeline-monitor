@@ -270,6 +270,9 @@ audio_check (const gchar * format)
   return check;
 }
 
+/* Timestamps this much faster than the samples (1.01: 1 %). */
+static gdouble pts_scale = 1.0;
+
 /* Feeds seconds of audio; skip: buffers (by index) left out, as missing
  * samples. Returns the time after the last. */
 static gint64
@@ -295,7 +298,8 @@ feed_audio (PmSinkCheck * check, Wave wave, gdouble seconds, guint skip_from,
             32767);
       }
     gst_buffer_unmap (b, &m);
-    GST_BUFFER_PTS (b) = gst_util_uint64_scale (i * BLOCK, GST_SECOND, RATE);
+    GST_BUFFER_PTS (b) = (GstClockTime) (gst_util_uint64_scale (i * BLOCK,
+            GST_SECOND, RATE) * pts_scale);
     GST_BUFFER_DURATION (b) = gst_util_uint64_scale (BLOCK, GST_SECOND,
         RATE);
     now = US (1.0) + (gint64) i * BLOCK * G_USEC_PER_SEC / RATE;
@@ -402,6 +406,29 @@ test_audio (void)
   pm_sink_check_state (check, now, &s);
   g_assert_cmpuint (s.dropouts_total, ==, 0);
   pm_sink_check_free (check);
+
+  /* Drift: the timestamps against the samples, over the last 10 s. */
+  {
+    const gdouble scales[] = { 1.0, 1.0001, 1.01, 48000.0 / 44100 };
+    guint k;
+
+    for (k = 0; k < G_N_ELEMENTS (scales); k++) {
+      pts_scale = scales[k];
+      check = audio_check ("S16LE");
+      now = feed_audio (check, tone, 15, 0, 0);
+      pm_sink_check_state (check, now, &s);
+      if (fabs (s.drift - (scales[k] - 1)) > 0.0002)
+        g_error ("drift %.5f, expected %.5f", s.drift, scales[k] - 1);
+      pm_sink_check_free (check);
+    }
+    pts_scale = 1.0;
+    /* Missing buffers are dropouts, not drift. */
+    check = audio_check ("S16LE");
+    now = feed_audio (check, tone, 15, 900, 2);
+    pm_sink_check_state (check, now, &s);
+    g_assert_cmpfloat (fabs (s.drift), <, 0.0001);
+    pm_sink_check_free (check);
+  }
 }
 
 int

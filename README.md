@@ -18,7 +18,8 @@ variable, without changing your application, and open http://127.0.0.1:8765/.
 - Problems found and named, with what they mean: data stopped or blocked,
   a stream that stalled (the sender or the network went away, or an
   element that stopped giving output), a frozen or black picture, silence,
-  a silent channel, clipping and audio dropouts at the sinks,
+  a silent channel, clipping, audio dropouts and drift at the sinks,
+  sound out of sync with the picture,
   formats that do not match, a pipeline stuck in a state, full queues,
   sinks behind their time, frames dropped before the sink, SRT, RTP and
   WebRTC losses, and more

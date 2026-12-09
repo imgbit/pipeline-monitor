@@ -51,7 +51,7 @@ For a program that runs for hours with no one watching:
 in memory and writes nothing until a problem appears: an error, or data
 that stops moving (a full queue, a blocked push, a stuck or starved
 pipeline, a stream that stalled, a frozen or black picture, silence, a
-silent channel, audio dropouts). Then it saves those seconds and 5 s more as a recording, and
+silent channel, audio dropouts, audio and video out of sync). Then it saves those seconds and 5 s more as a recording, and
 prints where:
 
 ```
