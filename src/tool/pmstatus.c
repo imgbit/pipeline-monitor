@@ -7,6 +7,7 @@
 
 #include "pmstatus.h"
 #include "pmjson.h"
+#include "pmfindings.h"
 
 #include <gio/gio.h>
 #include <json-glib/json-glib.h>
@@ -192,6 +193,24 @@ entry_for (JsonObject * m, const gchar * list, gint64 pad)
 
 static gdouble queue_fill (JsonObject * q, const gchar ** limit);
 
+/* --ignore: problems left out, as if the program had not found them. */
+static PmIgnore *ignore;
+
+static void
+drop_ignored (JsonObject * m)
+{
+  JsonArray *list = arr (m, "findings");
+  guint i;
+
+  for (i = list ? json_array_get_length (list) : 0; ignore && i > 0; i--) {
+    JsonObject *f = json_array_get_object_element (list, i - 1);
+
+    if (f && str (f, "id") && pm_ignore_matches (ignore, str (f, "id"),
+            str (f, "path")))
+      json_array_remove_element (list, i - 1);
+  }
+}
+
 /* Keeps one message: the latest of its type; log entries merged by id.
  * Followed (--for, --pad): also every problem seen, each queue's highest
  * fill, and the watched pad's audio and picture. */
@@ -204,6 +223,8 @@ keep (Status * s, JsonNode * node)
 
   if (type == NULL)
     return;
+  if (g_str_equal (type, "findings"))
+    drop_ignored (m);
   if (s->followed) {
     if (s->from == 0)
       s->from = inum (m, "time");
@@ -2892,7 +2913,7 @@ gint
 pm_status_main (gint argc, gchar ** argv)
 {
   Options o = { 0, };
-  gchar *log_text = NULL, *for_text = NULL;
+  gchar *log_text = NULL, *for_text = NULL, *ignore_text = NULL;
   gboolean log_flag = FALSE;
   GOptionEntry entries[] = {
     {"graph", 0, 0, G_OPTION_ARG_NONE, &o.graph,
@@ -2925,6 +2946,9 @@ pm_status_main (gint argc, gchar ** argv)
     {"at", 0, 0, G_OPTION_ARG_STRING, &o.at,
         "In a recording: the state at this time from its start (12.5, "
         "1:02.5)", "TIME"},
+    {"ignore", 0, 0, G_OPTION_ARG_STRING, &ignore_text,
+          "Leave out these problems, also from the exit code: a kind, or a "
+          "kind at an element (frozen:display), joined by +", "PROBLEMS"},
     {NULL, 0, 0, 0, NULL, NULL, NULL}
   };
   GOptionContext *context = g_option_context_new (usage);
@@ -2946,6 +2970,17 @@ pm_status_main (gint argc, gchar ** argv)
   o.log = -1;
   if (log_flag)
     o.log = log_text ? atoi (log_text) : 0;
+  if (ignore_text) {
+    gchar *bad;
+
+    ignore = pm_ignore_new (ignore_text, &bad);
+    if (bad != NULL) {
+      g_printerr ("pipeline-monitor: --ignore: cannot read %s (KIND or "
+          "KIND:ELEMENT, joined by +)\n", bad);
+      g_free (bad);
+      return 2;
+    }
+  }
   if (for_text) {
     gdouble seconds = parse_time (for_text);
 

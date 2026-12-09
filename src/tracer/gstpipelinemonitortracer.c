@@ -29,6 +29,8 @@ struct _GstPipelineMonitorTracer
   gboolean wait;
   /* stalled-after, frozen-after, black-after, silence-after: ms, 0 = off. */
   gint stalled_ms, frozen_ms, black_ms, silence_ms;
+  /* ignore=KIND[:ELEMENT]+..., with clipping=off and dropouts=off. */
+  gchar *ignore;
   /* appsinks and appsrcs made; pairing: both exist. */
   gint appsinks, appsrcs, pairing;
 };
@@ -995,7 +997,8 @@ get_bool_option (const GstStructure * s, const gchar * name, gboolean def)
   if (str == NULL)
     return def;
   return !(g_ascii_strcasecmp (str, "false") == 0 ||
-      g_ascii_strcasecmp (str, "no") == 0 || g_strcmp0 (str, "0") == 0);
+      g_ascii_strcasecmp (str, "no") == 0 ||
+      g_ascii_strcasecmp (str, "off") == 0 || g_strcmp0 (str, "0") == 0);
 }
 
 /* A size like 100M or 1G (K, M, G: powers of 1024), or def. */
@@ -1135,6 +1138,21 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
     self->frozen_ms = ms_option (s, "frozen-after", PM_FROZEN_AFTER_MS);
     self->black_ms = ms_option (s, "black-after", 0);
     self->silence_ms = ms_option (s, "silence-after", PM_SILENCE_AFTER_MS);
+    /* Problems not to report: ignore=frozen:display+clipping. */
+    {
+      GString *ignore = g_string_new (gst_structure_get_string (s,
+              "ignore"));
+      const gchar *alone[] = { "clipping", "dropouts" };
+      guint i;
+
+      for (i = 0; i < G_N_ELEMENTS (alone); i++)
+        if (gst_structure_has_field (s, alone[i]) &&
+            !get_bool_option (s, alone[i], TRUE))
+          g_string_append_printf (ignore, "%s%s", ignore->len ? "+" : "",
+              alone[i]);
+      g_free (self->ignore);
+      self->ignore = g_string_free (ignore, ignore->len == 0);
+    }
     /* addons=none: no modules; addons=NAME+NAME: these providers where
      * several fill a domain. */
     {
@@ -1249,6 +1267,14 @@ gst_pipeline_monitor_tracer_constructed (GObject * object)
   pm_server_set_stalled_after (self->server, self->stalled_ms);
   pm_server_set_checks (self->server, self->frozen_ms, self->black_ms,
       self->silence_ms);
+  if (self->ignore != NULL) {
+    gchar *bad = pm_server_set_ignore (self->server, self->ignore);
+
+    if (bad != NULL)
+      g_printerr ("pipeline-monitor: ignore: cannot read %s (KIND or "
+          "KIND:ELEMENT, joined by +)\n", bad);
+    g_free (bad);
+  }
   pm_server_set_recordings (self->server, &record);
   g_free ((gchar *) record.dir);
   pm_model_set_changed_func (self->model,
@@ -1297,6 +1323,7 @@ gst_pipeline_monitor_tracer_finalize (GObject * object)
     pm_server_free (self->server);
   }
   pm_model_free (self->model);
+  g_free (self->ignore);
 
   G_OBJECT_CLASS (gst_pipeline_monitor_tracer_parent_class)->finalize (object);
 }

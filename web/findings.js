@@ -56,13 +56,47 @@ function capsColumn(title, caps, other) {
   return box;
 }
 
+const MUTED_KEY = "pipeline-monitor.muted-problems";
+
+// A problem's kind: its id up to the first ':'.
+function kindOf(id) {
+  return id.split(":")[0];
+}
+
 export class FindingsView {
-  // nodes: {counter, rows}; handlers: select(elementId),
+  // nodes: {counter, rows, mutedList}; handlers: select(elementId),
   // name(findingElementId) -> short element name for the place button.
   constructor(nodes, handlers) {
     this.nodes = nodes;
     this.handlers = handlers;
+    // The problems shown (not muted), and all of them.
     this.list = [];
+    this.all = [];
+    // Muted in this browser: a problem's id, or a kind (everywhere).
+    try {
+      this.muted = new Set(JSON.parse(localStorage.getItem(MUTED_KEY)) ||
+        []);
+    } catch {
+      this.muted = new Set();
+    }
+  }
+
+  isMuted(f) {
+    return this.muted.has(f.id) || this.muted.has(kindOf(f.id));
+  }
+
+  setMuted(key, muted) {
+    if (muted)
+      this.muted.add(key);
+    else
+      this.muted.delete(key);
+    try {
+      localStorage.setItem(MUTED_KEY, JSON.stringify([...this.muted]));
+    } catch {
+      // Storage may be unavailable; muting still works for this session.
+    }
+    this.apply({ findings: this.all });
+    this.handlers.changed?.();
   }
 
   // Findings by place, for the graph and tooltips: {pads: Map pad id ->
@@ -80,19 +114,33 @@ export class FindingsView {
   }
 
   apply(findings) {
-    this.list = findings.findings;
+    this.all = findings.findings;
+    this.list = this.all.filter((f) => !this.isMuted(f));
     this.render();
   }
 
   render() {
     const now = this.handlers.now?.() ?? Date.now() * 1000;
-    const { counter, rows } = this.nodes;
+    const { counter, rows, mutedList } = this.nodes;
     const errors = this.list.filter((f) => f.severity === "error").length;
     const warnings = this.list.filter((f) => f.severity === "warning").length;
     setCounter(counter, "Problems", this.list.length || null,
       errors ? "error" : warnings ? "warning" : "info");
     counter.title = this.list.length ? plural(this.list.length, "problem") +
       " found in the running pipeline" : "No problems found";
+    mutedList.replaceChildren();
+    if (this.muted.size) {
+      add(mutedList, "span", "Muted:", "muted");
+      for (const key of this.muted) {
+        const kind = kindOf(key);
+        const path = key.slice(kind.length + 1);
+        const b = add(mutedList, "button", path
+          ? `${kind} at ${path.split("/").pop()} ×` : `all ${kind} ×`,
+        "unmute");
+        b.title = `Unmute ${path ? `${kind} at ${path}` : `every ${kind}`}`;
+        b.addEventListener("click", () => this.setMuted(key, false));
+      }
+    }
     // Text being selected stays; the next change shows the new list.
     if (selectingIn(rows))
       return;
@@ -132,8 +180,16 @@ export class FindingsView {
           add(body, "div", "The two sides have no format in common.",
             "finding-hint");
       }
-      add(row, "span", f.count ? `${f.count}× · ${ago(f.last, now)}` : "",
+      const side = add(row, "span", undefined, "finding-side");
+      add(side, "span", f.count ? `${f.count}× · ${ago(f.last, now)}` : "",
         "finding-count");
+      const kind = kindOf(f.id);
+      const mute = add(side, "button", "mute", "log-mute");
+      mute.title = `Hide this problem (this browser only)`;
+      mute.addEventListener("click", () => this.setMuted(f.id, true));
+      const all = add(side, "button", `all ${kind}`, "log-mute");
+      all.title = `Hide every ${kind} problem (this browser only)`;
+      all.addEventListener("click", () => this.setMuted(kind, true));
     }
     rows.replaceChildren(fragment);
   }

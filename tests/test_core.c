@@ -1299,6 +1299,36 @@ test_json_string (void)
   g_string_free (json, TRUE);
 }
 
+/* Problems not to report: by kind, or by kind at an element (its name,
+ * or the end of its path); unreadable parts are returned. */
+static void
+test_findings_ignore (Fixture * f, gconstpointer data)
+{
+  const gchar *specs[] = { "flow", "flow:core-pipeline",
+    "busy+flow:core-pipeline", "flow:other", "flow:pipeline", "stalled"
+  };
+  const gboolean hidden[] = { TRUE, TRUE, TRUE, FALSE, FALSE, FALSE };
+  PmFindings *findings = pm_findings_new (f->model);
+  gchar *json, *bad;
+  guint i;
+
+  pm_model_record_flow (f->model, f->pad, GST_FLOW_NOT_NEGOTIATED);
+  for (i = 0; i < G_N_ELEMENTS (specs); i++) {
+    g_assert_null (pm_findings_set_ignore (findings, specs[i]));
+    json = pm_findings_tick (findings, PM_STUCK_AFTER_US);
+    g_assert_cmpint (strstr (json, "not-negotiated") == NULL, ==,
+        hidden[i]);
+    g_free (json);
+  }
+  bad = pm_findings_set_ignore (findings, ":x+flow:+flow");
+  g_assert_cmpstr (bad, ==, ":x, flow:");
+  g_free (bad);
+  json = pm_findings_tick (findings, PM_STUCK_AFTER_US);
+  g_assert_null (strstr (json, "not-negotiated"));
+  g_free (json);
+  pm_findings_free (findings);
+}
+
 /* A failed push becomes a finding at its pad; repeats count up. */
 static void
 test_findings_flow (Fixture * f, gconstpointer data)
@@ -1439,6 +1469,8 @@ main (int argc, char **argv)
       test_latency_segment, path_teardown);
   g_test_add ("/core/findings-flow", Fixture, NULL, fixture_setup,
       test_findings_flow, fixture_teardown);
+  g_test_add ("/core/findings-ignore", Fixture, NULL, fixture_setup,
+      test_findings_ignore, fixture_teardown);
   g_test_add ("/core/findings-leftovers", Fixture, NULL, fixture_setup,
       test_findings_leftovers, fixture_teardown);
   g_test_add ("/core/monitor-overhead", Fixture, NULL, fixture_setup,

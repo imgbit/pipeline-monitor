@@ -184,6 +184,8 @@ struct _PmFindings
   /* A picture frozen or black, sound silent this long (0: not looked
    * for). */
   gint frozen_ms, black_ms, silence_ms;
+  /* Problems not to report. */
+  PmIgnore *ignore;
   /* Pipeline id -> PmLeftoverHistory. */
   GHashTable *leftovers;
 };
@@ -302,6 +304,86 @@ pm_findings_set_stalled_after (PmFindings * f, gint ms)
   f->stalled_ms = ms;
 }
 
+struct _PmIgnore
+{
+  /* Kind, and element (NULL: everywhere). */
+  GPtrArray *kinds, *elements;
+};
+
+PmIgnore *
+pm_ignore_new (const gchar * spec, gchar ** bad)
+{
+  PmIgnore *ig = g_new0 (PmIgnore, 1);
+  gchar **parts = g_strsplit (spec ? spec : "", "+", -1);
+  GString *unread = g_string_new (NULL);
+  guint i;
+
+  ig->kinds = g_ptr_array_new_with_free_func (g_free);
+  ig->elements = g_ptr_array_new_with_free_func (g_free);
+  for (i = 0; parts[i] != NULL; i++) {
+    gchar *colon = strchr (parts[i], ':');
+    gchar *kind = g_strstrip (colon ? g_strndup (parts[i], colon - parts[i]) :
+        g_strdup (parts[i]));
+
+    if (*kind == '\0' || (colon != NULL && colon[1] == '\0')) {
+      if (*parts[i] != '\0')
+        g_string_append_printf (unread, "%s%s", unread->len ? ", " : "",
+            parts[i]);
+      g_free (kind);
+      continue;
+    }
+    g_ptr_array_add (ig->kinds, kind);
+    g_ptr_array_add (ig->elements, colon ? g_strdup (colon + 1) : NULL);
+  }
+  g_strfreev (parts);
+  if (bad != NULL)
+    *bad = g_string_free (unread, unread->len == 0);
+  else
+    g_string_free (unread, TRUE);
+  return ig;
+}
+
+void
+pm_ignore_free (PmIgnore * ig)
+{
+  if (ig == NULL)
+    return;
+  g_ptr_array_unref (ig->kinds);
+  g_ptr_array_unref (ig->elements);
+  g_free (ig);
+}
+
+gboolean
+pm_ignore_matches (const PmIgnore * ig, const gchar * id, const gchar * path)
+{
+  gsize kind_len = strcspn (id, ":");
+  guint i;
+
+  for (i = 0; ig != NULL && i < ig->kinds->len; i++) {
+    const gchar *kind = g_ptr_array_index (ig->kinds, i);
+    const gchar *element = g_ptr_array_index (ig->elements, i);
+    gsize plen = path ? strlen (path) : 0, elen = element ? strlen (element) : 0;
+
+    if (strlen (kind) != kind_len || strncmp (kind, id, kind_len))
+      continue;
+    if (element == NULL || g_strcmp0 (path, element) == 0 ||
+        (plen > elen && g_str_has_suffix (path, element) &&
+            path[plen - elen - 1] == '/'))
+      return TRUE;
+  }
+  return FALSE;
+}
+
+gchar *
+pm_findings_set_ignore (PmFindings * f, const gchar * spec)
+{
+  gchar *bad;
+
+  pm_ignore_free (f->ignore);
+  f->ignore = pm_ignore_new (spec, &bad);
+  return bad;
+}
+
 void
 pm_findings_set_checks (PmFindings * f, gint frozen_ms, gint black_ms,
     gint silence_ms)
@@ -319,6 +401,7 @@ pm_findings_free (PmFindings * f)
   g_hash_table_unref (f->qos);
   g_hash_table_unref (f->transport);
   g_hash_table_unref (f->leftovers);
+  pm_ignore_free (f->ignore);
   g_free (f);
 }
 
@@ -1644,6 +1727,12 @@ pm_findings_tick (PmFindings * self, gint64 stuck_after_us)
   forget_others (self->sinks, seen);
   forget_others (self->qos, seen);
   forget_others (self->transport, seen);
+  for (i = findings->len; i > 0; i--) {
+    PmFinding *f = g_ptr_array_index (findings, i - 1);
+
+    if (pm_ignore_matches (self->ignore, f->id, f->path))
+      g_ptr_array_remove_index (findings, i - 1);
+  }
   g_ptr_array_sort (findings, compare_findings);
 
   g_string_append (json, "{\"findings\":[");

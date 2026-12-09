@@ -36,6 +36,15 @@ void pm_findings_set_stalled_after (PmFindings * findings, gint ms);
 #define PM_SILENCE_AFTER_MS 30000
 void pm_findings_set_checks (PmFindings * findings, gint frozen_ms,
     gint black_ms, gint silence_ms);
+/* Problems not to report: "KIND[:ELEMENT]+..." (ELEMENT: its name, or the
+ * end of its path). bad: the parts it could not read (to free), or NULL. */
+typedef struct _PmIgnore PmIgnore;
+PmIgnore *pm_ignore_new (const gchar * spec, gchar ** bad);
+void pm_ignore_free (PmIgnore * ignore);
+gboolean pm_ignore_matches (const PmIgnore * ignore, const gchar * id,
+    const gchar * path);
+/* Returns the parts it could not read (to free), or NULL. */
+gchar *pm_findings_set_ignore (PmFindings * findings, const gchar * spec);
 void pm_findings_set_leftover_times (PmFindings * findings, gint64 grace_us,
     gint64 window_us);
 void pm_findings_free (PmFindings * findings);

@@ -7065,6 +7065,84 @@ test_monitor_pad_gone (void)
   g_object_unref (session);
 }
 
+/* Three pictures and three sounds at once: one goes black, one freezes, one
+ * stalls; one sound goes silent, one stalls. Each problem is at its own
+ * sink (or the element that holds the data back), none at the others.
+ * main shortens the times (frozen 3 s, black 2 s, silence 3 s). */
+static void
+test_check_many_streams (void)
+{
+  GString *desc = g_string_new (NULL);
+  GstElement *pipeline, *e;
+  const gchar *found[][2] = {
+    {"black", "ms-screen1"}, {"frozen", "ms-screen2"}, {"stalled", "ms-g3"},
+    {"silence", "ms-speaker2"}, {"stalled", "ms-h3"}
+  };
+  const gchar *kinds[] = { "frozen", "black", "silence", "stalled" };
+  const gchar *quiet[] = { "ms-screen3", "ms-speaker1", "ms-speaker3",
+    "ms-g1", "ms-g2", "ms-h1", "ms-h2"
+  };
+  gchar *findings;
+  JsonNode *node;
+  guint i, k;
+
+  for (i = 1; i <= 3; i++)
+    g_string_append_printf (desc, "videotestsrc name=ms-v%u is-live=true "
+        "pattern=ball ! video/x-raw,format=%s,width=160,height=90,"
+        "framerate=30/1 ! identity name=ms-g%u ! fakesink name=ms-screen%u "
+        "sync=true audiotestsrc name=ms-a%u is-live=true freq=%u "
+        "volume=0.3 ! audio/x-raw,format=%s,rate=48000,channels=2 ! "
+        "identity name=ms-h%u ! fakesink name=ms-speaker%u sync=true ", i,
+        i == 2 ? "BGRx" : "I420", i, i, i, 220 * i,
+        i == 2 ? "F32LE" : "S16LE", i, i);
+  pipeline = run_pipeline (desc->str);
+  g_string_free (desc, TRUE);
+
+  g_usleep (G_USEC_PER_SEC);
+  e = gst_bin_get_by_name (GST_BIN (pipeline), "ms-v1");
+  g_object_set (e, "pattern", 2, NULL);
+  gst_object_unref (e);
+  e = gst_bin_get_by_name (GST_BIN (pipeline), "ms-a2");
+  g_object_set (e, "volume", 0.0, NULL);
+  gst_object_unref (e);
+  for (i = 0; i < 2; i++) {
+    e = gst_bin_get_by_name (GST_BIN (pipeline), i ? "ms-h3" : "ms-g3");
+    g_object_set (e, "drop-probability", 1.0f, NULL);
+    gst_object_unref (e);
+  }
+  /* Frozen needs a moving picture before (5 s). */
+  g_usleep (5 * G_USEC_PER_SEC);
+  e = gst_bin_get_by_name (GST_BIN (pipeline), "ms-v2");
+  g_object_set (e, "pattern", 0, NULL);
+  gst_object_unref (e);
+
+  for (i = 0; i < G_N_ELEMENTS (found); i++) {
+    gchar *id = element_finding (found[i][0], found[i][1]);
+
+    expect_finding (id, 15, &node);
+    json_node_unref (node);
+    g_free (id);
+  }
+  get_status ("api/findings", "GET", NULL, &findings, NULL);
+  for (i = 0; i < G_N_ELEMENTS (quiet); i++)
+    for (k = 0; k < G_N_ELEMENTS (kinds); k++) {
+      gchar *id = element_finding (kinds[k], quiet[i]);
+
+      if (strstr (findings, id))
+        g_error ("%s found, not expected: %s", id, findings);
+      g_free (id);
+    }
+  for (k = 0; k < G_N_ELEMENTS (kinds); k++) {
+    gchar *id = element_finding (kinds[k], "ms-screen2");
+
+    if (k != 0 && strstr (findings, id))
+      g_error ("%s found, not expected", id);
+    g_free (id);
+  }
+  g_free (findings);
+  stop_pipeline (pipeline);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -7072,6 +7150,21 @@ main (int argc, char **argv)
   /* Read when the tracer starts its server, in gst_init. */
   g_setenv ("PM_MEASURE_ALL_LIMIT", "50", TRUE);
   g_setenv ("PM_LEFTOVER_GRACE_MS", "2000", TRUE);
+  /* Shorter times for the picture and sound problems. */
+  {
+    const gchar *tracers = g_getenv ("GST_TRACERS");
+    gchar **parts = g_strsplit (tracers ? tracers : "", "pipeline-monitor(",
+        2);
+
+    if (parts[0] && parts[1]) {
+      gchar *more = g_strdup_printf ("%spipeline-monitor(frozen-after=3s,"
+          "black-after=2s,silence-after=3s,%s", parts[0], parts[1]);
+
+      g_setenv ("GST_TRACERS", more, TRUE);
+      g_free (more);
+    }
+    g_strfreev (parts);
+  }
   gst_init (&argc, &argv);
 
   g_test_add_func ("/server/url", test_url);
@@ -7183,6 +7276,7 @@ main (int argc, char **argv)
   g_test_add_func ("/server/check-silent-source", test_check_silent_source);
   g_test_add_func ("/server/check-stalled", test_check_stalled);
   g_test_add_func ("/server/check-stalled-sink", test_check_stalled_sink);
+  g_test_add_func ("/server/check-many-streams", test_check_many_streams);
   g_test_add_func ("/server/sources-not-silent", test_sources_not_silent);
   g_test_add_func ("/server/origin-check", test_origin_check);
   g_test_add_func ("/server/port-fallback", test_port_fallback);

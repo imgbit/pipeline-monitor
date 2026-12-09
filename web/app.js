@@ -300,6 +300,7 @@ const findings = new FindingsView({
   counter: $("problems-counter"),
   panel: $("findings-panel"),
   rows: $("findings-rows"),
+  mutedList: $("findings-muted"),
   close: $("findings-close"),
 }, {
   // In a recording, how long ago is counted from the moment shown.
@@ -308,6 +309,8 @@ const findings = new FindingsView({
     if (buildIndex(state.graph).elements.has(id))
       view.handlers.select(id);
   },
+  // Muted or unmuted: the graph's marks and the details follow.
+  changed: () => showProblems(),
 });
 
 // One panel at the bottom at a time, opened from the header.

@@ -2648,6 +2648,12 @@ pm_server_set_checks (PmServer * self, gint frozen_ms, gint black_ms,
   pm_findings_set_checks (self->findings, frozen_ms, black_ms, silence_ms);
 }
 
+gchar *
+pm_server_set_ignore (PmServer * self, const gchar * spec)
+{
+  return pm_findings_set_ignore (self->findings, spec);
+}
+
 void
 pm_server_set_recordings (PmServer * self, const PmRecordOptions * options)
 {

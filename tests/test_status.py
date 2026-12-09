@@ -285,6 +285,17 @@ def recording(tool, folder):
                  "streaming stopped, reason not-negotiated (-4)"):
         check(text in out, f"the recording's summary has {text!r}", out)
 
+    for ignore, shown in (("flow", False), ("flow:src", False),
+                          ("flow:p/src", False), ("flow:rc", True),
+                          ("stalled+flow:other", True)):
+        out = status(tool, path, "--ignore", ignore)[1]
+        check(("Data stopped at" in out) == shown,
+              f"--ignore {ignore} {'keeps' if shown else 'leaves out'} "
+              "the problem", out)
+    code, _, err = status(tool, path, "--ignore", "flow:")
+    check(code == 2 and "cannot read flow:" in err,
+          f"an unreadable --ignore exits 2, not {code}", err)
+
     code, out, _ = status(tool, path, "--at", "0.5")
     check(code == 0, f"before the error exits 0, not {code}", out)
     check("Problems: none found" in out, "no problems at 0.5 s", out)
