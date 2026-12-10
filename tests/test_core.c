@@ -824,32 +824,31 @@ test_latency_matching (PathFixture * f, gconstpointer data)
   g_assert_cmpint (json_object_get_int_member (m, "max"), >=, 60 * MS);
   pm_latency_free (latency);
 
-  /* Inputs without a duration, 50 ms apart; an output stamped within the
-   * second one's time matches it (not the first, not none). */
+  /* Inputs without a duration; an output stamped within the second one's
+   * time matches it (just in), not the first (200 ms older), not none. A
+   * slow machine only makes the wrong one older. */
   latency = measure_path (f);
   push_span (f->a, GST_SECOND, GST_CLOCK_TIME_NONE);
-  g_usleep (50 * G_TIME_SPAN_MILLISECOND);
+  g_usleep (200 * G_TIME_SPAN_MILLISECOND);
   push_span (f->a, GST_SECOND + 33 * MS, GST_CLOCK_TIME_NONE);
-  g_usleep (50 * G_TIME_SPAN_MILLISECOND);
   push_span (f->a, GST_SECOND + 66 * MS, GST_CLOCK_TIME_NONE);
   push_span (f->b, GST_SECOND + 45 * MS, 33 * MS);
   m = path_measured (latency, parser);
   g_assert_cmpint (json_object_get_int_member (m, "matched"), ==, 1);
   g_assert_cmpint (json_object_get_int_member (m, "unmatched"), ==, 0);
-  g_assert_cmpint (json_object_get_int_member (m, "min"), >=, 40 * MS);
-  g_assert_cmpint (json_object_get_int_member (m, "min"), <, 90 * MS);
+  g_assert_cmpint (json_object_get_int_member (m, "max"), <, 100 * MS);
   pm_latency_free (latency);
 
-  /* An output 0.7 ms before a frame's start is that frame, not the one
-   * before it (60 ms older). */
+  /* An output 0.7 ms before a frame's start is that frame (just in), not
+   * the one before it (200 ms older). */
   latency = measure_path (f);
   push_span (f->a, 2 * GST_SECOND, 33 * MS);
-  g_usleep (60 * G_TIME_SPAN_MILLISECOND);
+  g_usleep (200 * G_TIME_SPAN_MILLISECOND);
   push_span (f->a, 2 * GST_SECOND + 33 * MS, 33 * MS);
   push_span (f->b, 2 * GST_SECOND + 33 * MS - 700 * GST_USECOND, 33 * MS);
   m = path_measured (latency, parser);
   g_assert_cmpint (json_object_get_int_member (m, "matched"), ==, 1);
-  g_assert_cmpint (json_object_get_int_member (m, "max"), <, 30 * MS);
+  g_assert_cmpint (json_object_get_int_member (m, "max"), <, 100 * MS);
   pm_latency_free (latency);
 
   g_object_unref (parser);
