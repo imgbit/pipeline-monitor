@@ -5987,11 +5987,9 @@ test_check_quiet (void)
     /* An aggregator with its own thread. */
     "videotestsrc name=q3-a ! compositor name=q3-mix ! fakesink "
         "videotestsrc name=q3-b ! q3-mix.",
-    /* A leaky queue that is not full (room for 10 s: a busy machine can
-     * stall its output for a second). */
+    /* A leaky queue that is not full. */
     "videotestsrc is-live=true name=q4-src ! "
-        "queue name=q4-leaky leaky=downstream max-size-buffers=0 "
-        "max-size-bytes=0 max-size-time=10000000000 ! fakesink",
+        "queue name=q4-leaky leaky=downstream ! fakesink",
     /* Not live: full queues are the usual pace, not a stall. */
     "videotestsrc name=q5-src ! tee name=q5-tee ! queue name=q5-a ! "
         "fakesink sync=true q5-tee. ! queue name=q5-b ! fakesink sync=true",

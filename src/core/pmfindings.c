@@ -118,14 +118,23 @@ typedef struct
   PmCounter *counter;
 } PmCountProbe;
 
+/* A queue's "overrun" signals counted (it is full). */
+typedef struct
+{
+  GWeakRef element;
+  gulong id;
+  PmCounter *counter;
+} PmCountSignal;
+
 /* What is remembered of a queue between ticks. */
 typedef struct
 {
   gint64 full_since;
   gboolean leaky;
   PmCountProbe in, out;
-  guint prev_in, prev_out, prev_level;
-  gboolean have_prev;
+  PmCountSignal overrun;
+  guint prev_in, prev_out, prev_level, prev_overruns;
+  gboolean have_prev, overran_before;
   guint64 drops[HISTORY];
   guint64 ticks;
 } PmQueueState;
@@ -237,6 +246,47 @@ count_probe_add (PmCountProbe * p, GstElement * element, const gchar * name)
 }
 
 static void
+on_overrun (GstElement * queue, gpointer user_data)
+{
+  PmCounter *c = user_data;
+
+  g_atomic_int_inc (&c->count);
+}
+
+static void
+on_overrun_gone (gpointer data, GClosure * closure)
+{
+  counter_unref (data);
+}
+
+static void
+count_signal_add (PmCountSignal * s, GstElement * element)
+{
+  s->counter = g_new0 (PmCounter, 1);
+  s->counter->ref = 2;
+  g_weak_ref_init (&s->element, element);
+  s->id = g_signal_connect_data (element, "overrun", G_CALLBACK (on_overrun),
+      s->counter, on_overrun_gone, 0);
+}
+
+static void
+count_signal_clear (PmCountSignal * s)
+{
+  GstElement *element;
+
+  if (s->counter == NULL)
+    return;
+  element = g_weak_ref_get (&s->element);
+  if (element != NULL) {
+    g_signal_handler_disconnect (element, s->id);
+    gst_object_unref (element);
+  }
+  g_weak_ref_clear (&s->element);
+  counter_unref (s->counter);
+  s->counter = NULL;
+}
+
+static void
 count_probe_clear (PmCountProbe * p)
 {
   GstPad *pad;
@@ -258,6 +308,7 @@ queue_state_free (PmQueueState * q)
 {
   count_probe_clear (&q->in);
   count_probe_clear (&q->out);
+  count_signal_clear (&q->overrun);
   g_free (q);
 }
 
@@ -868,18 +919,27 @@ add_queues (PmFindings * self, GPtrArray * findings, GHashTable * seen)
     if (q->leaky && q->in.counter == NULL) {
       count_probe_add (&q->in, ref->element, "sink");
       count_probe_add (&q->out, ref->element, "src");
+      count_signal_add (&q->overrun, ref->element);
     }
     if (q->leaky && q->in.counter && q->out.counter) {
       guint in = g_atomic_int_get (&q->in.counter->count);
       guint out = g_atomic_int_get (&q->out.counter->count);
+      guint overruns = g_atomic_int_get (&q->overrun.counter->count);
       guint level = 0;
+      gboolean overran;
       gint64 dropped;
 
+      /* How many from the counts (read while data flows, so off by one at
+       * times); whether at all from "overrun": it drops only when full. */
       g_object_get (ref->element, "current-level-buffers", &level, NULL);
       dropped = q->have_prev ? (gint64) (guint) (in - q->prev_in) -
           (gint64) (guint) (out - q->prev_out) - ((gint64) level -
           (gint64) q->prev_level) : 0;
-      q->drops[q->ticks++ % HISTORY] = MAX (dropped, 0);
+      overran = q->have_prev && overruns != q->prev_overruns;
+      q->drops[q->ticks++ % HISTORY] = overran || q->overran_before ?
+          MAX (dropped, 0) : 0;
+      q->overran_before = overran;
+      q->prev_overruns = overruns;
       q->prev_in = in;
       q->prev_out = out;
       q->prev_level = level;
