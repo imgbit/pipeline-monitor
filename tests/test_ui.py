@@ -1124,7 +1124,8 @@ def check_latency(browser):
                         "'Measure'"), "the element's Measure is not greyed out"
 
     browser.click("#measure-all")
-    assert browser.wait(f"{button}.textContent === 'latency'")
+    assert browser.wait(f"{button}.getAttribute('aria-pressed') === 'false'"
+                        f" && {button}.textContent === 'latency'")
     assert browser.wait(f"{labels} === 0", timeout=4), \
         "measure all labels did not go away"
     assert browser.wait(f"!{toggle}.disabled"), "Measure stays greyed out"

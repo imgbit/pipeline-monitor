@@ -145,6 +145,11 @@ silence, a screen capture that goes idle or a still slide after motion is a
 frozen picture, a film whose own mix is very loud can clip. Turn them off
 with the `-after` options or `ignore`.
 
+Frozen and black pictures are seen where the sink gets the picture in
+normal memory (`fakesink`, `appsink`, `xvimagesink`, …). A sink that takes
+it on the GPU (`glimagesink`, and `autovideosink` on macOS) is not looked
+at yet.
+
 To ignore or mute a problem at one element, name your pipelines and
 elements (`name=camera2`): unnamed ones are numbered in the order they are
 made (`pipeline0`, `fakesink1`), which can change from one run to the

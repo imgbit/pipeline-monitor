@@ -152,18 +152,19 @@ export class Measuring {
     return labels;
   }
 
-  // The "measure all" button: {pressed, text, title}.
+  // The "measure all" button: {pressed, text, title}. The text stays; the
+  // state shows in its colour and title.
   button(connected) {
     const all = this.allState;
     if (this.all && !connected)
-      return { pressed: true, text: "latency · starts when the program runs",
+      return { pressed: true, text: "latency",
         title: "Measures every element once a program is connected; click " +
           "to stop" };
     if (this.all && all.on)
       return { pressed: true, text: "latency",
         title: "Measuring every element; click to stop" };
     if (all.stopped_rate)
-      return { pressed: this.all, text: "latency stopped: too busy",
+      return { pressed: false, text: "latency",
         title: `Stopped by itself at ${all.stopped_rate.toLocaleString()} ` +
           "buffers/s, to protect the pipeline. Measure single elements " +
           "from their details instead." };
