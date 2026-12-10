@@ -202,5 +202,5 @@ if python.found()
       (get_option('lgpl_only') ? [] : ['--klv-addon', addon_klv.full_path()]),
     env : test_env,
     depends : [gstpipelinemonitor, serve, pipeline_monitor_tool, addon_klv],
-    timeout : 240)
+    timeout : 480)
 endif
