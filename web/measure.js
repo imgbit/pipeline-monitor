@@ -160,8 +160,7 @@ export class Measuring {
         title: "Measures every element once a program is connected; click " +
           "to stop" };
     if (this.all && all.on)
-      return { pressed: true,
-        text: `latency · ${all.buffers_per_s.toLocaleString()} buf/s`,
+      return { pressed: true, text: "latency",
         title: "Measuring every element; click to stop" };
     if (all.stopped_rate)
       return { pressed: this.all, text: "latency stopped: too busy",

@@ -1107,7 +1107,7 @@ def check_latency(browser):
     button = "document.getElementById('measure-all')"
     assert browser.wait(f"!!{element_selector('queue0')}")
     browser.click("#measure-all")
-    assert browser.wait(f"{button}.textContent.includes('buf/s')"), \
+    assert browser.wait(f"{button}.getAttribute('aria-pressed') === 'true'"), \
         "measure all did not start"
     assert browser.wait(f"{labels} >= 3", timeout=6), "no latency labels"
 
