@@ -11,8 +11,11 @@
  * came in. For an element the inputs are its sink pads and the outputs its
  * src pads; for a path from pad A to pad B, A and B. Probes only read.
  *
- * Inputs are always recorded (a short ring of marks); outputs are looked
- * up at most every SAMPLE_GAP, so busy pads (RTP) cost little. */
+ * Inputs are always recorded (a short ring of marks); an input without a
+ * duration lasts until the next one at the same pad. Outputs are looked up
+ * for every k-th buffer, about SAMPLES_PER_S a second, so busy pads (RTP)
+ * cost little, and bursts (several frames at once) are not sampled only
+ * at their first buffer. */
 
 #define MARKS 512
 /* Marks older than this are not matched (a stream that loops or seeks
@@ -21,7 +24,12 @@
 /* Buffers already inside when measuring starts come out without a known
  * input: not counted until one matches, or for this long. */
 #define SETTLE_TIME (2 * GST_SECOND)
-#define SAMPLE_GAP (10 * GST_MSECOND)
+#define SAMPLES_PER_S 100
+/* The newest input without a duration matches outputs this far after it. */
+#define OPEN_SPAN (GST_SECOND)
+/* An input starting this close counts as the same time (elements that
+ * convert timestamps round them). */
+#define SAME_TIME (2 * GST_MSECOND)
 #define WINDOW_SLOTS 4
 /* Reported latency is queried every REPORT_TICKS ticks (250 ms each). */
 #define REPORT_TICKS 4
@@ -77,7 +85,14 @@ typedef struct
   gboolean record;
   gboolean have_segment;
   GstSegment segment;
-  GstClockTime last_sample;
+  /* Outputs: buffers counted, every how many one is looked up, and this
+   * second's count (wall clock). */
+  guint64 count, every, second_count;
+  GstClockTime second_start;
+  /* Inputs: this pad's last mark without a duration (still open), by its
+   * place in the ring and its start. */
+  guint open_mark;
+  GstClockTime open_start;
 } PmProbeData;
 
 /* What the owner keeps to remove a probe again. */
@@ -186,12 +201,26 @@ buffer_span (PmProbeData * data, GstBuffer * buffer, GstClockTime * start,
 }
 
 static void
-record (PmMeasure * m, GstClockTime start, GstClockTime end,
-    GstClockTime now)
+record (PmMeasure * m, PmProbeData * data, GstClockTime start,
+    GstClockTime end, GstClockTime now)
 {
   PmMark *mark;
 
   g_mutex_lock (&m->lock);
+  /* This pad's open input ends where this one starts. */
+  if (GST_CLOCK_TIME_IS_VALID (data->open_start)) {
+    PmMark *open = &m->marks[data->open_mark];
+
+    if (open->start == data->open_start &&
+        !GST_CLOCK_TIME_IS_VALID (open->end))
+      open->end = MAX (start, open->start);
+    data->open_start = GST_CLOCK_TIME_NONE;
+  }
+  if (end == start) {
+    end = GST_CLOCK_TIME_NONE;
+    data->open_mark = m->head;
+    data->open_start = start;
+  }
   mark = &m->marks[m->head];
   mark->start = start;
   mark->end = end;
@@ -206,34 +235,47 @@ static void
 match (PmMeasure * m, GstClockTime start, GstClockTime now)
 {
   PmSlot *slot = &m->slot;
+  PmMark *found = NULL;
+  GstClockTime nearest = SAME_TIME + 1;
   guint i;
 
   g_mutex_lock (&m->lock);
-  for (i = 0; i < m->count; i++) {
+  /* The input that starts there, or nearly (reordered frames: the next
+   * input may start earlier), else the one whose time contains it. */
+  for (i = 0; i < m->count && nearest > 0; i++) {
+    PmMark *mark = &m->marks[(m->head + MARKS - 1 - i) % MARKS];
+    GstClockTime d = mark->start > start ? mark->start - start :
+        start - mark->start;
+
+    if (now - mark->arrival > MAX_AGE)
+      break;
+    if (d < nearest) {
+      nearest = d;
+      found = mark;
+    }
+  }
+  for (i = 0; i < m->count && found == NULL; i++) {
     PmMark *mark = &m->marks[(m->head + MARKS - 1 - i) % MARKS];
 
     if (now - mark->arrival > MAX_AGE)
       break;
-    if (mark->start <= start && (start < mark->end ||
-            (mark->start == mark->end && start == mark->start))) {
-      GstClockTime t = now - mark->arrival;
+    if (mark->start <= start && (GST_CLOCK_TIME_IS_VALID (mark->end) ?
+            start < mark->end : start < mark->start + OPEN_SPAN))
+      found = mark;
+  }
+  if (found != NULL) {
+    GstClockTime t = now - found->arrival;
 
-      slot->min = slot->matched == 0 ? t : MIN (slot->min, t);
-      slot->max = MAX (slot->max, t);
-      slot->sum += t;
-      slot->matched++;
-      m->last = t;
-      m->settled = TRUE;
-      g_mutex_unlock (&m->lock);
-      return;
-    }
+    slot->min = slot->matched == 0 ? t : MIN (slot->min, t);
+    slot->max = MAX (slot->max, t);
+    slot->sum += t;
+    slot->matched++;
+    m->last = t;
+    m->settled = TRUE;
+  } else if (m->settled || now - m->started >= SETTLE_TIME) {
+    m->settled = TRUE;
+    slot->unmatched++;
   }
-  if (!m->settled && now - m->started < SETTLE_TIME) {
-    g_mutex_unlock (&m->lock);
-    return;
-  }
-  m->settled = TRUE;
-  slot->unmatched++;
   g_mutex_unlock (&m->lock);
 }
 
@@ -275,14 +317,20 @@ on_probe (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
     /* A list counts as one span, from its first to its last buffer. */
     if (buffer_span (data, first, &start, &end) &&
         buffer_span (data, last, &last_start, &last_end))
-      record (m, start, MAX (end, last_end), now);
+      record (m, data, start, MAX (end, last_end), now);
     return GST_PAD_PROBE_OK;
   }
 
-  if (GST_CLOCK_TIME_IS_VALID (data->last_sample) &&
-      now - data->last_sample < SAMPLE_GAP)
+  /* Every k-th buffer, k from the last second's rate. */
+  if (!GST_CLOCK_TIME_IS_VALID (data->second_start) ||
+      now - data->second_start >= GST_SECOND) {
+    data->every = MAX (data->second_count / SAMPLES_PER_S, 1);
+    data->second_count = 0;
+    data->second_start = now;
+  }
+  data->second_count++;
+  if (data->count++ % data->every != 0)
     return GST_PAD_PROBE_OK;
-  data->last_sample = now;
   if (buffer_span (data, first, &start, &end)) {
     match (m, start, now);
   } else {
@@ -323,7 +371,9 @@ add_probe (PmMeasure * m, GstPad * pad, gboolean record)
   data->measure = m;
   g_atomic_int_inc (&m->ref);
   data->record = record;
-  data->last_sample = GST_CLOCK_TIME_NONE;
+  data->second_start = GST_CLOCK_TIME_NONE;
+  data->open_start = GST_CLOCK_TIME_NONE;
+  data->every = 1;
   gst_segment_init (&data->segment, GST_FORMAT_UNDEFINED);
   /* Measured mid-stream: the segment came before. */
   segment = gst_pad_get_sticky_event (pad, GST_EVENT_SEGMENT, 0);

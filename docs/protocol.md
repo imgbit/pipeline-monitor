@@ -586,9 +586,14 @@ element: `404`.
 ```
 
 - `measured`: over about the last second. Buffers are matched by running
-  time; `unmatched` counts outputs whose input was not seen (an element
-  that makes new timestamps). Buffers already inside an element when
-  measuring starts are not counted for up to 2 s.
+  time: an output to the input that starts at the same time (within 2 ms),
+  else to the one whose time it falls in (an input without a duration lasts
+  until the next one at its pad); about 100 outputs a second are looked
+  up. `unmatched` counts outputs whose input was not seen (an element that
+  makes new timestamps). Elements that move timestamps (videorate) and
+  inputs with only a DTS can be off by about a frame; audio by about one
+  buffer. Buffers already inside an element when measuring starts are not
+  counted for up to 2 s.
 - `inputs`, `outputs`: whether the element has sink and src pads; without
   both there is nothing in between to measure.
 - `reported`: the latency the element reports, or `null`.

@@ -688,7 +688,7 @@ push_list (GstPad * pad, GstClockTime pts, GstClockTime duration, guint n)
   g_assert_cmpint (gst_pad_push_list (pad, list), ==, GST_FLOW_OK);
 }
 
-/* Outputs are looked up at most every 10 ms. */
+/* An output a little later than its input. */
 static void
 push_out (GstPad * pad, GstClockTime pts, GstClockTime duration)
 {
@@ -782,6 +782,77 @@ test_latency_path (PathFixture * f, gconstpointer data)
 
   g_object_unref (parser);
   pm_latency_free (latency);
+}
+
+/* One path measured from scratch. */
+static PmLatency *
+measure_path (PathFixture * f)
+{
+  PmLatency *latency = pm_latency_new (f->model);
+
+  pm_latency_measure_path (latency, CLIENT, pm_model_pad_id (f->model, f->a),
+      pm_model_pad_id (f->model, f->b), TRUE);
+  return latency;
+}
+
+#define MS GST_MSECOND
+
+/* What real elements do: release frames in bursts, newest first (a
+ * hardware encoder); stamp anew outputs of inputs without a duration (RTP,
+ * appsrc with do-timestamp); round timestamps they convert (a jitter
+ * buffer). */
+static void
+test_latency_matching (PathFixture * f, gconstpointer data)
+{
+  JsonParser *parser = json_parser_new ();
+  PmLatency *latency;
+  JsonObject *m;
+  gint i;
+
+  /* Four frames in, 20 ms apart, then out at once, newest first: all four
+   * count, the oldest has waited about 60 ms. */
+  latency = measure_path (f);
+  for (i = 0; i < 4; i++) {
+    push_span (f->a, i * 33 * MS, 33 * MS);
+    g_usleep (20 * G_TIME_SPAN_MILLISECOND);
+  }
+  push_span (f->b, 3 * 33 * MS, 33 * MS);
+  for (i = 0; i < 3; i++)
+    push_span (f->b, i * 33 * MS, 33 * MS);
+  m = path_measured (latency, parser);
+  g_assert_cmpint (json_object_get_int_member (m, "matched"), ==, 4);
+  g_assert_cmpint (json_object_get_int_member (m, "max"), >=, 60 * MS);
+  pm_latency_free (latency);
+
+  /* Inputs without a duration, 50 ms apart; an output stamped within the
+   * second one's time matches it (not the first, not none). */
+  latency = measure_path (f);
+  push_span (f->a, GST_SECOND, GST_CLOCK_TIME_NONE);
+  g_usleep (50 * G_TIME_SPAN_MILLISECOND);
+  push_span (f->a, GST_SECOND + 33 * MS, GST_CLOCK_TIME_NONE);
+  g_usleep (50 * G_TIME_SPAN_MILLISECOND);
+  push_span (f->a, GST_SECOND + 66 * MS, GST_CLOCK_TIME_NONE);
+  push_span (f->b, GST_SECOND + 45 * MS, 33 * MS);
+  m = path_measured (latency, parser);
+  g_assert_cmpint (json_object_get_int_member (m, "matched"), ==, 1);
+  g_assert_cmpint (json_object_get_int_member (m, "unmatched"), ==, 0);
+  g_assert_cmpint (json_object_get_int_member (m, "min"), >=, 40 * MS);
+  g_assert_cmpint (json_object_get_int_member (m, "min"), <, 90 * MS);
+  pm_latency_free (latency);
+
+  /* An output 0.7 ms before a frame's start is that frame, not the one
+   * before it (60 ms older). */
+  latency = measure_path (f);
+  push_span (f->a, 2 * GST_SECOND, 33 * MS);
+  g_usleep (60 * G_TIME_SPAN_MILLISECOND);
+  push_span (f->a, 2 * GST_SECOND + 33 * MS, 33 * MS);
+  push_span (f->b, 2 * GST_SECOND + 33 * MS - 700 * GST_USECOND, 33 * MS);
+  m = path_measured (latency, parser);
+  g_assert_cmpint (json_object_get_int_member (m, "matched"), ==, 1);
+  g_assert_cmpint (json_object_get_int_member (m, "max"), <, 30 * MS);
+  pm_latency_free (latency);
+
+  g_object_unref (parser);
 }
 
 /* A new segment after measuring started: running times follow it. */
@@ -1465,6 +1536,8 @@ main (int argc, char **argv)
   g_test_add_func ("/core/perf-busy", test_perf_busy);
   g_test_add ("/core/latency-path", PathFixture, NULL, path_setup,
       test_latency_path, path_teardown);
+  g_test_add ("/core/latency-matching", PathFixture, NULL, path_setup,
+      test_latency_matching, path_teardown);
   g_test_add ("/core/latency-segment", PathFixture, NULL, path_setup,
       test_latency_segment, path_teardown);
   g_test_add ("/core/findings-flow", Fixture, NULL, fixture_setup,
