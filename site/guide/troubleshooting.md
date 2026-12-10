@@ -20,6 +20,13 @@
 - **The program runs on another machine.** The page listens on that
   machine only, by default: use an SSH tunnel, or `address=0.0.0.0` and
   the link with a token it prints ([On another machine](options.html#remote)).
+- **A problem I expect keeps showing** (a still picture on purpose, a
+  muted microphone). Mute it in the page (**mute**, or **all …** for its
+  kind), or leave it out everywhere with `ignore=KIND` or
+  `ignore=KIND:ELEMENT` ([Options](options.html)).
+- **A frozen or black picture is not reported.** The picture is looked at
+  where the sink gets it in normal memory; a sink that takes it on the GPU
+  (`glimagesink`, `autovideosink` on macOS) is not looked at yet.
 - **A recording does not open.** Files that are not recordings, or are
   damaged, are refused with a message; a cut-off last line (after a
   crash) is skipped.

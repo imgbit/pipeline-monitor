@@ -5987,9 +5987,11 @@ test_check_quiet (void)
     /* An aggregator with its own thread. */
     "videotestsrc name=q3-a ! compositor name=q3-mix ! fakesink "
         "videotestsrc name=q3-b ! q3-mix.",
-    /* A leaky queue that is not full. */
+    /* A leaky queue that is not full (room for 10 s: a busy machine can
+     * stall its output for a second). */
     "videotestsrc is-live=true name=q4-src ! "
-        "queue name=q4-leaky leaky=downstream ! fakesink",
+        "queue name=q4-leaky leaky=downstream max-size-buffers=0 "
+        "max-size-bytes=0 max-size-time=10000000000 ! fakesink",
     /* Not live: full queues are the usual pace, not a stall. */
     "videotestsrc name=q5-src ! tee name=q5-tee ! queue name=q5-a ! "
         "fakesink sync=true q5-tee. ! queue name=q5-b ! fakesink sync=true",
@@ -7154,6 +7156,52 @@ test_check_many_streams (void)
   stop_pipeline (pipeline);
 }
 
+static void
+run_fast (GstElement * identity, GstBuffer * buffer, gpointer data)
+{
+  GST_BUFFER_PTS (buffer) = (GstClockTime) (GST_BUFFER_PTS (buffer) * 1.01);
+}
+
+/* Four sounds, each wrong in one way: one channel silent, clipping,
+ * dropouts, timestamps 1 % fast. Each is reported at its own sink. */
+static void
+test_check_sound (void)
+{
+  const gchar *tone = "audiotestsrc is-live=true volume=0.3 ! "
+      "audio/x-raw,format=S16LE,rate=48000,channels=2 ! ";
+  gchar *desc = g_strdup_printf ("%saudiopanorama method=simple "
+      "panorama=-1 ! fakesink name=snd-channel sync=true "
+      "%saudioamplify amplification=5 ! fakesink name=snd-clip sync=true "
+      "%sidentity drop-probability=0.05 ! fakesink name=snd-drop sync=true "
+      "%sidentity name=snd-fast signal-handoffs=true ! "
+      "fakesink name=snd-drift sync=true", tone, tone, tone, tone);
+  GstElement *pipeline = gst_parse_launch (desc, NULL);
+  GstElement *fast = gst_bin_get_by_name (GST_BIN (pipeline), "snd-fast");
+  const gchar *found[][3] = {
+    {"channel-silent", "snd-channel", "The right channel is silent"},
+    {"clipping", "snd-clip", "cut off at full scale"},
+    {"dropouts", "snd-drop", "Audio dropouts at"},
+    {"drift", "snd-drift", "1.0 % faster than its samples"},
+  };
+  JsonNode *node;
+  guint i;
+
+  g_signal_connect (fast, "handoff", G_CALLBACK (run_fast), NULL);
+  gst_object_unref (fast);
+  gst_element_set_state (pipeline, GST_STATE_PLAYING);
+  for (i = 0; i < G_N_ELEMENTS (found); i++) {
+    gchar *id = element_finding (found[i][0], found[i][1]);
+    JsonObject *f = expect_finding (id, 25, &node);
+
+    if (!strstr (json_object_get_string_member (f, "text"), found[i][2]))
+      g_error ("%s: %s", id, json_object_get_string_member (f, "text"));
+    json_node_unref (node);
+    g_free (id);
+  }
+  stop_pipeline (pipeline);
+  g_free (desc);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -7288,6 +7336,7 @@ main (int argc, char **argv)
   g_test_add_func ("/server/check-stalled", test_check_stalled);
   g_test_add_func ("/server/check-stalled-sink", test_check_stalled_sink);
   g_test_add_func ("/server/check-many-streams", test_check_many_streams);
+  g_test_add_func ("/server/check-sound", test_check_sound);
   g_test_add_func ("/server/sources-not-silent", test_sources_not_silent);
   g_test_add_func ("/server/origin-check", test_origin_check);
   g_test_add_func ("/server/port-fallback", test_port_fallback);

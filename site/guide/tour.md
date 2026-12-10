@@ -65,8 +65,11 @@
   recovered and dropped, late, RTT, rate and latency; an SRT listener, per
   caller.
 - **Latency:** **Measure** in an element's details, or **latency** under
-  the graph for every element: how long data takes through it, with the
-  latency it reports.
+  the graph for every element: how long data takes through it
+  (processing included), next to the latency it reports (what it holds on
+  purpose, as GStreamer's latency query answers). Over a whole chain: pin
+  its last pad, then **Measure from…** on the card and click its first
+  pad.
 - **Performance:** the program's CPU and memory over the last minute, and
   each GStreamer thread: its CPU (100 % is one core kept busy) and the
   elements it runs; click one to select it. Other threads (an element's

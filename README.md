@@ -164,6 +164,8 @@ Then open the address it prints, by default http://127.0.0.1:8765/.
 - Options go in brackets, e.g. `pipeline-monitor(port=9000,record=on)`:
   the port, recording from the start, holding the program until the page
   is open, and more; see [Options](https://imaginarybit.com/pipeline-monitor/guide/options.html).
+- Problems you expect (a still picture on purpose, a muted channel) can be
+  left out with `ignore=frozen:display`, or muted in the page.
 - Add-on modules can add more: e.g. decoders for metadata the plugin
   shows only as bytes. It loads them from `pipeline-monitor/addons` next
   to its plugin folder and from `PM_ADDONS_PATH`; `addons=none` loads none.
@@ -189,6 +191,7 @@ CPU, problems with their hints, and errors and warnings.
 pipeline-monitor status                  # every program found
 pipeline-monitor status --element queue0 # one element: pads, caps, queue, properties
 pipeline-monitor status --for 30         # 30 s: problems seen, errors meanwhile, highest queue fill
+pipeline-monitor status --ignore frozen  # leave out problems you expect
 pipeline-monitor status --pad mixer:src  # one pad each second: flow, audio levels, picture, metadata
 pipeline-monitor status --pad mixer:src --events  # the events and queries that pass it
 pipeline-monitor status --graph          # every element, link and caps
