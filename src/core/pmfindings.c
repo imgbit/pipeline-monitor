@@ -151,6 +151,10 @@ typedef struct
 } PmSinkState;
 
 #define BEHIND_S 5
+/* Behind only this late on average: a few ms (a conversion in a live
+ * pipeline without a queue) is not seen and not dropped (video sinks allow
+ * 20 ms). */
+#define BEHIND_NS (20 * GST_MSECOND)
 
 /* An element's QoS totals a second apart: dropped and processed per
  * second, over HISTORY seconds. */
@@ -644,6 +648,26 @@ srt_listener_once (GstElement * element)
       "listener") == 0;
 }
 
+/* An element that sends nothing on purpose: its drop switch is on (a
+ * boolean "drop", as valve has), or it routes to one of several outputs
+ * (an "active-pad", as output-selector has: the others are idle). */
+static gboolean
+sends_nothing_on_purpose (GstElement * element)
+{
+  GParamSpec *drop = g_object_class_find_property (G_OBJECT_GET_CLASS
+      (element), "drop");
+  gboolean on = FALSE;
+
+  if (drop != NULL && drop->value_type == G_TYPE_BOOLEAN &&
+      (drop->flags & G_PARAM_READABLE)) {
+    g_object_get (element, "drop", &on, NULL);
+    if (on)
+      return TRUE;
+  }
+  return element->numsrcpads > 1 && g_object_class_find_property
+      (G_OBJECT_GET_CLASS (element), "active-pad") != NULL;
+}
+
 /* An element that still gets data but gives none towards a sink that has
  * had none for a while; not one that drops on purpose (a valve set to
  * drop, an output-selector's other branches). */
@@ -658,25 +682,19 @@ add_stalled_sinks (PmFindings * self, GPtrArray * findings)
   for (i = 0; i < stalled->len; i++) {
     PmSpot *s = g_ptr_array_index (stalled, i);
     GstElement *element;
+    PmFinding *f;
 
     /* Once per element, also when it feeds several sinks. */
     if (g_hash_table_contains (named, &s->element))
       continue;
     g_hash_table_add (named, &s->element);
     element = pm_model_get_element (self->model, s->element);
-    GstElementFactory *factory = element ?
-        gst_element_get_factory (element) : NULL;
-    const gchar *name = factory ?
-        gst_plugin_feature_get_name (GST_PLUGIN_FEATURE (factory)) : "";
-    gboolean on_purpose = g_strcmp0 (name, "output-selector") == 0;
-    PmFinding *f;
-
-    if (g_strcmp0 (name, "valve") == 0)
-      g_object_get (element, "drop", &on_purpose, NULL);
+    if (element != NULL && sends_nothing_on_purpose (element)) {
+      gst_object_unref (element);
+      continue;
+    }
     if (element != NULL)
       gst_object_unref (element);
-    if (on_purpose)
-      continue;
     f = finding_new ("stalled", PM_WARNING, s->element, s->element_path, 0,
         NULL);
     f->text = g_strdup_printf ("No %s at %s for %s s: %s gets data but has "
@@ -1099,7 +1117,7 @@ add_sinks (PmFindings * self, GPtrArray * findings, GHashTable * seen)
     s->last = dropped;
     s->have_last = TRUE;
     if (pm_sinks_margin (ref->element, &margin) && margin.late * 2 >
-        margin.buffers)
+        margin.buffers && -margin.avg >= BEHIND_NS)
       s->behind++;
     else
       s->behind = 0;
@@ -1117,9 +1135,13 @@ add_sinks (PmFindings * self, GPtrArray * findings, GHashTable * seen)
           history_sum (s->drops), HISTORY) :
           g_strdup_printf ("%s gets its buffers %s after their time",
           ref->path, late);
-      f->hint = g_strdup ("Its buffers arrive after their time on the "
-          "pipeline clock; past max-lateness it drops them. Upstream is "
-          "slower than real time, or the latency is too low.");
+      f->hint = ref->no_room ? g_strdup ("It has no room for its processing "
+          "deadline: nothing before it can hold data (no queue), so "
+          "GStreamer shortened the deadline to 0 and each buffer is late by "
+          "the time it takes to get there. Add a queue before it.") :
+          g_strdup ("Its buffers arrive after their time on the pipeline "
+          "clock; past max-lateness it drops them. Upstream is slower than "
+          "real time, or the latency is too low.");
       g_ptr_array_add (findings, f);
       g_free (late);
     } else if (history_sum (s->drops) > 0) {

@@ -311,6 +311,8 @@ const findings = new FindingsView({
   },
   // Muted or unmuted: the graph's marks and the details follow.
   changed: () => showProblems(),
+  // Muting is for a running program, not for a recording.
+  live: () => !state.viewing,
 });
 
 // One panel at the bottom at a time, opened from the header.
@@ -1339,6 +1341,27 @@ function showRecording(text, name, title = null) {
 }
 
 // The last message of a list (in time order) at or before t, or null.
+// What each pad had at t, from the messages up to MEDIA_BACK before: a
+// message holds only the pads with something new that second.
+const MEDIA_BACK = 3e6;
+function mediaAt(list, member, t) {
+  const newest = latestAt(list, t);
+  if (!newest)
+    return null;
+  const seen = new Set();
+  const entries = [];
+  for (let i = list.indexOf(newest); i >= 0 && list[i].time >= t - MEDIA_BACK;
+    i--) {
+    for (const e of list[i][member] || []) {
+      if (!seen.has(e.pad)) {
+        seen.add(e.pad);
+        entries.push(e);
+      }
+    }
+  }
+  return { ...newest, [member]: entries };
+}
+
 function latestAt(list, t) {
   let lo = 0;
   let hi = list.length;
@@ -1468,8 +1491,8 @@ function seekTo(t) {
     message.elements.filter((e) => !e.gone).forEach(keepProperties);
   }
   pins.showStats(latestAt(v.byType.pads, at), {
-    audio: latestAt(v.byType.audio, at),
-    video: latestAt(v.byType.video, at),
+    audio: mediaAt(v.byType.audio, "audio", at),
+    video: mediaAt(v.byType.video, "video", at),
     metadata: latestAt(v.byType.metadata, at),
     kept: { audio: v.byType.audio.length > 0,
       video: v.byType.video.length > 0 },

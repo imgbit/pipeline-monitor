@@ -20,6 +20,7 @@
 
 #include <json-glib/json-glib.h>
 #include <libsoup/soup.h>
+#include <glib/gstdio.h>
 #include <string.h>
 #ifdef G_OS_WIN32
 #include <stdlib.h>
@@ -43,8 +44,12 @@
 #define MAX_COMMAND_SIZE 65536
 /* record=problems: what is kept after a problem, the least time between
  * two saves, and the most memory the last seconds take. */
-#define FLIGHT_AFTER_US (5 * G_USEC_PER_SEC)
-#define FLIGHT_GAP_US (60 * G_USEC_PER_SEC)
+/* After a problem the recorder goes on this long, and again after each
+ * new one (one incident, one file), up to half its span after the first:
+ * memory holds at least one span, so the file keeps half a span before. */
+#define FLIGHT_AFTER_US (10 * G_USEC_PER_SEC)
+/* A problem gone this long counts again when it comes back. */
+#define FLIGHT_REARM_US (10 * G_USEC_PER_SEC)
 #define FLIGHT_MAX_BYTES (64 * 1024 * 1024)
 #define UI_RESOURCE_PATH "/pipeline-monitor/ui/"
 
@@ -117,17 +122,20 @@ struct _PmServer
   gboolean was_running;
   /* record=problems: the last seconds (NULL when off), and a save due at
    * flight_save_at (monotonic µs; 0: none) for flight_reason. Problems
-   * already saved (or seen while saving or recording) by id; saves so far
-   * and the most per run. flight_thread reads properties for a new half. */
+   * already saved (or seen while saving or recording) by id, with since
+   * when they are gone (0: still there); saves so far, their bytes, and
+   * the most per run.
+   * flight_thread reads properties for a new half. */
   PmFlight *flight;
   guint64 flight_bytes;
-  gint64 flight_save_at;
+  gint64 flight_save_at, flight_first_at, flight_span;
   gchar *flight_reason;
   /* Its kind, for the file's name ("stalled", "error"...). */
   gchar *flight_label;
   GHashTable *flight_seen;
-  gint64 flight_last_save;
   guint flight_saved, flight_max;
+  guint64 flight_saved_bytes, flight_size;
+  gboolean flight_full;
   GThread *flight_thread;
   gint flight_busy;
   /* Serving recordings only (the pipeline-monitor command), and the file it
@@ -1571,32 +1579,62 @@ flight_worth (const gchar * id, const gchar * severity)
   return FALSE;
 }
 
-/* A problem (key: its id) to save the last seconds for, 5 s from now;
- * one save per problem in a run, at most one a minute (a problem met
- * sooner counts when seen again), flight_max in all. While a page records
+/* A problem (key: its id) to save the last seconds for, FLIGHT_AFTER_US
+ * from now; again only after it was gone for FLIGHT_REARM_US;
+ * flight_max saves and flight_size bytes in a run. A problem met while a
+ * save is due goes into that one and moves it later; while a page records
  * it has it already. */
 static void
 flight_problem (PmServer * self, const gchar * key, const gchar * reason)
 {
   gint64 now = g_get_monotonic_time ();
+  gint64 *gone = g_hash_table_lookup (self->flight_seen, key);
 
-  if (g_hash_table_contains (self->flight_seen, key))
+  if (gone != NULL && (*gone == 0 || now - *gone < FLIGHT_REARM_US)) {
+    *gone = 0;
     return;
+  }
   if (self->flight_save_at == 0 && !self->tapping) {
-    if (self->flight_saved >= self->flight_max)
+    if (self->flight_saved >= self->flight_max ||
+        self->flight_saved_bytes >= self->flight_size) {
+      if (!self->flight_full)
+        g_printerr ("pipeline-monitor: problem recordings: limit reached "
+            "(%u, %" G_GUINT64_FORMAT " MB: record-problems-max, "
+            "record-problems-size), no more in this run\n",
+            self->flight_saved, self->flight_saved_bytes / (1024 * 1024));
+      self->flight_full = TRUE;
       return;
-    if (self->flight_last_save != 0 &&
-        now - self->flight_last_save < FLIGHT_GAP_US)
-      return;
-    self->flight_save_at = now + FLIGHT_AFTER_US;
+    }
+    self->flight_save_at = now + MIN (FLIGHT_AFTER_US, self->flight_span / 2);
+    self->flight_first_at = now;
     /* At most 200 letters, cut at a whole one: the header must be UTF-8. */
     self->flight_reason = g_utf8_substring (reason, 0, MIN (200,
             g_utf8_strlen (reason, -1)));
     g_free (self->flight_label);
     self->flight_label = g_str_has_prefix (key, "log:") ? g_strdup ("error") :
         g_strndup (key, strcspn (key, ":"));
+  } else if (self->flight_save_at != 0) {
+    self->flight_save_at = MAX (self->flight_save_at, MIN (now +
+            FLIGHT_AFTER_US, self->flight_first_at + self->flight_span / 2));
   }
-  g_hash_table_add (self->flight_seen, g_strdup (key));
+  g_hash_table_insert (self->flight_seen, g_strdup (key), g_new0 (gint64,
+          1));
+}
+
+/* Problems no longer in the list (it is whole each time) are gone from
+ * now on; log entries stay listed. */
+static void
+flight_gone (PmServer * self, GHashTable * listed)
+{
+  GHashTableIter iter;
+  gpointer key, value;
+  gint64 now = g_get_monotonic_time ();
+
+  g_hash_table_iter_init (&iter, self->flight_seen);
+  while (g_hash_table_iter_next (&iter, &key, &value))
+    if (!g_str_has_prefix (key, "log:") && *(gint64 *) value == 0 &&
+        !g_hash_table_contains (listed, key))
+      *(gint64 *) value = now;
 }
 
 /* The problems and errors in findings or log entries (member: the array
@@ -1606,6 +1644,7 @@ flight_check (PmServer * self, const gchar * body, const gchar * member)
 {
   JsonNode *root;
   JsonArray *items;
+  GHashTable *listed;
   guint i;
 
   if (self->flight == NULL || body == NULL)
@@ -1617,6 +1656,7 @@ flight_check (PmServer * self, const gchar * body, const gchar * member)
     return;
   }
   items = json_object_get_array_member (json_node_get_object (root), member);
+  listed = g_hash_table_new (g_str_hash, g_str_equal);
   for (i = 0; items != NULL && i < json_array_get_length (items); i++) {
     JsonObject *o = json_array_get_object_element (items, i);
     const gchar *text, *path;
@@ -1632,6 +1672,7 @@ flight_check (PmServer * self, const gchar * body, const gchar * member)
       if (id == NULL || !flight_worth (id, json_object_get_string_member_with_default
               (o, "severity", NULL)))
         continue;
+      g_hash_table_add (listed, (gpointer) id);
       flight_problem (self, id, text);
       continue;
     }
@@ -1646,6 +1687,9 @@ flight_check (PmServer * self, const gchar * body, const gchar * member)
     g_free (reason);
     g_free (key);
   }
+  if (g_strcmp0 (member, "findings") == 0)
+    flight_gone (self, listed);
+  g_hash_table_unref (listed);
   json_node_unref (root);
 }
 
@@ -1664,18 +1708,18 @@ flight_save (PmServer * self)
   gchar *reason = pm_recorder_hide_secrets_text (self->flight_reason);
 
   if (path != NULL) {
+    GStatBuf st;
+
     self->flight_saved++;
+    if (g_stat (path, &st) == 0)
+      self->flight_saved_bytes += st.st_size;
     g_printerr ("pipeline-monitor: saved %d s around \"%s\": %s\n",
         (gint) ((g_get_real_time () - since) / G_USEC_PER_SEC), reason, path);
-    if (self->flight_saved == self->flight_max)
-      g_printerr ("pipeline-monitor: %u problems saved, no more in this run "
-          "(record-problems-max)\n", self->flight_saved);
   } else {
     g_printerr ("pipeline-monitor: cannot save the last seconds: %s\n",
         error->message);
     g_error_free (error);
   }
-  self->flight_last_save = g_get_monotonic_time ();
   self->flight_save_at = 0;
   g_clear_pointer (&self->flight_reason, g_free);
   send_recordings (self, NULL);
@@ -2488,7 +2532,7 @@ pm_server_new_full (PmModel * model, guint port, const gchar * ui_dir,
   self->requested_port = port;
   self->recorded = g_hash_table_new (NULL, NULL);
   self->flight_seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
-      NULL);
+      g_free);
   {
     gchar *dir = pm_recorder_default_dir ();
 
@@ -2579,6 +2623,8 @@ typedef struct
   PmFlight *flight;
   guint64 flight_bytes;
   guint flight_max;
+  guint64 flight_size;
+  gint64 flight_span;
 } PmRecordSetup;
 
 static gboolean
@@ -2594,6 +2640,8 @@ apply_recordings (gpointer user_data)
     self->flight = setup->flight;
     self->flight_bytes = setup->flight_bytes;
     self->flight_max = setup->flight_max;
+    self->flight_size = setup->flight_size;
+    self->flight_span = setup->flight_span;
   }
   if (setup->record &&
       !start_recording (self, "recording", NULL, &error)) {
@@ -2668,10 +2716,13 @@ pm_server_set_recordings (PmServer * self, const PmRecordOptions * options)
   setup->record = options->record;
   if (options->problems && self->flight == NULL) {
     setup->flight_bytes = MIN (options->file_max, FLIGHT_MAX_BYTES);
-    setup->flight = pm_flight_new (options->last_us > 0 ? options->last_us :
-        PM_RECORD_LAST_US, setup->flight_bytes);
+    setup->flight_span = options->last_us > 0 ? options->last_us :
+        PM_RECORD_LAST_US;
+    setup->flight = pm_flight_new (setup->flight_span, setup->flight_bytes);
     setup->flight_max = options->problems_max > 0 ? options->problems_max :
         PM_RECORD_PROBLEMS_MAX;
+    setup->flight_size = options->problems_size > 0 ?
+        options->problems_size : PM_RECORD_PROBLEMS_SIZE;
   }
   g_main_context_invoke (self->context, apply_recordings, setup);
   g_free (dir);

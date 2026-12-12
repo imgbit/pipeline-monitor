@@ -54,16 +54,18 @@ typedef struct
   guint64 file_max, total_max;
   gboolean record;
   /* record=problems: keep the last last_us in memory, save them around a
-   * problem, at most problems_max times. */
+   * problem, at most problems_max times and problems_size bytes a run. */
   gboolean problems;
   gint64 last_us;
   guint problems_max;
+  guint64 problems_size;
   /* Watched pads' pictures too (big: about 58 KB a second each). */
   gboolean pictures;
 } PmRecordOptions;
 
 #define PM_RECORD_LAST_US (30 * G_USEC_PER_SEC)
-#define PM_RECORD_PROBLEMS_MAX 5
+#define PM_RECORD_PROBLEMS_MAX 20
+#define PM_RECORD_PROBLEMS_SIZE (200 * 1024 * 1024)
 
 #define PM_RECORD_FILE_MAX (100 * 1024 * 1024)
 #define PM_RECORD_TOTAL_MAX (1024 * 1024 * 1024)

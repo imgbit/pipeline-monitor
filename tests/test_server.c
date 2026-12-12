@@ -6864,7 +6864,8 @@ test_check_stalled (void)
 
 /* Data still moving upstream while a sink gets none: the element nearest
  * the sink that gets data but gives none is named (identity set to drop
- * everything); not a valve closed on purpose. */
+ * everything); not a valve closed on purpose, nor an output-selector's
+ * output it switched away from. */
 static void
 test_check_stalled_sink (void)
 {
@@ -6872,18 +6873,26 @@ test_check_stalled_sink (void)
       "video/x-raw,width=16,height=16,framerate=30/1 ! tee name=ss-split "
       "ss-split. ! queue ! identity name=ss-stuck ! fakesink name=ss-sink "
       "async=false ss-split. ! queue ! valve name=ss-valve ! fakesink "
-      "async=false");
+      "async=false ss-split. ! queue ! output-selector name=ss-route "
+      "ss-route.src_0 ! fakesink async=false "
+      "ss-route.src_1 ! fakesink async=false");
   GstElement *stuck = gst_bin_get_by_name (GST_BIN (pipeline), "ss-stuck");
   GstElement *valve = gst_bin_get_by_name (GST_BIN (pipeline), "ss-valve");
+  GstElement *route = gst_bin_get_by_name (GST_BIN (pipeline), "ss-route");
+  GstPad *first = gst_element_get_static_pad (route, "src_0");
+  GstPad *second = gst_element_get_static_pad (route, "src_1");
   gchar *id = element_finding ("stalled", "ss-stuck");
   gchar *closed = element_finding ("stalled", "ss-valve");
+  gchar *switched = element_finding ("stalled", "ss-route");
   gchar *findings;
   JsonNode *node;
   const gchar *text;
 
+  g_object_set (route, "active-pad", second, NULL);
   g_usleep (G_USEC_PER_SEC);
   g_object_set (stuck, "drop-probability", 1.0, NULL);
   g_object_set (valve, "drop", TRUE, NULL);
+  g_object_set (route, "active-pad", first, NULL);
   expect_finding (id, 12, &node);
   text = json_object_get_string_member (json_node_get_object (node), "text");
   g_assert_true (g_str_has_prefix (text, "No video at pipeline"));
@@ -6892,15 +6901,20 @@ test_check_stalled_sink (void)
   json_node_unref (node);
   get_status ("api/findings", "GET", NULL, &findings, NULL);
   g_assert_null (strstr (findings, closed));
+  g_assert_null (strstr (findings, switched));
   g_free (findings);
   /* Flowing again: gone. */
   g_object_set (stuck, "drop-probability", 0.0, NULL);
   g_assert_true (finding_gone (id, 5));
   gst_object_unref (stuck);
   gst_object_unref (valve);
+  gst_object_unref (first);
+  gst_object_unref (second);
+  gst_object_unref (route);
   stop_pipeline (pipeline);
   g_free (id);
   g_free (closed);
+  g_free (switched);
 }
 
 /* Sources whose pads get no caps are not silent while data goes through:
@@ -7200,6 +7214,57 @@ test_check_sound (void)
   g_free (desc);
 }
 
+/* A sink a few ms late is not behind; 35 ms late it is, and after
+ * GStreamer's "no room for the processing deadline" warning the hint says
+ * to add a queue. Buffers made late by a negative ts-offset past the
+ * pipeline's latency (asked once it plays). */
+static void
+test_check_behind_threshold (void)
+{
+  GstElement *pipeline = run_pipeline ("videotestsrc is-live=true ! "
+      "video/x-raw,width=64,height=36,framerate=30/1 ! tee name=bt-tee "
+      "bt-tee. ! queue ! fakesink name=bt-5ms sync=true "
+      "bt-tee. ! queue ! fakesink name=bt-25ms sync=true");
+  GstElement *late = gst_bin_get_by_name (GST_BIN (pipeline), "bt-25ms");
+  GstElement *little = gst_bin_get_by_name (GST_BIN (pipeline), "bt-5ms");
+  GstQuery *query = gst_query_new_latency ();
+  GstClockTime latency = 0;
+  GError *error = g_error_new_literal (GST_CORE_ERROR, GST_CORE_ERROR_CLOCK,
+      "Pipeline construction is invalid, please add queues.");
+  gchar *id = element_finding ("behind", "bt-25ms");
+  gchar *quiet = element_finding ("behind", "bt-5ms");
+  gchar *findings;
+  JsonNode *node;
+  JsonObject *f;
+
+  g_assert_cmpint (gst_element_get_state (pipeline, NULL, NULL,
+          5 * GST_SECOND), ==, GST_STATE_CHANGE_SUCCESS);
+  g_assert_true (gst_element_query (pipeline, query));
+  gst_query_parse_latency (query, NULL, &latency, NULL);
+  gst_query_unref (query);
+  g_object_set (little, "ts-offset", -(gint64) (latency + 5 * GST_MSECOND),
+      NULL);
+  g_object_set (late, "ts-offset", -(gint64) (latency + 35 * GST_MSECOND),
+      NULL);
+  gst_element_post_message (late, gst_message_new_warning (GST_OBJECT (late),
+          error, "Not enough buffering available for the processing deadline "
+          "of 0:00:00.020000000, add enough queues to buffer "
+          "0:00:00.020000000 additional data."));
+  g_error_free (error);
+  f = expect_finding (id, 20, &node);
+  g_assert_nonnull (strstr (json_object_get_string_member (f, "hint"),
+          "Add a queue before it"));
+  json_node_unref (node);
+  get_status ("api/findings", "GET", NULL, &findings, NULL);
+  g_assert_null (strstr (findings, quiet));
+  g_free (findings);
+  gst_object_unref (late);
+  gst_object_unref (little);
+  stop_pipeline (pipeline);
+  g_free (id);
+  g_free (quiet);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -7335,6 +7400,8 @@ main (int argc, char **argv)
   g_test_add_func ("/server/check-stalled-sink", test_check_stalled_sink);
   g_test_add_func ("/server/check-many-streams", test_check_many_streams);
   g_test_add_func ("/server/check-sound", test_check_sound);
+  g_test_add_func ("/server/check-behind-threshold",
+      test_check_behind_threshold);
   g_test_add_func ("/server/sources-not-silent", test_sources_not_silent);
   g_test_add_func ("/server/origin-check", test_origin_check);
   g_test_add_func ("/server/port-fallback", test_port_fallback);

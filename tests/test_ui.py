@@ -1258,6 +1258,19 @@ def check_findings(browser, serve):
         assert browser.wait("!!document.querySelector('#graph "
                             ".edge.problem-warning')"), "link not marked"
         check_mute_problems(browser, url, counter, rows)
+        # Its text can be selected and copied, and stays selected while the
+        # list would be redrawn.
+        browser.eval("(() => { const p = [...document.querySelectorAll("
+                     "'.finding-place')].find(b => b.textContent.includes("
+                     "'blocked at')); const r = document.createRange(); "
+                     "r.selectNodeContents(p); getSelection()"
+                     ".removeAllRanges(); getSelection().addRange(r); })()")
+        time.sleep(1.5)
+        assert browser.eval("getSelection().toString().includes("
+                            "'blocked at') && getComputedStyle(document"
+                            ".querySelector('.finding-place')).userSelect "
+                            "!== 'none'"), "problem text cannot be selected"
+        browser.eval("getSelection().removeAllRanges()")
         browser.eval("[...document.querySelectorAll('.finding-place')]"
                      ".find(b => b.textContent.includes('blocked at'))"
                      ".click()")
@@ -1307,6 +1320,15 @@ def check_ended(browser, serve):
         assert browser.wait(f"{status}.textContent === 'program ended'"), \
             "page did not see the program end"
         assert browser.eval("!document.getElementById('ended').hidden")
+        # Measuring all, turned on now: it waits for the next run; the
+        # button keeps its text, pressed.
+        browser.click("#measure-all")
+        button = "document.getElementById('measure-all')"
+        assert browser.wait(f"{button}.getAttribute('aria-pressed') === "
+                            f"'true' && {button}.textContent === 'latency'")
+        browser.click("#measure-all")
+        assert browser.wait(f"{button}.getAttribute('aria-pressed') === "
+                            "'false'")
         # The last state stays on screen (laid out again in the background).
         assert browser.wait(f"{NODES} > 0"), "last state not kept"
         assert browser.wait("document.getElementById('pipeline-state')"
@@ -3989,6 +4011,15 @@ def check_recorded_media(browser, good):
                                 "seen_ago": 3000000000,
                                 "fields": {"uuid": "dc45e9bd", "bytes": "400",
                                            "text": "x264 " + "opt=1 " * 66}}]}]},
+        # Half a second later a picture of another pad only: this one's
+        # stays the one from before.
+        {"type": "video", "protocol": 1, "time": at + 500000, "video": [{
+            "pad": 99999, "pad_path": "other:src", "format": "I420",
+            "width": 320, "height": 240,
+            "picture": {"width": 2, "height": 2, "pts": 0,
+                        "brightness_avg": 0, "brightness_max": 0,
+                        "black": True, "unchanged_for": 0,
+                        "rgb": base64.b64encode(bytes(12)).decode()}}]},
         {"type": "end", "protocol": 1, "time": at + 1000000,
          "reason": "stopped"}], "recorded-media.jsonl")
     card = "document.querySelector('.pin-card')"
@@ -4022,6 +4053,12 @@ def check_recorded_media(browser, good):
     browser.eval(f"[...{long_value}.querySelectorAll('button')]"
                  ".find(b => b.textContent === 'less').click()")
     assert browser.wait(f"!{long_value}.classList.contains('open')")
+    play_time = "document.getElementById('play-time').textContent"
+    shown = browser.eval(play_time)
+    browser.click("#step-next")
+    assert browser.wait(f"{play_time} !== {json.dumps(shown)}")
+    assert browser.wait(f"!{canvas}.hidden"), \
+        "the picture went when another pad's came"
     assert not browser.errors, f"errors in the page: {browser.errors}"
     browser.click("#viewing-close")
     os.remove(file)
@@ -4224,6 +4261,9 @@ def check_finding_age(browser, good):
     assert browser.eval("document.getElementById('save-dot')"
                         ".offsetParent === null"), ".dot shown in a recording"
     open_panel(browser, "problems")
+    # A recording: nothing to mute.
+    assert not browser.eval("document.querySelector('#findings-rows "
+                            ".log-mute')"), "mute in a recording"
     assert browser.wait(f"{count}?.textContent === '1× · 0 s ago'"), \
         "a recording's problem age: " + str(browser.eval(
             "document.getElementById('findings-rows').innerText"))
@@ -5322,6 +5362,16 @@ def check_pins(browser):
     browser.drag(".pin-card .pin-head", 220, 160)
     assert browser.wait(f"{card}.classList.contains('detached')"), \
         "dragging far did not detach"
+    # Down past the bottom of the view: its title row stays in it, the rest
+    # may go under (as the graph can).
+    browser.drag(".pin-card .pin-head", 0, 3000)
+    assert browser.wait(
+        f"(c => (l => (h => c.top > l.bottom - c.height && "
+        f"h.bottom <= l.bottom + 1)({card}.querySelector('.pin-head')"
+        f".getBoundingClientRect()))(document.getElementById('pins')"
+        f".getBoundingClientRect()))({card}.getBoundingClientRect())"), \
+        "a card cannot go below the view's bottom, or its title went too"
+    browser.drag(".pin-card .pin-head", 0, -400)
     # Its pad off screen (zoomed in far at a corner), a click on the title
     # brings it to the middle.
     browser.eval("(s => { const r = s.getBoundingClientRect(); "

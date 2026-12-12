@@ -241,8 +241,9 @@ the task has ended.
   read since GStreamer 1.28), `app-segment` (an appsink's buffers, seen in
   the last 5 s, leave the appsrc in a segment with another start than the
   one they arrived in). Since 0.15 `behind`: for 5 s most of a sink's
-  buffers arrived after their time (see `sinks` in `levels`); its drops
-  are then in its text, and `late` is not also shown. `qos`: an element
+  buffers arrived after their time (see `sinks` in `levels`), since 0.18.1
+  by 20 ms or more on average; its drops are then in its text, and `late`
+  is not also shown. `qos`: an element
   dropped buffers in the last 10 s and said so in QoS messages (see `qos`
   in `levels`). `srt-dropped`: an SRT element dropped packets in the last
   10 s. `rtp-lost`: a jitter buffer lost packets, or got them late, in the

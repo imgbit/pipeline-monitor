@@ -13,9 +13,10 @@ GST_TRACERS="pipeline-monitor(port=9000,record=on)" ./my-program
 | `flow=false` | on | no data flow tracking: where data stopped, which thread runs each element (saves about 10 ns per push; any GStreamer tracer costs about 90 ns per push on its own) |
 | `wait=true` | off | hold the program at start until a page is open |
 | `record=on` | off | record from the start, also without a page, until the program ends |
-| `record=problems` | off | keep the last seconds in memory; when a problem appears, save them and 5 s more ([below](#problems)) |
+| `record=problems` | off | keep the last seconds in memory; when a problem appears, save them and up to 10 s more ([below](#problems)) |
 | `record-last=30s` | `30s` | with `record=problems`: how much before the problem is kept (`5s` to `10m`) |
-| `record-problems-max=N` | `5` | with `record=problems`: the most files in one run |
+| `record-problems-max=N` | `20` | with `record=problems`: the most files in one run |
+| `record-problems-size=SIZE` | `200M` | with `record=problems`: the most they take together in one run |
 | `stalled-after=5s` | `5s` | a stream that was flowing and gets no data this long is a problem ("stalled"); `off` for none (`1s` to `10m`) |
 | `frozen-after=10s` | `10s` | frames keep coming but the picture stopped changing this long at a sink; `off` for none |
 | `black-after=5s` | off | a black picture this long at a sink is a problem (off by default: dark scenes and fades are black too); `black-after=0` for every black frame |
@@ -51,16 +52,19 @@ For a program that runs for hours with no one watching:
 in memory and writes nothing until a problem appears: an error, or data
 that stops moving (a full queue, a blocked push, a stuck or starved
 pipeline, a stream that stalled, a frozen or black picture, silence, a
-silent channel, audio dropouts, audio drift). Then it saves those seconds and 5 s more as a recording, and
-prints where:
+silent channel, audio dropouts, audio drift). Then it saves those seconds
+and 10 s more as a recording (longer while more problems follow: one
+incident, one file), and prints where:
 
 ```
 pipeline-monitor: saved 35 s around "pipeline0/queue1 has been full for 5 s": …/pipeline-monitor-my-program-20261201-031502-problem-full.jsonl
 ```
 
-It opens like any recording. The same problem is saved once per run, at
-most one file a minute, and `record-problems-max` files in all. A crash is
-not saved: for that, use the system's crash dump.
+It opens like any recording. A problem that comes back after it was gone
+for 10 s is saved again, so a pipeline that fails now and then gets one
+file each time; up to `record-problems-max` files and
+`record-problems-size` in a run. A crash is not saved: for that, use the
+system's crash dump.
 
 <h3 id="remote">On another machine</h3>
 

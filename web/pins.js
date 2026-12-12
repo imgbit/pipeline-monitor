@@ -48,9 +48,12 @@ const ROWS = [
   ["start", "start"],
   ["base", "base"],
   [],
-  ["totals", "total"],
+  ["totals", "total", "Buffers and bytes since the pad was watched; each " +
+    "buffer of a buffer list counts as one"],
   ["lists", "lists", "Buffer lists: several buffers pushed at once (RTP, " +
-    "network); last values come from the last buffer of a list"],
+    "network), and how many buffers each holds on average. Their buffers " +
+    "are already in the total above. Last values come from the last buffer " +
+    "of a list"],
 ];
 
 // Set by GStreamer for its own bookkeeping, not by the stream.
@@ -667,9 +670,12 @@ export class Pins {
       let left = pin.detached ? pin.x : at.x + pin.dx;
       let top = pin.detached ? pin.y : at.y + pin.dy;
       if (pin.detached) {
-        // Kept on screen when the window gets smaller.
+        // Kept on screen when the window gets smaller; down only as far as
+        // its title row shows (the rest may go under the bottom panel,
+        // as the graph can).
+        const head = card.querySelector(".pin-head")?.offsetHeight ?? 28;
         left = Math.max(0, Math.min(left, width - card.offsetWidth));
-        top = Math.max(0, Math.min(top, height - card.offsetHeight));
+        top = Math.max(0, Math.min(top, height - head));
       } else {
         // Inside the view across (a narrow screen), the line still to its
         // pad.

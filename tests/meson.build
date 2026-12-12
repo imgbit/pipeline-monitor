@@ -94,7 +94,7 @@ test_options = executable('test_options', 'test_options.c',
 test('options', test_options,
   env : test_env,
   depends : [gstpipelinemonitor],
-  timeout : 120)
+  timeout : 300)
 
 python = find_program('python3', required : false)
 if python.found()

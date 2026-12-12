@@ -210,7 +210,7 @@ e.g. `curl -s http://127.0.0.1:8765/api/findings`; see
 - **Record** in the page saves what it shows over time, **Snapshot** one
   moment; `pipeline-monitor(record=on)` records from the start, also
   without a page. `record=problems` keeps the last 30 s in memory and saves
-  them when a problem appears, for programs no one watches. Nothing is
+  them each time a problem appears, for programs no one watches. Nothing is
   recorded unless you ask.
 - Recordings keep pinned pads' meters and metadata;
   `record-pictures=on` keeps their pictures too (a second each, about

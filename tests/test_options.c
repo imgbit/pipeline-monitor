@@ -501,6 +501,236 @@ test_record_problems (void)
   run_in_subprocess ();
 }
 
+/* Problem recordings in the folder once there are n (up to timeout_s). */
+static guint
+wait_problem_files (const gchar * dir, guint n, gint timeout_s)
+{
+  guint got = 0;
+  gint i;
+
+  for (i = 0; i < timeout_s * 2; i++) {
+    GPtrArray *files = problem_files (dir);
+
+    got = files->len;
+    g_ptr_array_unref (files);
+    if (got >= n)
+      break;
+    g_usleep (G_USEC_PER_SEC / 2);
+  }
+  return got;
+}
+
+/* A stream that stalls (an identity dropping everything) and comes back. */
+static void
+gate (GstElement * pipeline, gboolean open)
+{
+  GstElement *g = gst_bin_get_by_name (GST_BIN (pipeline), "fr-gate");
+
+  g_object_set (g, "drop-probability", open ? 0.0f : 1.0f, NULL);
+  gst_object_unref (g);
+}
+
+static GstElement *
+gated_pipeline (void)
+{
+  GstElement *p = gst_parse_launch ("videotestsrc is-live=true ! "
+      "video/x-raw,width=64,height=36,framerate=30/1 ! "
+      "identity name=fr-gate ! fakesink sync=true", NULL);
+
+  gst_element_set_state (p, GST_STATE_PLAYING);
+  g_usleep (2 * G_USEC_PER_SEC);
+  return p;
+}
+
+/* A problem that comes back after it was gone for 10 s is saved again;
+ * one back within 10 s (flickering) is not. */
+static void
+test_record_problems_again (void)
+{
+  if (g_test_subprocess ()) {
+    gchar *dir = g_dir_make_tmp ("pm-flight-XXXXXX", NULL);
+    gchar *tracers = problems_tracers (dir);
+    GstElement *pipeline;
+
+    g_free (start_tracer (tracers));
+    pipeline = gated_pipeline ();
+    gate (pipeline, FALSE);
+    g_assert_cmpuint (wait_problem_files (dir, 1, 30), ==, 1);
+    gate (pipeline, TRUE);
+    g_usleep (12 * G_USEC_PER_SEC);
+    gate (pipeline, FALSE);
+    g_assert_cmpuint (wait_problem_files (dir, 2, 30), ==, 2);
+    /* Back for 3 s only, then stalled again: no third. */
+    gate (pipeline, TRUE);
+    g_usleep (3 * G_USEC_PER_SEC);
+    gate (pipeline, FALSE);
+    g_assert_cmpuint (wait_problem_files (dir, 3, 15), ==, 2);
+    gst_element_set_state (pipeline, GST_STATE_NULL);
+    gst_object_unref (pipeline);
+    gst_deinit ();
+    remove_dir (dir);
+    g_free (tracers);
+    g_free (dir);
+    return;
+  }
+  run_in_subprocess ();
+}
+
+/* Two problems 4 s apart (two streams stalling) are one incident: one
+ * file with both. */
+static void
+test_record_problems_incident (void)
+{
+  if (g_test_subprocess ()) {
+    gchar *dir = g_dir_make_tmp ("pm-flight-XXXXXX", NULL);
+    gchar *option = g_strdelimit (g_strdup (dir), "\\", '/');
+    gchar *tracers = g_strdup_printf ("pipeline-monitor(port=0,"
+        "record=problems,recordings=\"%s\")", option);
+    GstElement *pipeline, *g;
+    GPtrArray *files;
+    gchar *path, *text;
+    gint i;
+
+    g_free (start_tracer (tracers));
+    pipeline = gst_parse_launch ("videotestsrc is-live=true ! "
+        "video/x-raw,width=64,height=36,framerate=30/1 ! "
+        "identity name=inc-a ! fakesink sync=true "
+        "videotestsrc is-live=true ! "
+        "video/x-raw,width=64,height=36,framerate=30/1 ! "
+        "identity name=inc-b ! fakesink sync=true", NULL);
+    gst_element_set_state (pipeline, GST_STATE_PLAYING);
+    g_usleep (2 * G_USEC_PER_SEC);
+    for (i = 0; i < 2; i++) {
+      g = gst_bin_get_by_name (GST_BIN (pipeline), i ? "inc-b" : "inc-a");
+      g_object_set (g, "drop-probability", 1.0f, NULL);
+      gst_object_unref (g);
+      if (i == 0)
+        g_usleep (4 * G_USEC_PER_SEC);
+    }
+    g_assert_cmpuint (wait_problem_files (dir, 1, 40), ==, 1);
+    g_assert_cmpuint (wait_problem_files (dir, 2, 15), ==, 1);
+    files = problem_files (dir);
+    path = g_build_filename (dir, g_ptr_array_index (files, 0), NULL);
+    g_assert_true (g_file_get_contents (path, &text, NULL, NULL));
+    g_assert_nonnull (strstr (text, "\"id\":\"stalled:pipeline0/inc-a\""));
+    g_assert_nonnull (strstr (text, "\"id\":\"stalled:pipeline0/inc-b\""));
+    g_free (text);
+    g_free (path);
+    g_ptr_array_unref (files);
+    gst_element_set_state (pipeline, GST_STATE_NULL);
+    gst_object_unref (pipeline);
+    gst_deinit ();
+    remove_dir (dir);
+    g_free (tracers);
+    g_free (option);
+    g_free (dir);
+    return;
+  }
+  run_in_subprocess ();
+}
+
+/* A tracer option string for record=problems in dir, with more options. */
+static gchar *
+problems_with (const gchar * dir, const gchar * more)
+{
+  gchar *option = g_strdelimit (g_strdup (dir), "\\", '/');
+  gchar *tracers = g_strdup_printf ("pipeline-monitor(port=0,"
+      "record=problems,record-last=5s,%s,recordings=\"%s\")", more, option);
+
+  g_free (option);
+  return tracers;
+}
+
+/* ignore=KIND:ELEMENT: the problem is not made at all, so not recorded
+ * either. */
+static void
+test_ignore_option (void)
+{
+  if (g_test_subprocess ()) {
+    gchar *dir = g_dir_make_tmp ("pm-flight-XXXXXX", NULL);
+    gchar *tracers = problems_with (dir, "ignore=stalled:fr-gate");
+    GstElement *pipeline;
+
+    g_free (start_tracer (tracers));
+    pipeline = gated_pipeline ();
+    gate (pipeline, FALSE);
+    g_assert_cmpuint (wait_problem_files (dir, 1, 15), ==, 0);
+    gst_element_set_state (pipeline, GST_STATE_NULL);
+    gst_object_unref (pipeline);
+    gst_deinit ();
+    remove_dir (dir);
+    g_free (tracers);
+    g_free (dir);
+    return;
+  }
+  run_in_subprocess ();
+}
+
+/* record-problems-max: no more files than that in a run, said once. */
+static void
+test_record_problems_max (void)
+{
+  if (g_test_subprocess ()) {
+    gchar *dir = g_dir_make_tmp ("pm-flight-XXXXXX", NULL);
+    gchar *tracers = problems_with (dir, "record-problems-max=1");
+    GstElement *pipeline;
+
+    g_free (start_tracer (tracers));
+    pipeline = gated_pipeline ();
+    gate (pipeline, FALSE);
+    g_assert_cmpuint (wait_problem_files (dir, 1, 30), ==, 1);
+    gate (pipeline, TRUE);
+    g_usleep (12 * G_USEC_PER_SEC);
+    gate (pipeline, FALSE);
+    g_assert_cmpuint (wait_problem_files (dir, 2, 15), ==, 1);
+    gst_element_set_state (pipeline, GST_STATE_NULL);
+    gst_object_unref (pipeline);
+    gst_deinit ();
+    remove_dir (dir);
+    g_free (tracers);
+    g_free (dir);
+    return;
+  }
+  g_test_trap_subprocess (NULL, 0, 0);
+  g_test_trap_assert_passed ();
+  g_test_trap_assert_stderr ("*problem recordings: limit reached (1,*");
+}
+
+/* record-problems-size: once the run's problem recordings reach it, no
+ * more, and it says so once. */
+static void
+test_record_problems_size (void)
+{
+  if (g_test_subprocess ()) {
+    gchar *dir = g_dir_make_tmp ("pm-flight-XXXXXX", NULL);
+    gchar *option = g_strdelimit (g_strdup (dir), "\\", '/');
+    gchar *tracers = g_strdup_printf ("pipeline-monitor(port=0,"
+        "record=problems,record-last=5s,record-problems-size=1K,"
+        "recordings=\"%s\")", option);
+    GstElement *pipeline;
+
+    g_free (start_tracer (tracers));
+    pipeline = gated_pipeline ();
+    gate (pipeline, FALSE);
+    g_assert_cmpuint (wait_problem_files (dir, 1, 30), ==, 1);
+    gate (pipeline, TRUE);
+    g_usleep (12 * G_USEC_PER_SEC);
+    gate (pipeline, FALSE);
+    g_assert_cmpuint (wait_problem_files (dir, 2, 15), ==, 1);
+    gst_element_set_state (pipeline, GST_STATE_NULL);
+    gst_object_unref (pipeline);
+    gst_deinit ();
+    remove_dir (dir);
+    g_free (tracers);
+    g_free (option);
+    g_free (dir);
+    return;
+  }
+  g_test_trap_subprocess (NULL, 0, 0);
+  g_test_trap_assert_passed ();
+  g_test_trap_assert_stderr ("*problem recordings: limit reached (1, 0 MB*");
+}
+
 /* An error just before the program ends: saved at its end, not lost. */
 static void
 test_record_problems_at_end (void)
@@ -654,6 +884,14 @@ main (int argc, char **argv)
   g_test_add_func ("/options/final-state", test_final_state);
   g_test_add_func ("/options/record", test_record);
   g_test_add_func ("/options/record-problems", test_record_problems);
+  g_test_add_func ("/options/record-problems-again",
+      test_record_problems_again);
+  g_test_add_func ("/options/record-problems-incident",
+      test_record_problems_incident);
+  g_test_add_func ("/options/ignore", test_ignore_option);
+  g_test_add_func ("/options/record-problems-max", test_record_problems_max);
+  g_test_add_func ("/options/record-problems-size",
+      test_record_problems_size);
   g_test_add_func ("/options/record-problems-at-end",
       test_record_problems_at_end);
   g_test_add_func ("/options/record-last-invalid", test_record_last_invalid);

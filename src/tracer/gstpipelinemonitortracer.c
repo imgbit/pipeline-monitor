@@ -1107,6 +1107,7 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
   record->pictures = FALSE;
   record->last_us = PM_RECORD_LAST_US;
   record->problems_max = PM_RECORD_PROBLEMS_MAX;
+  record->problems_size = PM_RECORD_PROBLEMS_SIZE;
   self->stalled_ms = PM_STALLED_AFTER_MS;
   self->frozen_ms = PM_FROZEN_AFTER_MS;
   self->black_ms = 0;
@@ -1190,6 +1191,8 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
         g_printerr ("pipeline-monitor: invalid record-problems-max, using "
             "%d\n", PM_RECORD_PROBLEMS_MAX);
     }
+    record->problems_size = get_size_option (s, "record-problems-size",
+        PM_RECORD_PROBLEMS_SIZE);
     /* Beyond this machine: address=0.0.0.0 (a token is then needed:
      * token=... or a random one; token=none for none). */
     access->address = g_strdup (gst_structure_get_string (s, "address"));

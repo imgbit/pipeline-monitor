@@ -751,14 +751,10 @@ main {
 .finding.error .finding-severity { color: var(--error); }
 .finding.warning .finding-severity { color: var(--warning); }
 .finding-place {
-  border: none;
-  background: none;
-  padding: 0;
-  min-width: 0;
-  text-align: left;
-  font: inherit;
   color: var(--fg);
   font-weight: 600;
+  cursor: pointer;
+  user-select: text;
 }
 .finding-place:hover { color: var(--accent); text-decoration: underline; }
 .finding-hint { color: var(--muted); margin-top: 2px; }
@@ -813,14 +809,24 @@ main {
 /* The header's buttons keep their size; the times line gives way. */
 .performance-counter, .recordings-counter, .problems-counter, .log-counter { flex: none; }
 
+/* One grid for the list, columns as wide as their content (the longest
+   name sets its column); the room left goes to the end. Rows use its
+   columns. */
+#recordings-rows {
+  display: grid;
+  grid-template-columns: auto auto auto auto auto auto auto 1fr;
+  column-gap: 28px;
+  align-content: start;
+}
+#recordings-rows > * { grid-column: 1 / -1; }
 .rec-row {
   display: grid;
-  grid-template-columns: 44px 76px minmax(150px, 1.4fr) minmax(130px, 1fr) 70px 70px minmax(120px, 1fr);
-  gap: 10px;
+  grid-template-columns: subgrid;
   align-items: baseline;
   padding: 3px 16px;
   border-bottom: 1px solid var(--border);
 }
+.rec-name { max-width: 48ch; }
 
 .rec-row.running .rec-kind { color: var(--error); }
 .rec-kind, .rec-title, .rec-name {
@@ -847,7 +853,8 @@ main {
    demo's title) first, then its time, then its
    kind, length, size and buttons. */
 @media (max-width: 600px) {
-  .rec-row { grid-template-columns: auto auto auto 1fr; row-gap: 2px;
+  #recordings-rows { display: block; }
+  .rec-row { grid-template-columns: auto auto auto 1fr; gap: 2px 10px;
     padding: 4px 12px; }
   .rec-row .rec-name, .rec-row .rec-title { grid-column: 1 / -1; grid-row: 1; }
   .rec-row .rec-time { grid-column: 1 / -1; grid-row: 2; }

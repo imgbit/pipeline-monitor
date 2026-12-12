@@ -72,6 +72,7 @@ export class FindingsView {
     // The problems shown (not muted), and all of them.
     this.list = [];
     this.all = [];
+    this.listenForPlaces(nodes.rows);
     // Muted in this browser: a problem's id, or a kind (everywhere).
     try {
       this.muted = new Set(JSON.parse(localStorage.getItem(MUTED_KEY)) ||
@@ -79,6 +80,41 @@ export class FindingsView {
     } catch {
       this.muted = new Set();
     }
+  }
+
+  // A problem's text selects its element when clicked, and stays text
+  // that can be selected and copied: a press and release in one place with
+  // nothing selected is a click. On the list, which is redrawn each second
+  // while its rows are replaced.
+  listenForPlaces(rows) {
+    const elementOf = (target) => {
+      const row = target.closest?.(".finding-place") && target.closest(".finding");
+      return row ? Number(row.dataset.element) : null;
+    };
+    rows.addEventListener("pointerdown", (e) => {
+      this.press = e.button === 0 ? { x: e.clientX, y: e.clientY,
+        element: elementOf(e.target) } : null;
+    });
+    rows.addEventListener("pointerup", (e) => {
+      const p = this.press;
+      this.press = null;
+      if (p?.element === null || p?.element === undefined ||
+          Math.hypot(e.clientX - p.x, e.clientY - p.y) > 4 ||
+          !document.getSelection().isCollapsed)
+        return;
+      this.handlers.select(p.element);
+    });
+    // Keyboard and script clicks.
+    rows.addEventListener("click", (e) => {
+      const element = elementOf(e.target);
+      if (e.detail === 0 && element !== null)
+        this.handlers.select(element);
+    });
+    rows.addEventListener("keydown", (e) => {
+      const element = elementOf(e.target);
+      if (e.key === "Enter" && element !== null)
+        this.handlers.select(element);
+    });
   }
 
   isMuted(f) {
@@ -129,7 +165,8 @@ export class FindingsView {
     counter.title = this.list.length ? plural(this.list.length, "problem") +
       " found in the running pipeline" : "No problems found";
     mutedList.replaceChildren();
-    if (this.muted.size) {
+    const live = this.handlers.live?.() ?? true;
+    if (this.muted.size && live) {
       add(mutedList, "span", "Muted:", "muted");
       for (const key of this.muted) {
         const kind = kindOf(key);
@@ -153,22 +190,13 @@ export class FindingsView {
     const fragment = document.createDocumentFragment();
     for (const f of this.list) {
       const row = add(fragment, "div", undefined, `finding ${f.severity}`);
+      row.dataset.element = f.element;
       add(row, "span", f.severity, "finding-severity");
       const body = add(row, "div", undefined, "finding-body");
       const text = add(body, "div", undefined, "finding-text");
-      const place = add(text, "button", keepUnits(f.text), "finding-place");
-      place.title = "Show it in the graph";
-      // On press: the list can be rebuilt between press and release.
-      place.addEventListener("pointerdown", (e) => {
-        if (e.button === 0) {
-          e.preventDefault();
-          this.handlers.select(f.element);
-        }
-      });
-      place.addEventListener("click", (e) => {
-        if (e.detail === 0)
-          this.handlers.select(f.element);
-      });
+      const place = add(text, "span", keepUnits(f.text), "finding-place");
+      place.title = "Click: show it in the graph";
+      place.tabIndex = 0;
       if (f.hint)
         add(body, "div", keepUnits(f.hint), "finding-hint");
       if (f.caps) {
@@ -183,6 +211,8 @@ export class FindingsView {
       const side = add(row, "span", undefined, "finding-side");
       add(side, "span", f.count ? `${f.count}× · ${ago(f.last, now)}` : "",
         "finding-count");
+      if (!live)
+        continue;
       const kind = kindOf(f.id);
       const mute = add(side, "button", "mute", "log-mute");
       mute.title = `Hide this problem (this browser only)`;
