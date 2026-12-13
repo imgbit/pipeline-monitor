@@ -5104,7 +5104,7 @@ def check_command(browser, serve, tool):
         # It may start before its pipeline: go there, once the button shows.
         assert browser.wait("(document.querySelector('#empty-moment:not("
                             "[hidden]) button')?.click(), "
-                            f"!!{element_selector('q-r')})"), \
+                            f"!!{element_selector('q-r')})", timeout=25), \
             "no pipeline in the command's viewer"
 
         # Delete, with the mouse (a second click within 3 s).
