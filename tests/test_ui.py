@@ -2549,11 +2549,32 @@ def check_recordings(browser, serve):
             browser.eval(f"{rows}[0].querySelector('.rec-delete').click()")
             time.sleep(0.5)
         assert browser.wait(f"{rows}.length === 0"), "recordings not deleted"
+        # A header above the rows, as the log's.
+        browser.click("#snapshot")
+        assert browser.wait("document.querySelector('#recordings-rows "
+                            ".rec-columns')?.textContent.includes('started')")
+        # Recording when the program goes: stopped, a recording like the
+        # others, its buttons greyed out. (Record waits for the snapshot.)
+        assert browser.wait(f"{rows}.length === 1 && !{rows}[0].classList"
+                            ".contains('running') && !document"
+                            ".getElementById('record').disabled")
+        browser.click("#record")
+        assert browser.wait(f"{count}?.textContent.startsWith('●')")
+        server.kill()
+        server.wait()
+        assert browser.wait(f"!{count}?.textContent.startsWith('●') && "
+                            f"{rows}.length === 2 && ![...{rows}].some(r => "
+                            f"r.classList.contains('running')) && "
+                            f"[...{rows}].every(r => r.querySelector("
+                            f"'.rec-open')?.disabled)", timeout=10), \
+            browser.eval("document.getElementById('recordings-rows')"
+                         ".innerText")
         assert not browser.errors, f"errors in the page: {browser.errors}"
         close_panel(browser, "recordings")
     finally:
-        server.terminate()
-        server.wait()
+        if server.poll() is None:
+            server.terminate()
+            server.wait()
 
 
 # The row of a file added from this computer.

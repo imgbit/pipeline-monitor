@@ -815,11 +815,11 @@ main {
 #recordings-rows {
   display: grid;
   grid-template-columns: auto auto auto auto auto auto auto 1fr;
-  column-gap: 28px;
+  column-gap: 40px;
   align-content: start;
 }
 #recordings-rows > * { grid-column: 1 / -1; }
-.rec-row {
+.rec-row, .rec-columns {
   display: grid;
   grid-template-columns: subgrid;
   align-items: baseline;
@@ -827,6 +827,15 @@ main {
   border-bottom: 1px solid var(--border);
 }
 .rec-name { max-width: 48ch; }
+/* Above the rows, as the log's. */
+.rec-columns {
+  color: var(--muted);
+  font-size: 11px;
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  z-index: 1;
+}
 
 .rec-row.running .rec-kind { color: var(--error); }
 .rec-kind, .rec-title, .rec-name {
@@ -854,6 +863,7 @@ main {
    kind, length, size and buttons. */
 @media (max-width: 600px) {
   #recordings-rows { display: block; }
+  .rec-columns { display: none; }
   .rec-row { grid-template-columns: auto auto auto 1fr; gap: 2px 10px;
     padding: 4px 12px; }
   .rec-row .rec-name, .rec-row .rec-title { grid-column: 1 / -1; grid-row: 1; }

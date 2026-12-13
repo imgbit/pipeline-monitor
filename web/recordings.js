@@ -225,6 +225,11 @@ export class RecordingsView {
 
   setConnected(connected) {
     this.connected = connected;
+    // The program is gone: what it was writing stops there (the file keeps
+    // what was written). The list comes from it again when it runs.
+    if (!connected)
+      for (const r of this.list)
+        r.running = false;
     this.render();
   }
 
@@ -350,6 +355,11 @@ export class RecordingsView {
           "command.", "rec-offline");
     if (!this.list.length && !this.files.length && !this.demos.length)
       add(fragment, "div", "No recordings yet.", "log-empty");
+    else {
+      const head = add(fragment, "div", undefined, "rec-columns");
+      for (const name of ["", "kind", "name", "started", "length", "size", ""])
+        add(head, "span", name);
+    }
     for (const f of this.files)
       this.fileRow(fragment, f);
     for (const d of this.demos)
