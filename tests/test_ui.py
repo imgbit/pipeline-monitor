@@ -4610,13 +4610,28 @@ def record_with_pins(browser, serve):
 
 # The published site: the page with no pipeline-monitor server behind it,
 # served as static files with the site's <meta> line and demo recordings.
+def record_briefly(serve):
+    """A program with record=on, stopped once its pipeline is built (a slow
+    machine takes longer) and 2 s more: a recording with its pipeline."""
+    server, url = start_server(serve, RESTART_PIPELINE, extra="record=on")
+    base = url.split("#")[0].split("?")[0]
+    for _ in range(60):
+        try:
+            with urllib.request.urlopen(base + "api/graph", timeout=2) as r:
+                if json.load(r)["pipelines"]:
+                    break
+        except OSError:
+            pass
+        time.sleep(0.5)
+    time.sleep(2)
+    server.terminate()
+    server.wait()
+
+
 def check_site(browser, serve):
     # The site's visit counter is not loaded here: no visits from tests.
     browser.call("Network.setBlockedURLs", urls=["*gc.zgo.at*"])
-    server, _ = start_server(serve, RESTART_PIPELINE, extra="record=on")
-    time.sleep(3)
-    server.terminate()
-    server.wait()
+    record_briefly(serve)
     recorded = max((os.path.join(RECORDINGS, n) for n in os.listdir(RECORDINGS)
                     if n.endswith(".jsonl")), key=os.path.getmtime)
     pinned = record_with_pins(browser, serve)
@@ -5051,10 +5066,7 @@ def check_site(browser, serve):
 
 # The pipeline-monitor command: recordings without a program.
 def check_command(browser, serve, tool):
-    server, _ = start_server(serve, RESTART_PIPELINE, extra="record=on")
-    time.sleep(3)
-    server.terminate()
-    server.wait()
+    record_briefly(serve)
     # This recording, by name: other tests may record into the same folder
     # meanwhile. (On Windows the program is serve.exe: "serve_exe".)
     own = max((f for f in os.listdir(RECORDINGS)

@@ -6,7 +6,7 @@
 
 import { parseCaps } from "./caps.js";
 import { setCounter } from "./dock.js";
-import { selectingIn } from "./tooltip.js";
+import { selectingIn, tip } from "./tooltip.js";
 import { keepUnits } from "./units.js";
 
 function add(parent, tag, content, cls) {
@@ -195,7 +195,7 @@ export class FindingsView {
       const body = add(row, "div", undefined, "finding-body");
       const text = add(body, "div", undefined, "finding-text");
       const place = add(text, "span", keepUnits(f.text), "finding-place");
-      place.title = "Click: show it in the graph";
+      tip(place, "Click: show it in the graph");
       place.tabIndex = 0;
       if (f.hint)
         add(body, "div", keepUnits(f.hint), "finding-hint");
