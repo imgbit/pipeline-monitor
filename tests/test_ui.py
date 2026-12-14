@@ -1132,6 +1132,24 @@ def check_charts_live(browser):
     assert browser.wait(f"{CHART}.zero === ''")
     assert browser.eval("document.getElementById('chart-time')"
                         ".textContent") == "axis: time of day"
+    # A value that gets nothing (not measured): "no data" after a few
+    # seconds, with why.
+    browser.eval("(d => { d.id = 'none-value'; d.dataset.chart = "
+                 "'latency|pipeline0/queue0|0|avg'; d.textContent = 'x'; "
+                 "document.body.append(d); })(document.createElement('span'))")
+    chart_value(browser, "#none-value")
+    item = ("[...document.querySelectorAll('#chart-legend .chart-series')]"
+            ".find(s => s.textContent.startsWith('queue0 latency avg'))")
+    assert browser.eval(f"!{item}.classList.contains('no-data')"), \
+        "no data before it had time to come"
+    assert browser.wait(f"{item}?.classList.contains('no-data')",
+                        timeout=10), "a value with nothing not marked"
+    assert browser.eval(f"{item}.querySelector('.chart-no-data').dataset"
+                        ".tip") == "Only while it is measured"
+    assert browser.eval(f"!{LEGEND}[0].includes('no data')"), \
+        "a value with data marked as without"
+    browser.eval(f"{item}.querySelector('.chart-series-remove').click()")
+    browser.eval("document.getElementById('none-value').remove()")
     # A new chart is named at once.
     browser.click("#chart-add")
     assert browser.wait("document.activeElement?.classList.contains("
@@ -4627,6 +4645,8 @@ def check_charts_recording(browser, good):
     browser.eval("document.activeElement.blur()")
     chart_value(browser, "#media-value", "all of them")
     assert browser.wait(f"{LEGEND}.length === 2"), browser.eval(LEGEND)
+    assert browser.eval("document.querySelectorAll('#chart-legend "
+                        ".no-data').length") == 0
     csv = chart_download(browser, "#chart-csv")["text"].strip().split("\n")
     assert csv[0].endswith('"in:src ch 1 peak (dBFS)","in:src brightness '
                            'avg (%)"'), csv[0]
@@ -4636,6 +4656,15 @@ def check_charts_recording(browser, good):
     assert peaks[:3] == [-10.0, -11.0, -12.0] and len(peaks) == 21, peaks
     assert bright[:3] == [0.0, 5.0, 10.0] and len(bright) == 21, bright
     browser.eval("document.getElementById('media-value').remove()")
+    # A value the recording does not have: no data, at once.
+    browser.eval("(d => { d.id = 'none-value'; d.dataset.chart = "
+                 "'queue|p/missing|0|time'; d.textContent = 'x'; "
+                 "document.body.append(d); })(document.createElement('span'))")
+    chart_value(browser, "#none-value")
+    assert browser.wait("(n => n?.dataset.tip === 'Not in this recording')("
+                        "document.querySelector('#chart-legend .no-data "
+                        ".chart-no-data'))"), browser.eval(LEGEND)
+    browser.eval("document.getElementById('none-value').remove()")
     browser.click("#viewing-close")
     browser.eval("localStorage.removeItem('pipeline-monitor.charts')")
     close_panel(browser, "charts")

@@ -13,6 +13,16 @@ const STORE_KEY = "pipeline-monitor.charts";
 const KEEP_US = 24 * 3600e6;
 export const WINDOWS = [["1 min", 60e6], ["5 min", 300e6], ["30 min", 1800e6],
   ["All", null]];
+const NO_DATA_AFTER = 5000;
+// Why a value may have none, by kind (live).
+const WHY_NONE = {
+  pad: "Only while its pad is pinned",
+  audio: "Only while its pad is pinned",
+  video: "Only while its pad is pinned",
+  latency: "Only while it is measured",
+  prop: "Only while its element is pinned",
+  thread: "No such thread now",
+};
 const COLOURS = ["#3a7bd5", "#e07b39", "#2e9d5b", "#c0392b", "#8e5cc4",
   "#b08d1a", "#1f9fae", "#d4508b"];
 
@@ -296,6 +306,8 @@ export class ChartsView {
     this.prev = new Map();
     this.paused = null;
     this.live = true;
+    this.since = Date.now();
+    this.started = new Map();
     this.lastTime = null;
     this.hover = null;
     const saved = this.load();
@@ -380,6 +392,8 @@ export class ChartsView {
     const tab = this.tabs[this.active];
     if (!tab.series.includes(key))
       tab.series.push(key);
+    this.started.set(key, Date.now());
+    this.startWaiting(false);
     this.changed();
     this.handlers.open?.();
   }
@@ -401,8 +415,11 @@ export class ChartsView {
 
   // The active chart's values start again from now (live).
   clear() {
-    for (const key of this.tabs[this.active].series)
+    for (const key of this.tabs[this.active].series) {
       this.forget(key);
+      this.started.set(key, Date.now());
+    }
+    this.startWaiting(false);
     this.render();
   }
 
@@ -445,7 +462,18 @@ export class ChartsView {
   // Whether the program is there: without it the chart stands still.
   setLive(live) {
     this.live = live;
+    if (live)
+      this.startWaiting();
     this.render();
+  }
+
+  // From now, values have a few seconds to come before "no data".
+  // all: every value (a program connected), or only those just added.
+  startWaiting(all = true) {
+    if (all)
+      this.since = Date.now();
+    clearTimeout(this.waiting);
+    this.waiting = setTimeout(() => this.render(), NO_DATA_AFTER + 100);
   }
 
   // A live message: points for the charted series it holds.
@@ -485,6 +513,7 @@ export class ChartsView {
     this.points.clear();
     this.prev.clear();
     this.lastTime = null;
+    this.startWaiting();
     this.render();
   }
 
@@ -791,18 +820,41 @@ export class ChartsView {
   }
 
   // Built again only when the series change, so its buttons take clicks.
+  // A value with nothing to chart: in a recording, none in it; live, none
+  // since the program connected (a few seconds given: some take two
+  // readings).
+  noData(s) {
+    if (s.points.length)
+      return false;
+    return Boolean(this.handlers.viewing?.()) ||
+      Date.now() - Math.max(this.since, this.started.get(s.key) ?? 0) >
+        NO_DATA_AFTER;
+  }
+
   legend(all) {
     const box = this.nodes.legend;
-    const keys = all.map((s) => s.key).join("\n");
+    const empty = all.map((s) => this.noData(s));
+    const keys = all.map((s, i) => `${s.key}${empty[i] ? " -" : ""}`)
+      .join("\n");
     if (box.dataset.keys === keys && box.childElementCount === all.length)
       return;
     box.dataset.keys = keys;
     box.replaceChildren();
-    for (const s of all) {
+    const viewing = Boolean(this.handlers.viewing?.());
+    all.forEach((s, i) => {
       const item = document.createElement("span");
       item.className = "chart-series";
       item.style.setProperty("--series", s.colour);
       item.textContent = (s.info.unit ? `${s.info.label} (${s.info.unit})` : s.info.label);
+      if (empty[i]) {
+        item.classList.add("no-data");
+        const note = document.createElement("span");
+        note.className = "chart-no-data";
+        note.textContent = " no data";
+        tip(note, viewing ? "Not in this recording" : WHY_NONE[parse(s.key)
+          .kind] ?? "Not in this program");
+        item.append(note);
+      }
       const x = document.createElement("button");
       x.className = "chart-series-remove";
       x.textContent = "×";
@@ -810,7 +862,7 @@ export class ChartsView {
       x.addEventListener("click", () => this.remove(s.key));
       item.append(x);
       box.append(item);
-    }
+    });
   }
 
   fileName(ext) {

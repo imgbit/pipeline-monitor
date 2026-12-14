@@ -1225,3 +1225,6 @@ dl.sdp dl.fields dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere;
 .chart-menu button { border: none; background: none; text-align: left; font-size: 12px; padding: 3px 8px; }
 .chart-menu button:hover { background: var(--hover, rgba(127, 127, 127, 0.15)); }
 .chart-tab-input { font: inherit; font-size: 12px; padding: 1px 6px; }
+.chart-series.no-data { color: var(--muted); }
+.chart-series.no-data::before { opacity: 0.4; }
+.chart-no-data { font-style: italic; }
