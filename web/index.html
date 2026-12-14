@@ -140,16 +140,20 @@
     <button id="chart-add" title="A new chart">+</button>
     <span class="spacer"></span>
     <span id="chart-windows" class="chart-windows"></span>
+    <span id="chart-time" class="chart-windows"><button data-mode="clock"
+      aria-pressed="true">clock</button><button data-mode="zero"
+      aria-pressed="false">from 0</button></span>
     <button id="chart-pause" aria-pressed="false">pause</button>
+    <button id="chart-clear">clear</button>
     <button id="chart-png" title="Save this chart as a picture">PNG</button>
     <button id="chart-csv" title="Save its values as a table">CSV</button>
     <button id="charts-close" class="close" title="Close">×</button>
   </div>
   <div class="chart-body">
     <div id="chart-legend" class="chart-legend"></div>
-    <p id="chart-empty" class="log-empty">Hover a value (a queue's fill, an
-      SRT round trip, a pinned pad's rate, the CPU…) and click its chart
-      button to add it here.</p>
+    <p id="chart-empty" class="log-empty">Hover a value and click
+      <span id="chart-icon" class="chart-icon"></span> next to it to add it
+      here.</p>
     <canvas id="chart-canvas" class="chart-canvas"></canvas>
   </div>
 </section>

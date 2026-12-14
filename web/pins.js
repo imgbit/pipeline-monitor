@@ -114,6 +114,18 @@ function spans(values, unit) {
 
 // Cards for pinned pads. Subclasses (ElementPins) change what a card is
 // bound to and what it shows; placing, dragging and folding are shared.
+// A pad card's audio channels and picture brightness, chartable.
+function chartMedia(pin) {
+  const keys = (kind, i, fields) => fields.map((f) => chartKey(kind,
+    pin.path, i, f)).join("\n");
+  pin.audio?.channels.forEach((ch, i) => {
+    ch.dd.dataset.chart = keys("audio", i, ["peak", "rms"]);
+  });
+  if (pin.picture)
+    pin.picture.cells.brightness.dataset.chart = keys("video", 0,
+      ["brightness_avg", "brightness_max"]);
+}
+
 export class Pins {
   // handlers: send(command), portPoint(target) -> {x, y} or null,
   // highlight(target or null), reveal(target), changed(). A target is
@@ -288,8 +300,10 @@ export class Pins {
     let resized = false;
     for (const entry of message.video) {
       const pin = [...this.pins.values()].find((p) => p.id === entry.pad);
-      if (pin?.picture)
+      if (pin?.picture) {
         resized = pin.picture.apply(entry) || resized;
+        chartMedia(pin);
+      }
     }
     if (resized)
       this.place();
@@ -300,8 +314,10 @@ export class Pins {
     let resized = false;
     for (const entry of message.audio) {
       const pin = [...this.pins.values()].find((p) => p.id === entry.pad);
-      if (pin?.audio)
+      if (pin?.audio) {
         resized = pin.audio.apply(entry, pin.folded) || resized;
+        chartMedia(pin);
+      }
     }
     if (resized)
       this.place();
@@ -370,6 +386,7 @@ export class Pins {
       const audio = pin.stats && find(media.audio, "audio", pin);
       if (pin.audio && audio) {
         pin.audio.apply(audio, pin.folded);
+        chartMedia(pin);
         // A moment of a recording: it does not go stale.
         clearTimeout(pin.audio.stale);
       } else if (pin.audio && pin.rawAudio && pin.stats && !media.kept?.audio) {
@@ -380,6 +397,7 @@ export class Pins {
       const video = pin.stats && find(media.video, "video", pin);
       if (pin.picture && video) {
         pin.picture.apply(video);
+        chartMedia(pin);
         clearTimeout(pin.picture.stale);
       } else if (pin.picture && pin.rawVideo && pin.stats) {
         pin.picture.showReason(media.kept?.video
@@ -613,9 +631,13 @@ export class Pins {
       l ? rawNs(l.age) : "");
     set("delay", l ? late(l.delay, unit) : "—", l ? rawNs(l.delay) : "");
     // Chartable: these values over time.
-    for (const [key, field] of [["rate", "buffers_per_s"],
-      ["bytes", "bytes_per_s"], ["gaps", "gap_avg"], ["delay", "delay"]])
-      c[key].dataset.chart = chartKey("pad", pin.path, 0, field);
+    for (const [key, fields] of [["rate", ["buffers_per_s"]],
+      ["bytes", ["bytes_per_s"]], ["gaps", ["gap_min", "gap_avg", "gap_max"]],
+      ["delay", ["delay"]], ["pts", ["pts"]], ["dts", ["dts"]],
+      ["duration", ["duration"]], ["running", ["running_time"]],
+      ["size", ["size"]], ["totals", ["buffers", "bytes"]]])
+      c[key].dataset.chart = fields.map((f) => chartKey("pad", pin.path, 0,
+        f)).join("\n");
     set("pts", l ? formatStamp(l.pts, unit) : "—", l ? rawNs(l.pts) : "");
     set("dts", l ? formatStamp(l.dts, unit) : "—", l ? rawNs(l.dts) : "");
     set("duration", l ? formatSpan(l.duration, unit) : "—",

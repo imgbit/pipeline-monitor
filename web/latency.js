@@ -65,7 +65,8 @@ export function latencyRows(entry, unit, pads, reported, pending) {
     rows.push(["measured", `${formatSpan(m.avg, unit)} avg`,
       chartKey("latency", entry.path, 0, "avg")],
     ["min / max", `${formatSpan(m.min, unit)} / ${formatSpan(m.max, unit)}`,
-      chartKey("latency", entry.path, 0, "max")]);
+      ["min", "max"].map((f) => chartKey("latency", entry.path, 0, f))
+        .join("\n")]);
   // A sink has no output to report a latency for.
   if (!outputs)
     return rows;

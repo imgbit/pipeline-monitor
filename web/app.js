@@ -22,7 +22,8 @@ import { cannotMeasure, latencyRows } from "./latency.js";
 import { Measuring } from "./measure.js";
 import { FindingsView } from "./findings.js";
 import { RecordingsView } from "./recordings.js";
-import { ChartsView, chartButtons } from "./charts.js";
+import { CHART_ICON, ChartsView, chartButtons, chartKey }
+  from "./charts.js";
 import { Dock } from "./dock.js";
 import { dotToRecording, factories, looksLikeDot } from "./dot.js";
 
@@ -338,6 +339,8 @@ const charts = new ChartsView({
   add: $("chart-add"),
   windows: $("chart-windows"),
   pause: $("chart-pause"),
+  clear: $("chart-clear"),
+  timeMode: $("chart-time"),
   png: $("chart-png"),
   csv: $("chart-csv"),
   legend: $("chart-legend"),
@@ -352,6 +355,7 @@ const charts = new ChartsView({
   name: () => (state.viewing?.header?.hello ?? state.hello)?.program,
 });
 chartButtons(charts);
+$("chart-icon").innerHTML = CHART_ICON;
 // Opening the recordings: the problem ones saved meanwhile are seen.
 dock.onOpen = (name) => {
   if (name === "recordings")
@@ -785,6 +789,8 @@ function showTimes(pipeline) {
     const { text, title } = pipelineTimes(times, pins.unit);
     node.textContent = text;
     tip(node, title);
+    node.dataset.chart = ["latency", "position"].map((f) =>
+      chartKey("pipeline", times.path, 0, f)).join("\n");
   }
 }
 
@@ -2027,6 +2033,7 @@ function handleMessage(message) {
     recordings.applyError(message);
   } else if (message.type === "bye") {
     ended = true;
+    charts.setLive(false);
     // A program usually destroys its pipeline before it exits: show the
     // last state in which there was one.
     if (!state.graph.pipelines.length && lastAlive.graph) {
@@ -2051,6 +2058,7 @@ function connect(delay = 1000) {
     $("lost").hidden = true;
     ended = false;
     state.connected = true;
+    charts.setLive(true);
     delay = 1000;
     log.reset();
     pins.connected();
@@ -2068,6 +2076,7 @@ function connect(delay = 1000) {
     // Its last state stays on screen; what the page measures and pins is
     // applied again when a program connects.
     state.connected = false;
+    charts.setLive(false);
     measure.disconnected();
     recordings.setConnected(false);
     showMeasureAll();

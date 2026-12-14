@@ -217,9 +217,11 @@ export function queueRows(queue, unit, padName) {
     const prefix = level.pad ? `${padName(level.pad)} ` : "";
     for (const [key] of LIMITS) {
       const max = queue.limits[key];
+      // With a limit: the level, or how full it is.
       rows.push([`${prefix}${key}`, `${amount(key, level[key], unit)} / ` +
         (max ? amount(key, max, unit) : "no limit"), undefined,
-      chartKey("queue", queue.path, i, key)]);
+      [key, ...max ? [`${key}_pct`] : []].map((f) =>
+        chartKey("queue", queue.path, i, f)).join("\n")]);
     }
   });
   rows.push(["overruns", String(queue.overruns)]);
@@ -249,7 +251,8 @@ export function sinkRows(sink, unit) {
   else {
     // The worst one: the least early (min), or the latest (max).
     rows.push(["arrives", `avg ${when(m.avg)} · ${m.min >= 0 ? "min" : "max"} ` +
-      `${when(m.min)}`, arrives, chartKey("sink", sink.path, 0, "avg")]);
+      `${when(m.min)}`, arrives, ["avg", "min"].map((f) =>
+      chartKey("sink", sink.path, 0, f)).join("\n")]);
     rows.push(["late", `${m.late} of ${m.buffers}`, "In the last second.",
       chartKey("sink", sink.path, 0, "late")]);
   }

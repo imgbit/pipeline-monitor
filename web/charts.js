@@ -21,9 +21,12 @@ const COLOURS = ["#3a7bd5", "#e07b39", "#2e9d5b", "#c0392b", "#8e5cc4",
 const FIELDS = {
   queue: { type: "levels", fields: {
     buffers: ["buffers", "buffers"], bytes: ["bytes", "bytes"],
-    time: ["time", "ms"] } },
+    time: ["time", "ms"], buffers_pct: ["buffers, of its limit", "%"],
+    bytes_pct: ["bytes, of its limit", "%"],
+    time_pct: ["time, of its limit", "%"] } },
   sink: { type: "levels", fields: {
-    avg: ["arrives early (−: late)", "ms"], late: ["late", "%"],
+    avg: ["arrives early (−: late)", "ms"],
+    min: ["arrives, the latest (−: late)", "ms"], late: ["late", "%"],
     rendered: ["rendered", "/s", true], dropped: ["dropped", "/s", true] } },
   qos: { type: "levels", fields: { dropped: ["QoS dropped", "/s", true] } },
   srt: { type: "levels", fields: {
@@ -37,9 +40,21 @@ const FIELDS = {
     jitter: ["jitter", "ms"] } },
   pad: { type: "pads", fields: {
     buffers_per_s: ["buffers/s", "/s"], bytes_per_s: ["bytes/s", "bytes/s"],
-    gap_avg: ["gap", "ms"], delay: ["delay (late)", "ms"] } },
-  latency: { type: "latency", fields: { avg: ["latency avg", "ms"],
-    max: ["latency max", "ms"] } },
+    gap_min: ["gap min", "ms"], gap_avg: ["gap avg", "ms"],
+    gap_max: ["gap max", "ms"], delay: ["delay (late)", "ms"],
+    pts: ["PTS", "s"], dts: ["DTS", "s"], running_time: ["running time", "s"],
+    duration: ["duration", "ms"], size: ["buffer size", "bytes"],
+    buffers: ["buffers in total", "buffers"],
+    bytes: ["bytes in total", "bytes"] } },
+  audio: { type: "audio", fields: { peak: ["peak", "dBFS"],
+    rms: ["RMS", "dBFS"] } },
+  video: { type: "video", fields: {
+    brightness_avg: ["brightness avg", "%"],
+    brightness_max: ["brightness max", "%"] } },
+  pipeline: { type: "levels", fields: { latency: ["latency", "ms"],
+    position: ["position", "s"] } },
+  latency: { type: "latency", fields: { min: ["latency min", "ms"],
+    avg: ["latency avg", "ms"], max: ["latency max", "ms"] } },
   process: { type: "performance", fields: {
     cpu: ["CPU", "% of a core"], memory: ["memory", "bytes"] } },
   thread: { type: "performance", fields: { cpu: ["CPU", "% of a core"] } },
@@ -65,8 +80,10 @@ export function seriesInfo(key) {
   const f = FIELDS[k.kind]?.fields[k.field];
   if (!f)
     return null;
-  const where = k.kind === "process" ? "program"
+  let where = k.kind === "process" ? "program"
     : k.kind === "thread" ? `thread ${k.path}` : k.path.split("/").pop();
+  if (k.kind === "audio")
+    where += ` ch ${k.index + 1}`;
   return { label: `${where} ${f[0]}`, unit: f[1], lane: f[1],
     count: Boolean(f[2]), type: FIELDS[k.kind].type };
 }
@@ -82,14 +99,19 @@ function read(key, m) {
     const level = q?.levels?.[k.index];
     if (!level)
       return null;
+    if (k.field.endsWith("_pct")) {
+      const what = k.field.slice(0, -4);
+      const max = q.limits?.[what];
+      return max && level[what] !== null ? 100 * level[what] / max : null;
+    }
     return k.field === "time" ? ms(level.time) : level[k.field] ?? null;
   }
   case "sink": {
     const s = m.sinks?.find((e) => e.path === k.path);
     if (!s)
       return null;
-    if (k.field === "avg")
-      return s.margin ? ms(s.margin.avg) : null;
+    if (k.field === "avg" || k.field === "min")
+      return s.margin ? ms(s.margin[k.field]) : null;
     if (k.field === "late")
       return s.margin?.buffers ? 100 * s.margin.late / s.margin.buffers : null;
     return s[k.field] ?? null;
@@ -110,11 +132,35 @@ function read(key, m) {
     const p = m.pads?.find((e) => e.pad_path === k.path);
     if (!p || p.gone)
       return null;
-    if (k.field === "delay")
-      return p.last ? ms(p.last.delay) : null;
-    if (k.field === "gap_avg")
-      return ms(p.window?.gap_avg);
+    if (["pts", "dts", "running_time"].includes(k.field))
+      return p.last?.[k.field] == null ? null : p.last[k.field] / 1e9;
+    if (["delay", "duration"].includes(k.field))
+      return p.last ? ms(p.last[k.field]) : null;
+    if (k.field === "size")
+      return p.last?.size ?? null;
+    if (k.field === "buffers" || k.field === "bytes")
+      return p[k.field] ?? null;
+    if (k.field.startsWith("gap_"))
+      return ms(p.window?.[k.field]);
     return p.window?.[k.field] ?? null;
+  }
+  case "audio": {
+    // Live one window per message; a recording keeps the loudest of each
+    // second.
+    const l = m.audio?.find((e) => e.pad_path === k.path)?.levels?.[k.index];
+    const values = (l?.[k.field] ?? []).filter((v) => v !== null);
+    return values.length ? Math.max(...values) : null;
+  }
+  case "video": {
+    const p = m.video?.find((e) => e.pad_path === k.path)?.picture;
+    return typeof p?.[k.field] === "number" ? 100 * p[k.field] : null;
+  }
+  case "pipeline": {
+    const p = m.pipelines?.find((e) => e.path === k.path);
+    if (!p)
+      return null;
+    return k.field === "latency" ? ms(p.latency?.min)
+      : p.position == null ? null : p.position / 1e9;
   }
   case "latency": {
     const e = [...m.elements || [], ...m.paths || []].find((x) =>
@@ -212,6 +258,9 @@ const TIME_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600,
 function timeTicks(from, to, width, offset) {
   const want = (to - from) / Math.max(width / 100, 1);
   const step = TIME_STEPS.find((s) => s >= want) ?? TIME_STEPS.at(-1);
+  // From 0: no ticks before it.
+  if (offset !== null && offset > from)
+    from = offset;
   // Ticks fall on whole steps of the shown time: the time of day, or the
   // time since offset.
   const base = offset !== null ? -offset
@@ -245,16 +294,27 @@ export class ChartsView {
     this.points = new Map();
     this.prev = new Map();
     this.paused = null;
+    this.live = true;
+    this.lastTime = null;
     this.hover = null;
     const saved = this.load();
     this.tabs = saved.tabs;
     this.active = Math.min(saved.active, this.tabs.length - 1);
     this.window = saved.window;
+    this.relative = saved.relative;
     nodes.add.addEventListener("click", () => {
       this.tabs.push({ name: `chart ${this.tabs.length + 1}`, series: [] });
       this.active = this.tabs.length - 1;
+      // Named straight away.
+      this.renaming = this.active;
       this.changed();
     });
+    nodes.clear.addEventListener("click", () => this.clear());
+    for (const b of nodes.timeMode.children)
+      b.addEventListener("click", () => {
+        this.relative = b.dataset.mode === "zero";
+        this.changed();
+      });
     nodes.pause.addEventListener("click", () => {
       this.paused = this.paused ? null : Date.now() * 1000;
       this.render();
@@ -284,22 +344,27 @@ export class ChartsView {
       const s = JSON.parse(localStorage.getItem(STORE_KEY));
       if (s?.tabs?.length)
         return { tabs: s.tabs, active: s.active ?? 0,
-          window: s.window === undefined ? 300e6 : s.window };
+          window: s.window === undefined ? 300e6 : s.window,
+          relative: Boolean(s.relative) };
     } catch {
       // Storage may be unavailable.
     }
     return { tabs: [{ name: "chart 1", series: [] }], active: 0,
-      window: 300e6 };
+      window: 300e6, relative: false };
   }
 
   changed() {
+    this.save();
+    this.render();
+  }
+
+  save() {
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify({ tabs: this.tabs,
-        active: this.active, window: this.window }));
+        active: this.active, window: this.window, relative: this.relative }));
     } catch {
       // Charting still works for this session.
     }
-    this.render();
   }
 
   charted() {
@@ -317,16 +382,75 @@ export class ChartsView {
     this.handlers.open?.();
   }
 
+  // Its data goes too, unless another chart shows it: added again, it
+  // starts empty.
   remove(key) {
     const tab = this.tabs[this.active];
     tab.series = tab.series.filter((k) => k !== key);
+    if (!this.charted().has(key))
+      this.forget(key);
     this.changed();
+  }
+
+  forget(key) {
+    this.points.delete(key);
+    this.prev.delete(key);
+  }
+
+  // The active chart's values start again from now (live).
+  clear() {
+    for (const key of this.tabs[this.active].series)
+      this.forget(key);
+    this.render();
+  }
+
+  // The tab's name edited in place: Enter or leaving keeps it, Escape not.
+  rename(i) {
+    const tab = this.nodes.tabs.children[i];
+    if (!tab)
+      return;
+    const input = document.createElement("input");
+    input.className = "chart-tab-input";
+    input.value = this.tabs[i].name;
+    input.size = Math.max(8, input.value.length);
+    tab.replaceWith(input);
+    input.focus();
+    input.select();
+    let finished = false;
+    const done = (keep) => {
+      if (finished)
+        return;
+      finished = true;
+      const text = input.value.trim();
+      if (keep && text)
+        this.tabs[i].name = text;
+      // The tab back in its place, not all of them drawn again: a click on
+      // another tab that ended the naming still lands.
+      tab.querySelector(".chart-tab-name").textContent = this.tabs[i].name;
+      input.replaceWith(tab);
+      this.save();
+    };
+    input.addEventListener("blur", () => done(true));
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === "Escape") {
+        e.preventDefault();
+        done(e.key === "Enter");
+      }
+    });
+  }
+
+
+  // Whether the program is there: without it the chart stands still.
+  setLive(live) {
+    this.live = live;
+    this.render();
   }
 
   // A live message: points for the charted series it holds.
   feed(m) {
     if (this.handlers.viewing?.())
       return;
+    this.lastTime = Math.max(this.lastTime ?? 0, m.time);
     for (const key of this.charted()) {
       const info = seriesInfo(key);
       if (info.type !== m.type)
@@ -358,6 +482,7 @@ export class ChartsView {
   reset() {
     this.points.clear();
     this.prev.clear();
+    this.lastTime = null;
     this.render();
   }
 
@@ -401,20 +526,18 @@ export class ChartsView {
     this.tabs.forEach((t, i) => {
       const b = document.createElement("button");
       b.className = "chart-tab";
-      b.textContent = t.name;
+      const name = document.createElement("span");
+      name.className = "chart-tab-name";
+      name.textContent = t.name;
+      b.append(name);
       b.setAttribute("aria-pressed", String(i === this.active));
-      b.title = "Double click to rename";
       b.addEventListener("click", () => {
+        if (this.active === i)
+          return;
         this.active = i;
         this.changed();
       });
-      b.addEventListener("dblclick", () => {
-        const name = prompt("Chart name", t.name);
-        if (name) {
-          t.name = name;
-          this.changed();
-        }
-      });
+      b.addEventListener("dblclick", () => this.rename(i));
       if (this.tabs.length > 1) {
         const x = document.createElement("span");
         x.className = "chart-tab-close";
@@ -430,6 +553,11 @@ export class ChartsView {
       }
       tabs.append(b);
     });
+    if (this.renaming !== undefined) {
+      const i = this.renaming;
+      this.renaming = undefined;
+      this.rename(i);
+    }
     const viewing = Boolean(this.handlers.viewing?.());
     windows.replaceChildren();
     for (const [label, span] of WINDOWS) {
@@ -444,6 +572,10 @@ export class ChartsView {
     }
     windows.hidden = viewing;
     pause.hidden = viewing;
+    this.nodes.clear.hidden = viewing;
+    for (const b of this.nodes.timeMode.children)
+      b.setAttribute("aria-pressed", String((b.dataset.mode === "zero") ===
+        this.relative));
     pause.setAttribute("aria-pressed", String(Boolean(this.paused)));
     pause.textContent = this.paused ? "resume" : "pause";
     const none = !this.tabs[this.active].series.length;
@@ -460,7 +592,9 @@ export class ChartsView {
     const v = this.handlers.viewing?.();
     if (v)
       return [v.start, v.end];
-    const to = this.paused ?? Date.now() * 1000;
+    // After the program ended, time stands still at its last values.
+    const to = this.paused ?? (this.live ? Date.now() * 1000
+      : this.lastTime ?? Date.now() * 1000);
     if (this.window !== null)
       return [to - this.window, to];
     const first = Math.min(...all.map((s) => s.points[0]?.[0] ?? to));
@@ -502,13 +636,16 @@ export class ChartsView {
     ctx.clearRect(0, 0, w, h);
     ctx.font = "11px system-ui, sans-serif";
     const x = (t) => left + (right - left) * (t - from) / Math.max(to - from, 1);
-    // Time axis: from the recording's start, or the time of day live.
+    // Time axis: the time of day, or from 0 (the recording's start, or
+    // the chart's first point).
     const v = this.handlers.viewing?.();
+    const zero = !this.relative ? null : v ? v.start
+      : Math.min(to, ...all.map((s) => s.points[0]?.[0] ?? to));
+    this.zero = zero;
     ctx.fillStyle = muted;
     ctx.strokeStyle = grid;
     ctx.textAlign = "center";
-    for (const [t, label] of timeTicks(from, to, right - left,
-      v ? v.start : null)) {
+    for (const [t, label] of timeTicks(from, to, right - left, zero)) {
       const px = Math.round(x(t)) + 0.5;
       ctx.globalAlpha = 0.5;
       ctx.beginPath();
@@ -516,8 +653,10 @@ export class ChartsView {
       ctx.lineTo(px, bottom);
       ctx.stroke();
       ctx.globalAlpha = 1;
-      if (px > left + 20 && px < right - 20)
-        ctx.fillText(label, px, h - 4);
+      // At the edges: the label kept inside.
+      ctx.textAlign = px < left + 20 ? "left" : px > right - 20 ? "right"
+        : "center";
+      ctx.fillText(label, px, h - 4);
     }
     // One lane per unit.
     const units = [...new Set(all.map((s) => s.info.lane))];
@@ -623,7 +762,8 @@ export class ChartsView {
     if (hoverT !== null) {
       mark(hoverT, muted);
       ctx.textAlign = "left";
-      const lines = [[v ? clock(hoverT - from) : timeOfDay(hoverT, true),
+      const lines = [[zero !== null ? `${hoverT < zero ? "−" : ""}${clock(Math.abs(hoverT -
+        zero))}` : timeOfDay(hoverT, true),
         fg], ...readout.map(([s, value]) =>
         [`${s.info.label}: ${scaled(s.info.unit, value)}`, s.colour])];
       const boxW = 16 + Math.max(...lines.map(([t]) =>
@@ -643,7 +783,7 @@ export class ChartsView {
     // What was drawn, for the tests (the page's own canvas only).
     if (ctx.canvas === this.nodes.canvas)
       Object.assign(ctx.canvas.dataset, { lanes: units.length,
-        points: drawn, from, to, at: v ? v.at : "",
+        points: drawn, from, to, at: v ? v.at : "", zero: zero ?? "",
         readout: JSON.stringify(readout.map(([s, value]) => [s.info.label,
           value])) });
     this.legend(all);
@@ -741,49 +881,87 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-// A small button on any value marked data-chart="KEY" while it is hovered:
-// it adds that value to the active chart.
+// A small line chart, the chart button's face (also in the empty chart's
+// text).
+export const CHART_ICON = '<svg viewBox="0 0 16 16" width="14" ' +
+  'height="14" aria-hidden="true"><path d="M2 2v12h12" fill="none" ' +
+  'stroke="currentColor" stroke-width="1.5"/><path d="M4.5 10.5l3-4 2.5 ' +
+  '2.5 4-5" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+  'stroke-linejoin="round"/></svg>';
+
+// A button on any value marked data-chart="KEY" (several keys, one per
+// line, for a value of several numbers) while it is hovered: it adds that
+// value to the active chart, or offers its numbers to choose from.
 export function chartButtons(charts) {
   const button = document.createElement("button");
   button.className = "chart-add-value";
-  button.textContent = "⤴";
+  button.innerHTML = CHART_ICON;
   button.hidden = true;
-  document.body.append(button);
+  const menu = document.createElement("div");
+  menu.className = "chart-menu";
+  menu.hidden = true;
+  document.body.append(button, menu);
   let target = null;
   let hide = null;
-  const place = (node) => {
-    const r = node.getBoundingClientRect();
+  const keysOf = (node) => node.dataset.chart.split("\n")
+    .filter((k) => seriesInfo(k));
+  const place = (node, r = node.getBoundingClientRect()) => {
     button.style.left = `${r.right + window.scrollX - 20}px`;
     button.style.top = `${r.top + window.scrollY + (r.height - 18) / 2}px`;
   };
+  const ours = (n) => n === button || button.contains(n) || menu.contains(n);
   document.addEventListener("pointerover", (e) => {
-    const node = e.target.closest?.("[data-chart]");
-    if (node === button || e.target === button) {
+    if (ours(e.target)) {
       clearTimeout(hide);
       return;
     }
-    if (!node)
+    const node = e.target.closest?.("[data-chart]");
+    if (!node || !menu.hidden)
+      return;
+    const keys = keysOf(node);
+    if (!keys.length)
       return;
     clearTimeout(hide);
     target = node;
-    const info = seriesInfo(node.dataset.chart);
-    if (!info)
-      return;
-    button.title = `Chart: ${info.label}`;
+    button.setAttribute("aria-label", keys.length > 1 ? "Chart…"
+      : `Chart: ${seriesInfo(keys[0]).label}`);
     place(node);
     button.hidden = false;
   });
   document.addEventListener("pointerout", (e) => {
-    if (e.target.closest?.("[data-chart]") || e.target === button) {
+    if (e.target.closest?.("[data-chart]") || ours(e.target)) {
       clearTimeout(hide);
       hide = setTimeout(() => {
         button.hidden = true;
+        menu.hidden = true;
       }, 400);
     }
   });
   button.addEventListener("click", () => {
-    if (target?.dataset.chart)
-      charts.add(target.dataset.chart);
-    button.hidden = true;
+    const keys = target?.dataset.chart ? keysOf(target) : [];
+    if (keys.length === 1) {
+      charts.add(keys[0]);
+      button.hidden = true;
+      return;
+    }
+    // Several numbers: each on its own, or all of them.
+    menu.replaceChildren();
+    const item = (text, chosen) => {
+      const b = document.createElement("button");
+      b.textContent = text;
+      b.addEventListener("click", () => {
+        chosen.forEach((k) => charts.add(k));
+        menu.hidden = true;
+        button.hidden = true;
+      });
+      menu.append(b);
+    };
+    for (const k of keys)
+      item(seriesInfo(k).label, [k]);
+    item("all of them", keys);
+    const r = button.getBoundingClientRect();
+    menu.style.left = `${Math.min(r.left, innerWidth - 220) + window.scrollX}px`;
+    menu.style.top = `${r.bottom + window.scrollY + 2}px`;
+    menu.hidden = false;
   });
 }

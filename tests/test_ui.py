@@ -1027,8 +1027,9 @@ def check_levels(browser):
         "?.textContent.includes('underruns')"), "no queue details"
 
 
-# Hovers a value marked for charting and clicks its chart button.
-def chart_value(browser, selector):
+# Hovers a value marked for charting and clicks its chart button; for a
+# value of several numbers, then the one named choose in its menu.
+def chart_value(browser, selector, choose=None):
     browser.eval(f"document.querySelector({json.dumps(selector)})"
                  ".dispatchEvent(new PointerEvent('pointerover', "
                  "{bubbles: true}))")
@@ -1036,6 +1037,16 @@ def chart_value(browser, selector):
     assert browser.wait(f"!{add}.hidden"), f"no chart button on {selector}"
     # Clicked at once: a real mouse elsewhere would start its hide timer.
     browser.eval(f"{add}.click()")
+    if choose is None:
+        return
+    menu = "[...document.querySelectorAll('.chart-menu button')]"
+    assert browser.wait(f"{menu}.length > 0 && !document.querySelector("
+                        "'.chart-menu').hidden"), "no menu of its numbers"
+    assert browser.eval(f"{menu}.map(b => b.textContent).includes("
+                        f"{json.dumps(choose)})"), \
+        browser.eval(f"{menu}.map(b => b.textContent)")
+    browser.eval(f"{menu}.find(b => b.textContent === {json.dumps(choose)})"
+                 ".click()")
 
 
 CHART = "document.getElementById('chart-canvas').dataset"
@@ -1065,14 +1076,22 @@ def check_charts_live(browser):
     assert browser.eval("!document.getElementById('charts-counter').hidden"), \
         "no Charts button"
     open_panel(browser, "charts")
-    assert browser.eval("!document.getElementById('chart-empty').hidden"), \
-        "an empty chart does not say how to add a value"
+    assert browser.eval("!document.getElementById('chart-empty').hidden && "
+                        "!!document.querySelector('#chart-empty svg')"), \
+        "an empty chart does not show how to add a value"
     close_panel(browser, "charts")
     qid = browser.eval(f"{element_selector('queue0')}?.dataset.id")
     assert browser.click_until(
         f'#graph .node[data-id="{qid}"] > rect.box',
         "!!document.querySelector('#details .queue-levels dd[data-chart]')")
-    chart_value(browser, "#details .queue-levels dd[data-chart$='|buffers']")
+    # A level with a limit: itself, or how full.
+    menu = "[...document.querySelectorAll('.chart-menu button')]" \
+        ".map(b => b.textContent)"
+    chart_value(browser, "#details .queue-levels dd[data-chart*='|buffers']",
+                "queue0 buffers")
+    assert browser.eval(menu) == ["queue0 buffers",
+                                  "queue0 buffers, of its limit",
+                                  "all of them"], browser.eval(menu)
     assert browser.wait("!document.getElementById('charts-panel').hidden"), \
         "adding a value did not open the charts"
     assert browser.wait(f"{LEGEND}.join() === 'queue0 buffers (buffers)'"), \
@@ -1093,6 +1112,37 @@ def check_charts_live(browser):
     assert browser.eval(f"{CHART}.to") == to, "paused, but the chart moved"
     browser.click("#chart-pause")
     assert browser.wait(f"{CHART}.to > {to}"), "resumed, but it stays"
+    # Clear: the values start again; removed and added again: the same.
+    browser.click("#chart-clear")
+    assert browser.wait(f"Number({CHART}.points) <= 1")
+    assert browser.wait(f"Number({CHART}.points) >= 3", timeout=10)
+    browser.click("#chart-legend .chart-series-remove")
+    assert browser.wait(f"{LEGEND}.length === 0")
+    chart_value(browser, "#details .queue-levels dd[data-chart*='|buffers']",
+                "queue0 buffers")
+    assert browser.wait(f"{LEGEND}.length === 1")
+    assert browser.eval(f"Number({CHART}.points) <= 1"), \
+        "added again, it still has its old values"
+    # From 0: the first point is 0:00.
+    browser.click("#chart-time [data-mode='zero']")
+    assert browser.wait(f"{CHART}.zero !== ''"), "no zero for from 0"
+    assert browser.eval("document.querySelector('#chart-time [data-mode="
+                        "\"clock\"]').ariaPressed") == "false"
+    browser.click("#chart-time [data-mode='clock']")
+    assert browser.wait(f"{CHART}.zero === ''")
+    # A new chart is named at once.
+    browser.click("#chart-add")
+    assert browser.wait("document.activeElement?.classList.contains("
+                        "'chart-tab-input')"), "a new chart is not named"
+    browser.eval("document.activeElement.value = 'mine'")
+    browser.call("Input.dispatchKeyEvent", type="keyDown", key="Enter",
+                 code="Enter", windowsVirtualKeyCode=13)
+    assert browser.wait("document.querySelector('.chart-tab[aria-pressed="
+                        "\"true\"]')?.textContent.startsWith('mine')"), \
+        browser.eval("document.getElementById('chart-tabs').textContent")
+    browser.click(".chart-tab[aria-pressed=\"true\"] .chart-tab-close")
+    assert browser.wait("document.querySelectorAll('.chart-tab').length "
+                        "=== 1")
     # The setup comes back after a reload; the points start again.
     browser.call("Page.reload")
     assert browser.wait(f"!!{element_selector('queue0')}", timeout=10)
@@ -4502,7 +4552,12 @@ def check_charts_recording(browser, good):
     assert browser.eval(f"Number({CHART}.to) - Number({CHART}.from)") == \
         20000000
     assert browser.eval("document.getElementById('chart-windows').hidden && "
-                        "document.getElementById('chart-pause').hidden")
+                        "document.getElementById('chart-pause').hidden && "
+                        "document.getElementById('chart-clear').hidden")
+    # From 0 in a recording: its start.
+    browser.click("#chart-time [data-mode='zero']")
+    assert browser.wait(f"Number({CHART}.zero) === {started}")
+    browser.click("#chart-time [data-mode='clock']")
     # The cursor follows the slider.
     move_slider(browser, 500)
     assert browser.wait(f"Number({CHART}.at) === {started + 10000000}"), \

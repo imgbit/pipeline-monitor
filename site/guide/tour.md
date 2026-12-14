@@ -79,18 +79,23 @@
   before it.
 ![The Performance panel: the program's CPU and memory, its threads, each GStreamer thread with its CPU and the elements it runs](images/performance.png)
 
-- **Charts:** hover a value (a queue's fill, a sink's timing, SRT and RTP
-  numbers, a pinned pad's rate or delay, measured latency, a pinned
-  property, the CPU and memory) and click its chart button: it is added to
-  the chart in the **Charts** panel. Values with the same unit share a
-  lane; counters (lost, dropped, rendered) are shown per second. Live,
-  show the last 1, 5 or 30 minutes or **All** (everything since the value
-  was charted, up to a day), and **pause**. In a recording, the whole
+- **Charts:** hover a value and click the chart button next to it: it is
+  added to the chart in the **Charts** panel. Most numbers can be charted:
+  a queue's fill (or how full against its limit), a sink's timing, SRT and
+  RTP numbers, a pinned pad's rate, gaps, delay, PTS and DTS (to see them
+  go backwards), buffer size, a picture's brightness and audio levels,
+  measured latency, the pipeline's latency, a pinned property, the CPU and
+  memory. Where a value holds several numbers (min / avg / max), choose
+  one or all. Values with the same unit share a lane; counters (lost,
+  dropped, rendered) are shown per second. Live, show the last 1, 5 or 30
+  minutes or **All** (everything since the value was charted, up to a
+  day), **pause**, or **clear** to start again. **clock** switches the
+  time axis between the time of day and from 0. In a recording, the whole
   recording, with the slider's moment marked; click the chart to go
   there. **PNG** saves the picture, **CSV** every value. **+** adds a
-  chart; double click its name to rename it. The charts are kept in this
-  browser, not in recordings: open another recording and the same values
-  are charted from it. For a whole night, see
+  chart and names it; double click a name to change it. The charts are
+  kept in this browser, not in recordings: open another recording and the
+  same values are charted from it. For a whole night, see
   [overnight](options.html#overnight).
 
 - **Problems:** what pipeline-monitor finds: data that stopped and where,
