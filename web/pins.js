@@ -554,8 +554,11 @@ export class Pins {
         return;
       drag.moved = true;
       if (pin.detached) {
+        // Dragged: down only as far as its title row shows above a bottom
+        // panel.
+        const headH = head.offsetHeight || 28;
         pin.x = drag.left + mx;
-        pin.y = drag.top + my;
+        pin.y = Math.min(drag.top + my, this.layer.clientHeight - headH);
       } else {
         pin.dx = drag.dx + mx;
         pin.dy = drag.dy + my;
@@ -698,12 +701,14 @@ export class Pins {
       let left = pin.detached ? pin.x : at.x + pin.dx;
       let top = pin.detached ? pin.y : at.y + pin.dy;
       if (pin.detached) {
-        // Kept on screen when the window gets smaller; down only as far as
-        // its title row shows (the rest may go under the bottom panel,
-        // as the graph can).
+        // Kept on screen when the window gets smaller, its title row in the
+        // window; a bottom panel raised over it does not move it (it is
+        // under the panel until that is lowered again).
         const head = card.querySelector(".pin-head")?.offsetHeight ?? 28;
+        const below = window.innerHeight - this.layer.getBoundingClientRect()
+          .top;
         left = Math.max(0, Math.min(left, width - card.offsetWidth));
-        top = Math.max(0, Math.min(top, height - head));
+        top = Math.max(0, Math.min(top, below - head));
       } else {
         // Inside the view across (a narrow screen), the line still to its
         // pad.

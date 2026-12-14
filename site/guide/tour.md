@@ -89,8 +89,8 @@
   one or all. Values with the same unit share a lane; counters (lost,
   dropped, rendered) are shown per second. Live, show the last 1, 5 or 30
   minutes or **All** (everything since the value was charted, up to a
-  day), **pause**, or **clear** to start again. **clock** switches the
-  time axis between the time of day and from 0. In a recording, the whole
+  day), **pause**, or **clear** to start again. **axis** switches the
+  time axis between the time of day and the time elapsed. In a recording, the whole
   recording, with the slider's moment marked; click the chart to go
   there. **PNG** saves the picture, **CSV** every value. **+** adds a
   chart and names it; double click a name to change it. The charts are

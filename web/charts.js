@@ -7,6 +7,7 @@
 // program. Only charted series are kept, every point, up to a day.
 
 import { setCounter } from "./dock.js";
+import { tip } from "./tooltip.js";
 
 const STORE_KEY = "pipeline-monitor.charts";
 const KEEP_US = 24 * 3600e6;
@@ -310,11 +311,12 @@ export class ChartsView {
       this.changed();
     });
     nodes.clear.addEventListener("click", () => this.clear());
-    for (const b of nodes.timeMode.children)
-      b.addEventListener("click", () => {
-        this.relative = b.dataset.mode === "zero";
-        this.changed();
-      });
+    nodes.timeMode.addEventListener("click", () => {
+      this.relative = !this.relative;
+      this.changed();
+    });
+    tip(nodes.timeMode, "Time of day, or the time elapsed since the " +
+      "chart's first value (in a recording, since its start)");
     nodes.pause.addEventListener("click", () => {
       this.paused = this.paused ? null : Date.now() * 1000;
       this.render();
@@ -573,9 +575,8 @@ export class ChartsView {
     windows.hidden = viewing;
     pause.hidden = viewing;
     this.nodes.clear.hidden = viewing;
-    for (const b of this.nodes.timeMode.children)
-      b.setAttribute("aria-pressed", String((b.dataset.mode === "zero") ===
-        this.relative));
+    this.nodes.timeMode.textContent = this.relative ? "axis: elapsed"
+      : "axis: time of day";
     pause.setAttribute("aria-pressed", String(Boolean(this.paused)));
     pause.textContent = this.paused ? "resume" : "pause";
     const none = !this.tabs[this.active].series.length;
@@ -636,7 +637,7 @@ export class ChartsView {
     ctx.clearRect(0, 0, w, h);
     ctx.font = "11px system-ui, sans-serif";
     const x = (t) => left + (right - left) * (t - from) / Math.max(to - from, 1);
-    // Time axis: the time of day, or from 0 (the recording's start, or
+    // Time axis: the time of day, or elapsed (since the recording's start, or
     // the chart's first point).
     const v = this.handlers.viewing?.();
     const zero = !this.relative ? null : v ? v.start

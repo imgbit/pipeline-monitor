@@ -1123,13 +1123,15 @@ def check_charts_live(browser):
     assert browser.wait(f"{LEGEND}.length === 1")
     assert browser.eval(f"Number({CHART}.points) <= 1"), \
         "added again, it still has its old values"
-    # From 0: the first point is 0:00.
-    browser.click("#chart-time [data-mode='zero']")
-    assert browser.wait(f"{CHART}.zero !== ''"), "no zero for from 0"
-    assert browser.eval("document.querySelector('#chart-time [data-mode="
-                        "\"clock\"]').ariaPressed") == "false"
-    browser.click("#chart-time [data-mode='clock']")
+    # Elapsed: from the first point.
+    browser.click("#chart-time")
+    assert browser.wait(f"{CHART}.zero !== ''"), "no zero for elapsed"
+    assert browser.eval("document.getElementById('chart-time')"
+                        ".textContent") == "axis: elapsed"
+    browser.click("#chart-time")
     assert browser.wait(f"{CHART}.zero === ''")
+    assert browser.eval("document.getElementById('chart-time')"
+                        ".textContent") == "axis: time of day"
     # A new chart is named at once.
     browser.click("#chart-add")
     assert browser.wait("document.activeElement?.classList.contains("
@@ -4569,10 +4571,10 @@ def check_charts_recording(browser, good):
     assert browser.eval("document.getElementById('chart-windows').hidden && "
                         "document.getElementById('chart-pause').hidden && "
                         "document.getElementById('chart-clear').hidden")
-    # From 0 in a recording: its start.
-    browser.click("#chart-time [data-mode='zero']")
+    # Elapsed in a recording: from its start.
+    browser.click("#chart-time")
     assert browser.wait(f"Number({CHART}.zero) === {started}")
-    browser.click("#chart-time [data-mode='clock']")
+    browser.click("#chart-time")
     # The cursor follows the slider.
     move_slider(browser, 500)
     assert browser.wait(f"Number({CHART}.at) === {started + 10000000}"), \
@@ -5675,6 +5677,15 @@ def check_pins(browser):
         f".getBoundingClientRect()))({card}.getBoundingClientRect())"), \
         "a card cannot go below the view's bottom, or its title went too"
     browser.drag(".pin-card .pin-head", 0, -400)
+    # A bottom panel made higher or lower does not move it.
+    open_panel(browser, "charts")
+    top = browser.eval(f"{card}.getBoundingClientRect().top")
+    for dy in (-150, 250):
+        browser.drag("#charts-panel .panel-resize", 0, dy)
+        time.sleep(0.5)
+        assert browser.eval(f"{card}.getBoundingClientRect().top") == top, \
+            "the card moved with the panel's edge"
+    close_panel(browser, "charts")
     # Its pad off screen (zoomed in far at a corner), a click on the title
     # brings it to the middle.
     browser.eval("(s => { const r = s.getBoundingClientRect(); "
