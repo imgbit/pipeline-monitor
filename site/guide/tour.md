@@ -97,6 +97,7 @@
   kept in this browser, not in recordings: open another recording and the
   same values are charted from it. For a whole night, see
   [overnight](options.html#overnight).
+![Charts in a recording of an SRT feed: the round trip climbing to over 300 ms, packets per second falling to zero when the link is cut, the losses, and the slider's moment](images/charts.png)
 
 - **Problems:** what pipeline-monitor finds: data that stopped and where,
   pipelines not reaching their state, sinks with no data, full queues,
