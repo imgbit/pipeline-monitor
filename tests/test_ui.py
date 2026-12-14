@@ -4531,11 +4531,26 @@ def check_charts_recording(browser, good):
                               "retransmitted": 5 * i, "dropped": 0,
                               "rtt_ms": 10 + i, "rate_mbps": 2.0,
                               "latency_ms": 120}]}]} for i in range(21)]
+    # A pad's sound and picture, once a second, as recordings keep them.
+    media = []
+    for i in range(21):
+        media.append({"type": "audio", "protocol": 1,
+                      "time": started + i * 1000000, "audio": [{
+                          "pad": 9, "pad_path": "p/in:src", "levels": [{
+                              "peak": [-20.0, -10.0 - i], "rms": [-30.0],
+                              "clipped": 0, "clipped_total": 0,
+                              "silent_for": None,
+                              "digital_silence": False}]}]})
+        media.append({"type": "video", "protocol": 1,
+                      "time": started + i * 1000000, "video": [{
+                          "pad": 9, "pad_path": "p/in:src",
+                          "picture": {"brightness_avg": i / 20,
+                                      "brightness_max": 1.0}}]})
     end = {"type": "end", "protocol": 1, "time": started + 20000000,
            "reason": "stopped"}
     browser.eval("localStorage.removeItem('pipeline-monitor.charts')")
     path = open_messages(browser, {**header, "view": {"selected": "p/in"}},
-                         [graph, *levels, end], "charts.jsonl")
+                         [graph, *levels, *media, end], "charts.jsonl")
     move_slider(browser, 1000)
     assert browser.wait("!!document.querySelector('#details "
                         ".element-transport dd[data-chart$=\"|rtt_ms\"]')"), \
@@ -4599,6 +4614,26 @@ def check_charts_recording(browser, good):
     assert browser.wait("!document.getElementById('chart-empty').hidden")
     browser.click(".chart-tab:first-child")
     assert browser.wait(f"{LEGEND}.length === 3")
+    # Sound and picture: the loudest of each second, brightness in %.
+    browser.eval("(d => { d.id = 'media-value'; d.dataset.chart = "
+                 "'audio|p/in:src|0|peak\\nvideo|p/in:src|0|brightness_avg'; "
+                 "d.textContent = 'x'; document.body.append(d); })"
+                 "(document.createElement('span'))")
+    browser.click("#chart-add")
+    assert browser.wait("document.activeElement?.classList.contains("
+                        "'chart-tab-input')")
+    browser.eval("document.activeElement.blur()")
+    chart_value(browser, "#media-value", "all of them")
+    assert browser.wait(f"{LEGEND}.length === 2"), browser.eval(LEGEND)
+    csv = chart_download(browser, "#chart-csv")["text"].strip().split("\n")
+    assert csv[0].endswith('"in:src ch 1 peak (dBFS)","in:src brightness '
+                           'avg (%)"'), csv[0]
+    rows = [line.split(",") for line in csv[1:]]
+    peaks = [float(r[2]) for r in rows if r[2]]
+    bright = [float(r[3]) for r in rows if r[3]]
+    assert peaks[:3] == [-10.0, -11.0, -12.0] and len(peaks) == 21, peaks
+    assert bright[:3] == [0.0, 5.0, 10.0] and len(bright) == 21, bright
+    browser.eval("document.getElementById('media-value').remove()")
     browser.click("#viewing-close")
     browser.eval("localStorage.removeItem('pipeline-monitor.charts')")
     close_panel(browser, "charts")
@@ -5598,8 +5633,10 @@ def check_pins(browser):
     assert browser.wait(f"{pin_row('duration')} === '33.3 ms'"), \
         "time unit did not return to auto"
 
-    # Text selected in the header stays selected while it updates.
+    # Text selected in the header stays selected while it updates (once it
+    # is shown: the CPU comes with the first performance message).
     for node in ("process-perf", "pipeline-times"):
+        assert browser.wait(f"!document.getElementById('{node}').hidden")
         browser.eval(f"(d => {{ const r = document.createRange(); "
                      f"r.selectNodeContents(d); const s = getSelection(); "
                      f"s.removeAllRanges(); s.addRange(r); }})("

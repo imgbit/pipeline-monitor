@@ -2018,8 +2018,10 @@ function handleMessage(message) {
   } else if (message.type === "pad-events") {
     pins.applyEvents(message);
   } else if (message.type === "audio") {
+    charts.feed(message);
     pins.applyAudio(message);
   } else if (message.type === "video") {
+    charts.feed(message);
     pins.applyVideo(message);
   } else if (message.type === "metadata") {
     pins.applyMeta(message);

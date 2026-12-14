@@ -118,10 +118,11 @@ function spans(values, unit) {
 function chartMedia(pin) {
   const keys = (kind, i, fields) => fields.map((f) => chartKey(kind,
     pin.path, i, f)).join("\n");
-  pin.audio?.channels.forEach((ch, i) => {
-    ch.dd.dataset.chart = keys("audio", i, ["peak", "rms"]);
-  });
-  if (pin.picture)
+  if (pin.rawAudio)
+    pin.audio?.channels.forEach((ch, i) => {
+      ch.dd.dataset.chart = keys("audio", i, ["peak", "rms"]);
+    });
+  if (pin.picture && pin.rawVideo)
     pin.picture.cells.brightness.dataset.chart = keys("video", 0,
       ["brightness_avg", "brightness_max"]);
 }
