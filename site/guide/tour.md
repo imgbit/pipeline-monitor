@@ -4,7 +4,8 @@
 - **Header:** the pipeline and its state, the number of elements, its
   running time, position and latency (its clock in the tooltip), the whole
   program's CPU and memory; the buttons **Performance**, **Recordings**,
-  **Problems** and **Log** with their counts, and the connection.
+  **Problems** and **Log** with their counts, **Charts**, and the
+  connection.
 - **Graph:** every element and bin with its pads and links. Click a bin's
   corner to collapse it. Zoom with the wheel or + and −; **auto-fit**
   keeps it fitted. **caps** shows the caps on every link; hover a link or
@@ -77,6 +78,20 @@
   listed one by one. In a recording, the moment shown and the minute
   before it.
 ![The Performance panel: the program's CPU and memory, its threads, each GStreamer thread with its CPU and the elements it runs](images/performance.png)
+
+- **Charts:** hover a value (a queue's fill, a sink's timing, SRT and RTP
+  numbers, a pinned pad's rate or delay, measured latency, a pinned
+  property, the CPU and memory) and click its chart button: it is added to
+  the chart in the **Charts** panel. Values with the same unit share a
+  lane; counters (lost, dropped, rendered) are shown per second. Live,
+  show the last 1, 5 or 30 minutes or **All** (everything since the value
+  was charted, up to a day), and **pause**. In a recording, the whole
+  recording, with the slider's moment marked; click the chart to go
+  there. **PNG** saves the picture, **CSV** every value. **+** adds a
+  chart; double click its name to rename it. The charts are kept in this
+  browser, not in recordings: open another recording and the same values
+  are charted from it. For a whole night, see
+  [overnight](options.html#overnight).
 
 - **Problems:** what pipeline-monitor finds: data that stopped and where,
   pipelines not reaching their state, sinks with no data, full queues,

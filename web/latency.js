@@ -3,6 +3,7 @@
 
 // Latency per element from the "latency" message.
 
+import { chartKey } from "./charts.js";
 import { formatSpan } from "./units.js";
 
 // Most outputs unmatched: the element makes new timestamps.
@@ -61,8 +62,10 @@ export function latencyRows(entry, unit, pads, reported, pending) {
   else if (m.avg === null)
     rows.push(["measured", "waiting for data…"]);
   else
-    rows.push(["measured", `${formatSpan(m.avg, unit)} avg`],
-      ["min / max", `${formatSpan(m.min, unit)} / ${formatSpan(m.max, unit)}`]);
+    rows.push(["measured", `${formatSpan(m.avg, unit)} avg`,
+      chartKey("latency", entry.path, 0, "avg")],
+    ["min / max", `${formatSpan(m.min, unit)} / ${formatSpan(m.max, unit)}`,
+      chartKey("latency", entry.path, 0, "max")]);
   // A sink has no output to report a latency for.
   if (!outputs)
     return rows;

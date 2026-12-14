@@ -30,6 +30,8 @@ variable, without changing your application, and open http://127.0.0.1:8765/.
   them, with their answers
 - Queue fill, latency per element, which thread runs each element and its
   CPU
+- Charts of any of these values over time, live or from a recording; saved
+  as PNG or CSV
 - Sinks against the pipeline clock: how early or late buffers arrive, and
   what they drop
 - SRT and RTP: packets lost, recovered and dropped, RTT, as the elements

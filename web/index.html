@@ -34,6 +34,9 @@
     aria-pressed="false">Problems</button>
   <button id="log-counter" class="log-counter" aria-controls="log-panel"
     aria-expanded="false" aria-pressed="false" hidden>Log</button>
+  <button id="charts-counter" class="charts-counter"
+    aria-controls="charts-panel" aria-expanded="false"
+    aria-pressed="false">Charts</button>
   <a id="guide-link" class="guide-link" href="guide/" hidden>Guide</a>
   <span id="connection" class="connection">connecting</span>
 </header>
@@ -129,6 +132,26 @@
     <button id="findings-close" class="close" title="Close">×</button>
   </div>
   <div id="findings-rows" class="log-rows"></div>
+</section>
+<section id="charts-panel" class="log-panel" aria-label="Charts" hidden>
+  <div class="log-head">
+    <strong>Charts</strong>
+    <span id="chart-tabs" class="chart-tabs"></span>
+    <button id="chart-add" title="A new chart">+</button>
+    <span class="spacer"></span>
+    <span id="chart-windows" class="chart-windows"></span>
+    <button id="chart-pause" aria-pressed="false">pause</button>
+    <button id="chart-png" title="Save this chart as a picture">PNG</button>
+    <button id="chart-csv" title="Save its values as a table">CSV</button>
+    <button id="charts-close" class="close" title="Close">×</button>
+  </div>
+  <div class="chart-body">
+    <div id="chart-legend" class="chart-legend"></div>
+    <p id="chart-empty" class="log-empty">Hover a value (a queue's fill, an
+      SRT round trip, a pinned pad's rate, the CPU…) and click its chart
+      button to add it here.</p>
+    <canvas id="chart-canvas" class="chart-canvas"></canvas>
+  </div>
 </section>
 <section id="performance-panel" class="log-panel" aria-label="Performance"
   hidden>

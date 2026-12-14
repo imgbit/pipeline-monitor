@@ -5,6 +5,7 @@
 // each thread's CPU over the last minute, from "performance" messages.
 
 import { formatBytes } from "./units.js";
+import { chartKey } from "./charts.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 // A thread at this share of one core or more cannot go faster.
@@ -105,20 +106,23 @@ export class PerformanceView {
     const series = (pick) => this.history.map((m) => pick(m) ?? null);
     const cpu = series((m) => m.process?.cpu);
     const memory = series((m) => m.process?.memory);
-    const card = (label, value, spark) => {
+    const card = (label, value, spark, chart) => {
       const c = el("div", "perf-card");
-      c.append(el("div", "perf-label muted", label), el("div", "perf-value",
-        value));
+      const v = el("div", "perf-value", value);
+      if (chart)
+        v.dataset.chart = chart;
+      c.append(el("div", "perf-label muted", label), v);
       if (spark)
         c.append(spark);
       return c;
     };
     top.append(card("CPU", percent(process?.cpu), sparkline(cpu,
       Math.max(1, ...cpu.filter((v) => v !== null)), "var(--accent)", 200,
-      32)));
+      32), chartKey("process", "", 0, "cpu")));
     top.append(card("Memory", process ? formatBytes(process.memory) : "–",
       sparkline(memory, Math.max(1, ...memory.filter((v) => v !== null)) *
-        1.1, "var(--paused)", 200, 32)));
+        1.1, "var(--paused)", 200, 32), chartKey("process", "", 0,
+      "memory")));
     const threads = last.threads || [];
     const tasks = threads.filter((t) => t.task).length;
     const main = threads.some((t) => t.main && !t.task) ? 1 : 0;
@@ -221,6 +225,7 @@ export class PerformanceView {
     if (!elements.length)
       runs.append(el("span", "muted", "–"));
     const cpu = el("td", `num${t.cpu >= BUSY ? " busy" : ""}`, percent(t.cpu));
+    cpu.dataset.chart = chartKey("thread", t.name || `#${t.os}`, 0, "cpu");
     tr.append(name, el("td", "muted", kind), cpu, graph, runs);
     return tr;
   }

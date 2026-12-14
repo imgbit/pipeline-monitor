@@ -5,6 +5,7 @@
 // or detached (fixed on screen). Pins are kept per pad path, so they come
 // back after a reload or when the pad is created again.
 
+import { chartKey } from "./charts.js";
 import { AudioMeter } from "./meters.js";
 import { PadEvents } from "./padevents.js";
 import { PadMeta } from "./padmeta.js";
@@ -611,6 +612,10 @@ export class Pins {
     set("age", l ? `${formatSpan(l.age, unit)} ago` : "—",
       l ? rawNs(l.age) : "");
     set("delay", l ? late(l.delay, unit) : "—", l ? rawNs(l.delay) : "");
+    // Chartable: these values over time.
+    for (const [key, field] of [["rate", "buffers_per_s"],
+      ["bytes", "bytes_per_s"], ["gaps", "gap_avg"], ["delay", "delay"]])
+      c[key].dataset.chart = chartKey("pad", pin.path, 0, field);
     set("pts", l ? formatStamp(l.pts, unit) : "—", l ? rawNs(l.pts) : "");
     set("dts", l ? formatStamp(l.dts, unit) : "—", l ? rawNs(l.dts) : "");
     set("duration", l ? formatSpan(l.duration, unit) : "—",
@@ -889,7 +894,11 @@ export class ElementPins extends Pins {
       }
     }
     items.filter((i) => i.heading === undefined)
-      .forEach((i, n) => { cell.values[n].textContent = i.text; });
+      .forEach((i, n) => {
+        cell.values[n].textContent = i.text;
+        if (i.chart)
+          cell.values[n].dataset.chart = i.chart;
+      });
   }
 
   fillRows(pin) {
@@ -923,6 +932,8 @@ export class ElementPins extends Pins {
           title: `${p.blurb}\n${p.value.structure}` });
         const fields = Object.entries(p.value.fields).map(([field, fv]) => ({
           key: `${name}.${field}`, label: field, field: true,
+          chart: typeof fv === "number" ? chartKey("prop", pin.path, 0,
+            `${name}.${field}`) : null,
           text: isStructure(fv) ? fv.structure
             : this.withRate(pin, `${name}.${field}`, fv, v.time) }));
         // Many fields (a stats structure): in a box, so the card stays
@@ -933,10 +944,14 @@ export class ElementPins extends Pins {
           rows.push(...fields);
       } else if (this.texts.isTime(p)) {
         rows.push({ key: name, label: name, prop: name, title: p.blurb,
-          text: this.texts.propertyText(p) });
+          text: this.texts.propertyText(p),
+          chart: typeof p.value === "number" ? chartKey("prop", pin.path, 1,
+            name) : null });
       } else {
         rows.push({ key: name, label: name, prop: name, title: p.blurb,
-          text: this.withRate(pin, name, p.value, v.time) });
+          text: this.withRate(pin, name, p.value, v.time),
+          chart: typeof p.value === "number" ? chartKey("prop", pin.path, 0,
+            name) : null });
       }
     }
 
@@ -965,8 +980,11 @@ export class ElementPins extends Pins {
     for (const r of rows) {
       if (r.box)
         this.fillBox(pin.cells[r.key], r.box);
-      else
+      else {
         pin.cells[r.key].textContent = r.text;
+        if (r.chart)
+          pin.cells[r.key].dataset.chart = r.chart;
+      }
     }
   }
 }

@@ -22,6 +22,7 @@ import { cannotMeasure, latencyRows } from "./latency.js";
 import { Measuring } from "./measure.js";
 import { FindingsView } from "./findings.js";
 import { RecordingsView } from "./recordings.js";
+import { ChartsView, chartButtons } from "./charts.js";
 import { Dock } from "./dock.js";
 import { dotToRecording, factories, looksLikeDot } from "./dot.js";
 
@@ -325,11 +326,38 @@ const dock = new Dock({
     panel: $("recordings-panel"), close: $("recordings-close") },
   performance: { button: $("performance-counter"),
     panel: $("performance-panel"), close: $("performance-close") },
+  charts: { button: $("charts-counter"), panel: $("charts-panel"),
+    close: $("charts-close") },
 }, viewerMode ? "pipeline-monitor.viewer-panel" : "pipeline-monitor.panel");
+
+// Values over time: live from the messages, or from a recording's.
+const charts = new ChartsView({
+  counter: $("charts-counter"),
+  panel: $("charts-panel"),
+  tabs: $("chart-tabs"),
+  add: $("chart-add"),
+  windows: $("chart-windows"),
+  pause: $("chart-pause"),
+  png: $("chart-png"),
+  csv: $("chart-csv"),
+  legend: $("chart-legend"),
+  empty: $("chart-empty"),
+  canvas: $("chart-canvas"),
+}, {
+  viewing: () => (state.viewing ? { start: state.viewing.start,
+    end: state.viewing.end, at: state.viewing.at,
+    byType: state.viewing.byType } : null),
+  seek: (t) => seek(t),
+  open: () => dock.open("charts"),
+  name: () => (state.viewing?.header?.hello ?? state.hello)?.program,
+});
+chartButtons(charts);
 // Opening the recordings: the problem ones saved meanwhile are seen.
 dock.onOpen = (name) => {
   if (name === "recordings")
     recordings.seen();
+  if (name === "charts")
+    charts.render();
 };
 
 // The last minute of "performance" messages, live.
@@ -1305,6 +1333,7 @@ function showRecording(text, name, title = null) {
   state.viewing = { name, header, properties: new Map(), byType, start, end,
     at: start, shownGraph: undefined, speed: 1, timer: null,
     steps: recordedSteps(byType), emptyKey: null, performance };
+  charts.render();
   const recorded = header.view ?? {};
   state.collapsed = new Set(Array.isArray(recorded.collapsed)
     ? recorded.collapsed : []);
@@ -1461,6 +1490,7 @@ function seek(t) {
 function seekTo(t) {
   const v = state.viewing;
   v.at = Math.max(v.start, Math.min(t, v.end));
+  charts.drawSoon();
   const at = v.at;
   // Everything as recorded at t, so that the graph and the levels are of
   // the same moment.
@@ -1720,6 +1750,7 @@ function closeRecording() {
   resetView();
   $("play").classList.remove("glow");
   state.viewing = null;
+  charts.render();
   document.body.classList.remove("viewing-dot");
   recordings.setShown(null);
   $("viewing").hidden = true;
@@ -1924,6 +1955,12 @@ function handleMessage(message) {
     location.reload();
     return;
   }
+  if (message.type === "hello") {
+    // Another program: what the charts kept was the old one's.
+    if (state.hello && state.hello.pid !== message.pid)
+      charts.reset();
+    state.hello = message;
+  }
   if (message.type === "graph") {
     state.graph = { pipelines: message.pipelines, links: message.links,
       threads: message.threads };
@@ -1953,6 +1990,7 @@ function handleMessage(message) {
     if (!message)
       return;
     state.performance = message;
+    charts.feed(message);
     state.perfHistory = [...state.perfHistory || [], message]
       .filter((m) => m.time > message.time - PERF_WINDOW);
     showThreadCpu();
@@ -1960,12 +1998,16 @@ function handleMessage(message) {
     if (dock.current === "performance")
       showPerformance();
   } else if (message.type === "latency") {
+    charts.feed(message);
     applyLatency(message);
   } else if (message.type === "levels") {
+    charts.feed(message);
     applyLevels(message);
   } else if (message.type === "properties") {
+    charts.feed(message);
     elementPins.apply(message);
   } else if (message.type === "pads") {
+    charts.feed(message);
     pins.apply(message);
   } else if (message.type === "pad-events") {
     pins.applyEvents(message);

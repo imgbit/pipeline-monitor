@@ -68,11 +68,13 @@ export function updateSinkTiming(aside, rows, cls = "sink-timing") {
   if (!section)
     return;
   const dl = document.createElement("dl");
-  for (const [k, v, about] of rows || []) {
+  for (const [k, v, about, chart] of rows || []) {
     const dt = add(dl, "dt", k);
     if (about)
       tip(dt, about);
-    add(dl, "dd", keepUnits(v));
+    const dd = add(dl, "dd", keepUnits(v));
+    if (chart)
+      dd.dataset.chart = chart;
   }
   section.replaceChildren(dl);
 }
@@ -82,9 +84,11 @@ export function updateQueueDetails(aside, rows) {
   if (!section)
     return;
   const dl = document.createElement("dl");
-  for (const [k, v] of rows || []) {
+  for (const [k, v, , chart] of rows || []) {
     add(dl, "dt", k);
-    add(dl, "dd", v);
+    const dd = add(dl, "dd", v);
+    if (chart)
+      dd.dataset.chart = chart;
   }
   section.replaceChildren(dl);
 }
@@ -291,13 +295,15 @@ export function updateLatencyDetails(aside, latency) {
       : "Time how long data takes through this element (adds pad probes)";
   button.setAttribute("aria-pressed", String(on));
   const dl = document.createElement("dl");
-  for (const [k, v] of latency.rows) {
+  for (const [k, v, chart] of latency.rows) {
     if (k === null) {
       add(dl, "dd", v, "latency-note");
       continue;
     }
     add(dl, "dt", k);
-    add(dl, "dd", v);
+    const dd = add(dl, "dd", v);
+    if (chart)
+      dd.dataset.chart = chart;
   }
   section.querySelector("dl")?.remove();
   section.appendChild(dl);

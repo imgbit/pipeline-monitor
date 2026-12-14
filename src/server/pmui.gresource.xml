@@ -10,6 +10,7 @@
     <file>panel.js</file>
     <file>log.js</file>
     <file>caps.js</file>
+    <file>charts.js</file>
     <file>tooltip.js</file>
     <file>pins.js</file>
     <file>padevents.js</file>

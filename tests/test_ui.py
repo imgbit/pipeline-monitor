@@ -688,6 +688,7 @@ def check(browser, url):
     check_properties(browser)
     check_element_pins(browser)
     check_latency(browser)
+    check_charts_live(browser)
     # The test pipeline is healthy.
     assert browser.wait("!document.querySelector('#problems-counter .count')"
                         " && document.getElementById('problems-counter')"
@@ -714,7 +715,7 @@ def close_details(browser):
 
 
 PANELS = {"log": "log", "problems": "findings", "recordings": "recordings",
-          "performance": "performance"}
+          "performance": "performance", "charts": "charts"}
 
 
 # Opens a bottom panel, also if it is open already (the page keeps the open
@@ -1024,6 +1025,90 @@ def check_levels(browser):
         f'#graph .node[data-id="{qid}"] > rect.box',
         "document.querySelector('#details .queue-levels')"
         "?.textContent.includes('underruns')"), "no queue details"
+
+
+# Hovers a value marked for charting and clicks its chart button.
+def chart_value(browser, selector):
+    browser.eval(f"document.querySelector({json.dumps(selector)})"
+                 ".dispatchEvent(new PointerEvent('pointerover', "
+                 "{bubbles: true}))")
+    add = "document.querySelector('.chart-add-value')"
+    assert browser.wait(f"!{add}.hidden"), f"no chart button on {selector}"
+    # Clicked at once: a real mouse elsewhere would start its hide timer.
+    browser.eval(f"{add}.click()")
+
+
+CHART = "document.getElementById('chart-canvas').dataset"
+LEGEND = "[...document.querySelectorAll('#chart-legend .chart-series')]" \
+    ".map(s => s.textContent.replace(/×$/, ''))"
+
+
+# A file the charts offer (PNG or CSV): its name, type and text.
+def chart_download(browser, button):
+    browser.eval("window.offered = null; HTMLAnchorElement.prototype.click ="
+                 " function () { window.offered = [this.href, this.download];"
+                 " };")
+    browser.click(button)
+    assert browser.wait("!!window.offered"), f"{button}: nothing offered"
+    return browser.eval(
+        "fetch(window.offered[0]).then(async r => { const b = await r.blob();"
+        " return {name: window.offered[1], type: b.type, size: b.size, "
+        "text: b.type.startsWith('text') ? await b.text() : ''}; })")
+
+
+# Charts, live: a queue's fill over time; the window, pause; kept in the
+# browser across a reload.
+def check_charts_live(browser):
+    browser.eval("localStorage.removeItem('pipeline-monitor.charts')")
+    browser.call("Page.reload")
+    assert browser.wait(f"!!{element_selector('queue0')}", timeout=10)
+    assert browser.eval("!document.getElementById('charts-counter').hidden"), \
+        "no Charts button"
+    open_panel(browser, "charts")
+    assert browser.eval("!document.getElementById('chart-empty').hidden"), \
+        "an empty chart does not say how to add a value"
+    close_panel(browser, "charts")
+    qid = browser.eval(f"{element_selector('queue0')}?.dataset.id")
+    assert browser.click_until(
+        f'#graph .node[data-id="{qid}"] > rect.box',
+        "!!document.querySelector('#details .queue-levels dd[data-chart]')")
+    chart_value(browser, "#details .queue-levels dd[data-chart$='|buffers']")
+    assert browser.wait("!document.getElementById('charts-panel').hidden"), \
+        "adding a value did not open the charts"
+    assert browser.wait(f"{LEGEND}.join() === 'queue0 buffers (buffers)'"), \
+        browser.eval(LEGEND)
+    assert browser.wait(f"Number({CHART}.points) >= 4", timeout=10), \
+        f"no points drawn: {browser.eval(f'JSON.stringify({CHART})')}"
+    # The default window: 5 min up to now.
+    span = browser.eval(f"{CHART}.to - {CHART}.from")
+    assert abs(span - 300e6) < 1e6, span
+    browser.click("#chart-windows button:first-child")
+    assert browser.wait(f"Math.abs({CHART}.to - {CHART}.from - 60e6) < 1e6")
+    # Paused: the view stays where it was.
+    browser.click("#chart-pause")
+    to = browser.eval(f"{CHART}.to")
+    time.sleep(1)
+    browser.eval("document.getElementById('chart-canvas').dispatchEvent("
+                 "new PointerEvent('pointermove'))")
+    assert browser.eval(f"{CHART}.to") == to, "paused, but the chart moved"
+    browser.click("#chart-pause")
+    assert browser.wait(f"{CHART}.to > {to}"), "resumed, but it stays"
+    # The setup comes back after a reload; the points start again.
+    browser.call("Page.reload")
+    assert browser.wait(f"!!{element_selector('queue0')}", timeout=10)
+    open_panel(browser, "charts")
+    assert browser.wait(f"{LEGEND}.join() === 'queue0 buffers (buffers)'"), \
+        "the chart is not kept after a reload"
+    assert browser.eval("document.querySelector('#chart-windows "
+                        "[aria-pressed=\"true\"]').textContent") == "1 min"
+    browser.click("#chart-legend .chart-series-remove")
+    assert browser.wait(f"{LEGEND}.length === 0"), browser.eval(
+        "(b => { const r = b.getBoundingClientRect(); const t = document."
+        "elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return "
+        "JSON.stringify([r, t?.outerHTML.slice(0, 120)]); })(document."
+        "querySelector('#chart-legend .chart-series-remove'))")
+    browser.click("#chart-windows button:nth-child(2)")
+    close_panel(browser, "charts")
 
 
 def check_properties(browser):
@@ -2757,6 +2842,7 @@ def check_viewer(browser, rows, url):
     check_finding_age(browser, os.path.join(RECORDINGS, name))
     check_performance_recording(browser, os.path.join(RECORDINGS, name))
     check_switch_recordings(browser, os.path.join(RECORDINGS, name))
+    check_charts_recording(browser, os.path.join(RECORDINGS, name))
 
     # Back to the live page for the rest.
     browser.call("Page.navigate", url="about:blank")
@@ -4370,6 +4456,98 @@ def check_switch_recordings(browser, good):
                         "'viewing').hidden"), "the page is not empty"
     os.remove(a)
     os.remove(b)
+
+
+# Charts from a recording's values: two units in two lanes, counters per
+# second, the cursor at the slider, a click to move it, PNG and CSV.
+def check_charts_recording(browser, good):
+    with open(good) as f:
+        header = json.loads(f.readline())
+    started = header["started"]
+    graph = {"type": "graph", "protocol": 1, "time": started, "links": [],
+             "threads": [], "pipelines": [{
+                 "id": 1, "name": "p", "path": "p", "factory": "pipeline",
+                 "type": "GstPipeline", "bin": True, "state": "PLAYING",
+                 "pads": [], "children": [{
+                     "id": 2, "name": "in", "path": "p/in",
+                     "factory": "srtsrc", "type": "GstSRTSrc", "bin": False,
+                     "state": "PLAYING", "children": [], "pads": []}]}]}
+    # 21 s: the round trip 10, 11… 30 ms; 5 packets lost a second.
+    levels = [{"type": "levels", "protocol": 1,
+               "time": started + i * 1000000, "queues": [], "pipelines": [],
+               "sinks": [], "qos": [], "transport": [{
+                   "element": 2, "path": "p/in", "kind": "srt-receive",
+                   "links": [{"packets": 100 * i, "lost": 5 * i,
+                              "retransmitted": 5 * i, "dropped": 0,
+                              "rtt_ms": 10 + i, "rate_mbps": 2.0,
+                              "latency_ms": 120}]}]} for i in range(21)]
+    end = {"type": "end", "protocol": 1, "time": started + 20000000,
+           "reason": "stopped"}
+    browser.eval("localStorage.removeItem('pipeline-monitor.charts')")
+    path = open_messages(browser, {**header, "view": {"selected": "p/in"}},
+                         [graph, *levels, end], "charts.jsonl")
+    move_slider(browser, 1000)
+    assert browser.wait("!!document.querySelector('#details "
+                        ".element-transport dd[data-chart$=\"|rtt_ms\"]')"), \
+        "no chartable RTT"
+    chart_value(browser, "#details dd[data-chart$='|rtt_ms']")
+    chart_value(browser, "#details dd[data-chart$='|latency_ms']")
+    chart_value(browser, "#details dd[data-chart$='|lost']")
+    assert browser.wait(f"{LEGEND}.length === 3"), browser.eval(LEGEND)
+    assert browser.eval(LEGEND) == ["in RTT (ms)", "in latency (ms)",
+                                    "in lost (/s)"]
+    # ms and /s: two lanes; the whole recording; no live window.
+    assert browser.wait(f"{CHART}.lanes === '2'"), \
+        browser.eval(f"JSON.stringify({CHART})")
+    assert browser.eval(f"Number({CHART}.to) - Number({CHART}.from)") == \
+        20000000
+    assert browser.eval("document.getElementById('chart-windows').hidden && "
+                        "document.getElementById('chart-pause').hidden")
+    # The cursor follows the slider.
+    move_slider(browser, 500)
+    assert browser.wait(f"Number({CHART}.at) === {started + 10000000}"), \
+        browser.eval(f"{CHART}.at")
+    # Hovering: each value near there.
+    box = browser.eval("(r => [r.x, r.y, r.width, r.height])(document."
+                       "getElementById('chart-canvas').getBoundingClientRect())")
+    left = 64
+    width = box[2] - 12 - left
+    x = box[0] + left + width * 0.25
+    browser.call("Input.dispatchMouseEvent", type="mouseMoved", x=x,
+                 y=box[1] + 20)
+    assert browser.wait(f"{CHART}.readout.includes('in RTT')")
+    readout = dict(json.loads(browser.eval(f"{CHART}.readout")))
+    assert readout["in RTT"] == 15 and readout["in lost"] == 5, readout
+    # A click there moves the slider.
+    browser.call("Input.dispatchMouseEvent", type="mousePressed", x=x,
+                 y=box[1] + 20, button="left", clickCount=1)
+    browser.call("Input.dispatchMouseEvent", type="mouseReleased", x=x,
+                 y=box[1] + 20, button="left", clickCount=1)
+    assert browser.wait("Math.abs(document.getElementById('seek').value - "
+                        "250) <= 2"), browser.eval(
+                            "document.getElementById('seek').value")
+    csv = chart_download(browser, "#chart-csv")
+    assert csv["name"].endswith("-chart-1.csv"), csv["name"]
+    lines = csv["text"].strip().split("\n")
+    assert lines[0] == ('"seconds","time","in RTT (ms)","in latency (ms)",'
+                        '"in lost (/s)"'), lines[0]
+    assert len(lines) == 22, len(lines)
+    assert lines[1].split(",")[0] == "0.000" and \
+        lines[1].split(",")[2:] == ["10", "120", ""], lines[1]
+    assert lines[-1].split(",")[0] == "20.000" and \
+        lines[-1].split(",")[2:] == ["30", "120", "5"], lines[-1]
+    png = chart_download(browser, "#chart-png")
+    assert png["type"] == "image/png" and png["size"] > 2000 and \
+        png["name"].endswith(".png"), png
+    # Another chart, its own values; the first one kept.
+    browser.click("#chart-add")
+    assert browser.wait("!document.getElementById('chart-empty').hidden")
+    browser.click(".chart-tab:first-child")
+    assert browser.wait(f"{LEGEND}.length === 3")
+    browser.click("#viewing-close")
+    browser.eval("localStorage.removeItem('pipeline-monitor.charts')")
+    close_panel(browser, "charts")
+    os.remove(path)
 
 
 def element_path_id(graph, name):

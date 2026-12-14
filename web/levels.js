@@ -3,6 +3,7 @@
 
 // Queue levels and pipeline times from the "levels" message.
 
+import { chartKey } from "./charts.js";
 import { formatBytes, formatSpan, formatStamp } from "./units.js";
 
 const LIMITS = [["buffers", "buffers"], ["bytes", "bytes"], ["time", "time"]];
@@ -212,14 +213,15 @@ export function queueRows(queue, unit, padName) {
   if (queue.kind === "appsrc" || queue.kind === "appsink")
     return appRows(queue, unit);
   const rows = [];
-  for (const level of queue.levels) {
+  queue.levels.forEach((level, i) => {
     const prefix = level.pad ? `${padName(level.pad)} ` : "";
     for (const [key] of LIMITS) {
       const max = queue.limits[key];
       rows.push([`${prefix}${key}`, `${amount(key, level[key], unit)} / ` +
-        (max ? amount(key, max, unit) : "no limit")]);
+        (max ? amount(key, max, unit) : "no limit"), undefined,
+      chartKey("queue", queue.path, i, key)]);
     }
-  }
+  });
   rows.push(["overruns", String(queue.overruns)]);
   rows.push(["underruns", String(queue.underruns)]);
   if (queue.buffering !== null)
@@ -247,12 +249,15 @@ export function sinkRows(sink, unit) {
   else {
     // The worst one: the least early (min), or the latest (max).
     rows.push(["arrives", `avg ${when(m.avg)} · ${m.min >= 0 ? "min" : "max"} ` +
-      `${when(m.min)}`, arrives]);
-    rows.push(["late", `${m.late} of ${m.buffers}`, "In the last second."]);
+      `${when(m.min)}`, arrives, chartKey("sink", sink.path, 0, "avg")]);
+    rows.push(["late", `${m.late} of ${m.buffers}`, "In the last second.",
+      chartKey("sink", sink.path, 0, "late")]);
   }
-  rows.push(["rendered", String(sink.rendered), "Shown so far."]);
+  rows.push(["rendered", String(sink.rendered), "Shown so far.",
+    chartKey("sink", sink.path, 0, "rendered")]);
   rows.push(["dropped", String(sink.dropped),
-    "Too late to show (past max-lateness)."]);
+    "Too late to show (past max-lateness).",
+    chartKey("sink", sink.path, 0, "dropped")]);
   if (sink.ts_offset)
     rows.push(["ts-offset", formatSpan(sink.ts_offset, unit),
       `Shown that much ${sink.ts_offset > 0 ? "later" : "earlier"}.`]);
@@ -271,7 +276,8 @@ export function qosRows(qos) {
   const total = qos.processed === null ? null : qos.processed + qos.dropped;
   return [["dropped", total === null ? String(qos.dropped)
     : `${qos.dropped} of ${total}`,
-  "Buffers, in its QoS messages: dropped before the sink."]];
+  "Buffers, in its QoS messages: dropped before the sink.",
+  chartKey("qos", qos.path, 0, "dropped")]];
 }
 
 // A webrtcbin (since 0.17): the connection, its route, and a row per
@@ -331,13 +337,15 @@ export function transportRows(t, unit) {
   if (t.kind === "webrtc")
     return webrtcRows(t);
   if (t.kind === "rtp") {
+    const k = (field) => chartKey("rtp", t.path, 0, field);
     const rows = [
-      ["pushed", n(t.pushed), "Packets passed on so far."],
-      ["lost", n(t.lost), "Never arrived."],
-      ["late", n(t.late), "Arrived after their time: dropped."],
-      ["duplicates", n(t.duplicates), "Arrived more than once."],
+      ["pushed", n(t.pushed), "Packets passed on so far.", k("pushed")],
+      ["lost", n(t.lost), "Never arrived.", k("lost")],
+      ["late", n(t.late), "Arrived after their time: dropped.", k("late")],
+      ["duplicates", n(t.duplicates), "Arrived more than once.",
+        k("duplicates")],
       ["jitter", formatSpan(t.jitter, unit), "Average variation in when " +
-        "packets arrive."],
+        "packets arrive.", k("jitter")],
     ];
     if (t.rtx_requests)
       rows.push(["retransmission", `${t.rtx_success} of ${t.rtx_requests}` +
@@ -349,20 +357,23 @@ export function transportRows(t, unit) {
   const rows = [];
   t.links.forEach((l, i) => {
     const p = t.links.length > 1 ? `caller ${i + 1} ` : "";
+    const k = (field) => chartKey("srt", t.path, i, field);
     rows.push(
       [`${p}packets`, n(l.packets), receive ? "Received so far."
-        : "Sent so far."],
+        : "Sent so far.", k("packets")],
       [`${p}lost`, n(l.lost), receive ? "Missing on arrival; asked for " +
-        "again." : "Reported missing by the receiver."],
+        "again." : "Reported missing by the receiver.", k("lost")],
       [`${p}retransmitted`, n(l.retransmitted), receive
-        ? "Arrived again after being asked for." : "Sent again."],
-      [`${p}dropped`, n(l.dropped), "Not through within the latency: gone."],
+        ? "Arrived again after being asked for." : "Sent again.",
+      k("retransmitted")],
+      [`${p}dropped`, n(l.dropped), "Not through within the latency: gone.",
+        k("dropped")],
       [`${p}RTT`, l.rtt_ms === null ? "—" : `${l.rtt_ms} ms`,
-        "Round trip time."],
+        "Round trip time.", k("rtt_ms")],
       [`${p}rate`, l.rate_mbps === null ? "—" : `${l.rate_mbps} Mbit/s`,
-        receive ? "Receiving now." : "Sending now."],
+        receive ? "Receiving now." : "Sending now.", k("rate_mbps")],
       [`${p}latency`, l.latency_ms === null ? "—" : `${l.latency_ms} ms`,
-        "Agreed with the other side."]);
+        "Agreed with the other side.", k("latency_ms")]);
   });
   if (!t.links.length)
     rows.push(["connection", "none yet", "No caller connected."]);

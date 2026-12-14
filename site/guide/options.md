@@ -66,6 +66,16 @@ file each time; up to `record-problems-max` files and
 `record-problems-size` in a run. A crash is not saved: for that, use the
 system's crash dump.
 
+<h3 id="overnight">A whole night, charted</h3>
+
+To see how values change over hours (a queue filling, the round trip
+rising, memory growing) with no one watching, record everything and chart
+the recording the next morning:
+`GST_TRACERS="pipeline-monitor(record=on,record-file-max=1G,record-total-max=2G)"`.
+A busy program writes about 10 kB a second, so the default 100M lasts
+about 3 hours. With the page open instead, **All** in the Charts panel
+shows everything since a value was charted, up to a day.
+
 <h3 id="remote">On another machine</h3>
 
 The page listens on this machine only, by default. To watch a program
