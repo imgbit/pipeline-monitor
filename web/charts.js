@@ -14,6 +14,9 @@ const KEEP_US = 24 * 3600e6;
 export const WINDOWS = [["1 min", 60e6], ["5 min", 300e6], ["30 min", 1800e6],
   ["All", null]];
 const NO_DATA_AFTER = 5000;
+// A counter's change over more than this is no rate: the values stopped
+// in between (recordings keep one a second, live is 4 a second).
+const COUNT_GAP_US = 2.5e6;
 // Why a value may have none, by kind (live).
 const WHY_NONE = {
   pad: "Only while its pad is pinned",
@@ -215,7 +218,8 @@ function pointsFrom(key, info, messages) {
       out.push([m.time, raw]);
       continue;
     }
-    if (prev && m.time > prev[0] && raw >= prev[1])
+    if (prev && m.time > prev[0] && raw >= prev[1] &&
+        m.time - prev[0] <= COUNT_GAP_US)
       out.push([m.time, (raw - prev[1]) * 1e6 / (m.time - prev[0])]);
     prev = [m.time, raw];
   }
@@ -492,7 +496,8 @@ export class ChartsView {
       if (info.count) {
         const p = this.prev.get(key);
         this.prev.set(key, [m.time, raw]);
-        if (!p || m.time <= p[0] || raw < p[1])
+        if (!p || m.time <= p[0] || raw < p[1] ||
+            m.time - p[0] > COUNT_GAP_US)
           continue;
         v = (raw - p[1]) * 1e6 / (m.time - p[0]);
       }
@@ -693,6 +698,7 @@ export class ChartsView {
     const laneH = (bottom - 4) / Math.max(units.length, 1);
     const readout = [];
     let drawn = 0;
+    let segments = 0;
     const hoverT = this.hover !== null && this.hover >= left
       ? this.timeAt(this.hover) : null;
     units.forEach((laneKey, li) => {
@@ -744,18 +750,25 @@ export class ChartsView {
           ctx.lineTo(col, y(cLo));
           ctx.lineTo(col, y(cHi));
         };
-        let started = false;
+        // Where values are missing the line breaks: two points further
+        // apart than 3 times its usual spacing (at least 1 s).
+        const gap = Math.max(1e6, 3 * usualSpacing(s.points));
+        let last = null;
         for (const [t, v] of s.points) {
           if (t < from || t > to)
             continue;
           drawn++;
           const px = Math.round(x(t));
+          const broken = last !== null && t - last > gap;
+          if (last === null || broken) {
+            flush();
+            col = null;
+            ctx.moveTo(px, y(v));
+            segments++;
+          }
+          last = t;
           if (px !== col) {
             flush();
-            if (!started) {
-              ctx.moveTo(px, y(v));
-              started = true;
-            }
             col = px;
             cLo = cHi = v;
           } else {
@@ -813,7 +826,8 @@ export class ChartsView {
     // What was drawn, for the tests (the page's own canvas only).
     if (ctx.canvas === this.nodes.canvas)
       Object.assign(ctx.canvas.dataset, { lanes: units.length,
-        points: drawn, from, to, at: v ? v.at : "", zero: zero ?? "",
+        points: drawn, segments, from, to, at: v ? v.at : "",
+        zero: zero ?? "",
         readout: JSON.stringify(readout.map(([s, value]) => [s.info.label,
           value])) });
     this.legend(all);
@@ -907,6 +921,19 @@ export class ChartsView {
     download(new Blob([this.csv()], { type: "text/csv" }),
       this.fileName("csv"));
   }
+}
+
+// The usual time between a series' points: the median of up to 200 of
+// its spacings.
+function usualSpacing(points) {
+  const step = Math.max(1, Math.floor(points.length / 200));
+  const gaps = [];
+  for (let i = step; i < points.length; i += step)
+    gaps.push(points[i][0] - points[i - 1][0]);
+  if (!gaps.length)
+    return 0;
+  gaps.sort((a, b) => a - b);
+  return gaps[gaps.length >> 1];
 }
 
 function nearest(points, t) {

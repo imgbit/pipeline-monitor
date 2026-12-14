@@ -2913,6 +2913,7 @@ def check_viewer(browser, rows, url):
     check_performance_recording(browser, os.path.join(RECORDINGS, name))
     check_switch_recordings(browser, os.path.join(RECORDINGS, name))
     check_charts_recording(browser, os.path.join(RECORDINGS, name))
+    check_chart_gaps(browser, os.path.join(RECORDINGS, name))
 
     # Back to the live page for the rest.
     browser.call("Page.navigate", url="about:blank")
@@ -4665,6 +4666,62 @@ def check_charts_recording(browser, good):
                         "document.querySelector('#chart-legend .no-data "
                         ".chart-no-data'))"), browser.eval(LEGEND)
     browser.eval("document.getElementById('none-value').remove()")
+    browser.click("#viewing-close")
+    browser.eval("localStorage.removeItem('pipeline-monitor.charts')")
+    close_panel(browser, "charts")
+    os.remove(path)
+
+
+# Values that stop for a while (a link cut): the lines break there, and
+# a counter's rate does not span the gap.
+def check_chart_gaps(browser, good):
+    with open(good) as f:
+        header = json.loads(f.readline())
+    started = header["started"]
+    graph = {"type": "graph", "protocol": 1, "time": started, "links": [],
+             "threads": [], "pipelines": [{
+                 "id": 1, "name": "p", "path": "p", "factory": "pipeline",
+                 "type": "GstPipeline", "bin": True, "state": "PLAYING",
+                 "pads": [], "children": [{
+                     "id": 2, "name": "in", "path": "p/in",
+                     "factory": "srtsrc", "type": "GstSRTSrc", "bin": False,
+                     "state": "PLAYING", "children": [], "pads": []}]}]}
+
+    def link(i):
+        return {"packets": 100 * i, "lost": 5 * i, "retransmitted": 0,
+                "dropped": 0, "rtt_ms": 10 + i, "rate_mbps": 2.0,
+                "latency_ms": 120}
+    # Values from 0 to 8 s and from 15 to 20 s; none in between.
+    levels = [{"type": "levels", "protocol": 1,
+               "time": started + i * 1000000, "queues": [], "pipelines": [],
+               "sinks": [], "qos": [], "transport": [{
+                   "element": 2, "path": "p/in", "kind": "srt-receive",
+                   "links": [link(i)]}]}
+              for i in [*range(9), *range(15, 21)]]
+    end = {"type": "end", "protocol": 1, "time": started + 20000000,
+           "reason": "stopped"}
+    browser.eval("localStorage.removeItem('pipeline-monitor.charts')")
+    path = open_messages(browser, header, [graph, *levels, end], "gaps.jsonl")
+    assert browser.wait(f"!!{element_selector('in')}")
+    open_panel(browser, "charts")
+    browser.click("#chart-add")
+    assert browser.wait("document.activeElement?.classList.contains("
+                        "'chart-tab-input')")
+    browser.eval("document.activeElement.blur()")
+    browser.eval("(d => { d.id = 'gap-value'; d.dataset.chart = "
+                 "'srt|p/in|0|rtt_ms\\nsrt|p/in|0|lost'; d.textContent = 'x'; "
+                 "document.body.append(d); })(document.createElement('span'))")
+    chart_value(browser, "#gap-value", "all of them")
+    assert browser.wait(f"{LEGEND}.length === 2"), browser.eval(LEGEND)
+    # Two lines, each in two pieces.
+    assert browser.wait(f"{CHART}.segments === '4'"), \
+        browser.eval(f"JSON.stringify({CHART})")
+    csv = chart_download(browser, "#chart-csv")["text"].strip().split("\n")
+    rows = {line.split(",")[0]: line.split(",")[2:] for line in csv[1:]}
+    # The rate right after the gap would span it: none there.
+    assert rows["15.000"] == ["25", ""], rows["15.000"]
+    assert rows["16.000"] == ["26", "5"], rows["16.000"]
+    browser.eval("document.getElementById('gap-value').remove()")
     browser.click("#viewing-close")
     browser.eval("localStorage.removeItem('pipeline-monitor.charts')")
     close_panel(browser, "charts")
