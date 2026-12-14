@@ -62,7 +62,7 @@ sudo apt install ./pipeline-monitor_*.deb
 It goes where the system's GStreamer finds it. To update, install a newer
 `.deb` the same way.
 
-On macOS with Homebrew:
+On macOS with Homebrew (Apple Silicon):
 
 ```sh
 brew tap imgbit/tap
@@ -73,7 +73,8 @@ export GST_PLUGIN_PATH="$(brew --prefix)/lib/gstreamer-1.0"
 
 Homebrew's GStreamer finds plugins only through `GST_PLUGIN_PATH`. Update
 with `brew upgrade`. Installed before Homebrew 7? Run `brew trust
-imgbit/tap` once, then `brew upgrade`.
+imgbit/tap` once, then `brew upgrade`. On an Intel Mac, use the zip
+below: Homebrew no longer supports Intel Macs.
 
 On macOS with the official GStreamer.framework (Apple Silicon and Intel)
 or on Windows with the official GStreamer MSVC package (x86_64), both 1.28

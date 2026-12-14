@@ -14,10 +14,11 @@ time, SRT and RTP losses, and the elements' properties. It is a GStreamer tracer
 
 - **Ubuntu 24.04, Debian 12** (amd64, arm64): download the `.deb` from the
   latest release and `sudo apt install ./pipeline-monitor_*.deb`.
-- **macOS with Homebrew:**
+- **macOS with Homebrew** (Apple Silicon):
   `brew tap imgbit/tap`, `brew trust imgbit/tap` (Homebrew 7 and newer),
   `brew install pipeline-monitor`, then
-  `export GST_PLUGIN_PATH="$(brew --prefix)/lib/gstreamer-1.0"`.
+  `export GST_PLUGIN_PATH="$(brew --prefix)/lib/gstreamer-1.0"`. On an
+  Intel Mac, use the zip below: Homebrew no longer supports Intel Macs.
 - **macOS with the official GStreamer.framework, Windows with the official
   MSVC package** (GStreamer 1.28 or newer): download the zip, unpack it,
   set `GST_PLUGIN_PATH` to its folder. The zips are not signed: on macOS
