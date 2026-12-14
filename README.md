@@ -92,7 +92,7 @@ built yourself, e.g. with Cerbero), build from source.
 
 ```sh
 docker build -t pipeline-monitor -f packaging/docker/Dockerfile \
-  https://github.com/imgbit/pipeline-monitor.git#v0.18.1
+  https://github.com/imgbit/pipeline-monitor.git#v0.19.0
 docker run --rm -p 127.0.0.1:8765:8765 pipeline-monitor
 ```
 
