@@ -3,7 +3,7 @@
 
 // Queue levels and pipeline times from the "levels" message.
 
-import { chartKey } from "./charts.js";
+import { chartKey } from "./chart-series.js";
 import { formatBytes, formatSpan, formatStamp } from "./units.js";
 
 const LIMITS = [["buffers", "buffers"], ["bytes", "bytes"], ["time", "time"]];

@@ -5,7 +5,7 @@
 // each thread's CPU over the last minute, from "performance" messages.
 
 import { formatBytes } from "./units.js";
-import { chartKey } from "./charts.js";
+import { chartKey } from "./chart-series.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 // A thread at this share of one core or more cannot go faster.

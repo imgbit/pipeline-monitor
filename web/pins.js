@@ -5,7 +5,7 @@
 // or detached (fixed on screen). Pins are kept per pad path, so they come
 // back after a reload or when the pad is created again.
 
-import { chartKey } from "./charts.js";
+import { chartKey } from "./chart-series.js";
 import { AudioMeter } from "./meters.js";
 import { PadEvents } from "./padevents.js";
 import { PadMeta } from "./padmeta.js";

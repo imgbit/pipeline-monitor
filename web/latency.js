@@ -3,7 +3,7 @@
 
 // Latency per element from the "latency" message.
 
-import { chartKey } from "./charts.js";
+import { chartKey } from "./chart-series.js";
 import { formatSpan } from "./units.js";
 
 // Most outputs unmatched: the element makes new timestamps.

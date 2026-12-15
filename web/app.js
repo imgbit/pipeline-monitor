@@ -22,8 +22,8 @@ import { cannotMeasure, latencyRows } from "./latency.js";
 import { Measuring } from "./measure.js";
 import { FindingsView } from "./findings.js";
 import { RecordingsView } from "./recordings.js";
-import { CHART_ICON, ChartsView, chartButtons, chartKey }
-  from "./charts.js";
+import { CHART_ICON, ChartsView, chartButtons } from "./charts.js";
+import { chartKey } from "./chart-series.js";
 import { Dock } from "./dock.js";
 import { dotToRecording, factories, looksLikeDot } from "./dot.js";
 
