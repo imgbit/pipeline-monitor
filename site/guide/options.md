@@ -22,7 +22,7 @@ GST_TRACERS="pipeline-monitor(port=9000,record=on)" ./my-program
 | `black-after=5s` | off | a black picture this long at a sink is a problem (off by default: dark scenes and fades are black too); `black-after=0` for every black frame |
 | `silence-after=30s` | `30s` | sound gone this long at a sink, or one of two channels silent while the other plays; `off` for none |
 | `clipping=off`, `dropouts=off` | on | no clipping or audio dropout problems |
-| `ignore=frozen:display+clipping` | – | problems not to report: a kind everywhere (`clipping`), or at one element (`frozen:display`: its name, or its path such as `pipeline0/display`), joined by `+`. They are not shown, counted, or recorded |
+| `ignore=frozen:display+clipping` | – | problems not to report: a kind everywhere (`clipping`), or at one element (`frozen:display`: its name, or its path such as `pipeline0/display`), joined by `+`. They are not shown, counted, or recorded; a kind it does not know (a typo) is reported when the program starts |
 | `recordings=PATH` | `~/.local/share/pipeline-monitor/recordings` (Windows: `%LOCALAPPDATA%\pipeline-monitor\recordings`) | where recordings go (on Windows write the path with `/`) |
 | `record-file-max=SIZE` | `100M` | a recording ends at this size |
 | `record-total-max=SIZE` | `1G` | above this, the oldest recordings are deleted |

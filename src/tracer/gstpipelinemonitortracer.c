@@ -1275,7 +1275,8 @@ gst_pipeline_monitor_tracer_constructed (GObject * object)
 
     if (bad != NULL)
       g_printerr ("pipeline-monitor: ignore: cannot read %s (KIND or "
-          "KIND:ELEMENT, joined by +)\n", bad);
+          "KIND:ELEMENT, joined by +; KIND a kind of problem, as a "
+          "problem's id begins: frozen, clipping…)\n", bad);
     g_free (bad);
   }
   pm_server_set_recordings (self->server, &record);

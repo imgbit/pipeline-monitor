@@ -381,7 +381,8 @@ pm_ignore_new (const gchar * spec, gchar ** bad)
     gchar *kind = g_strstrip (colon ? g_strndup (parts[i], colon - parts[i]) :
         g_strdup (parts[i]));
 
-    if (*kind == '\0' || (colon != NULL && colon[1] == '\0')) {
+    if (*kind == '\0' || (colon != NULL && colon[1] == '\0') ||
+        !pm_finding_kind_known (kind, -1)) {
       if (*parts[i] != '\0')
         g_string_append_printf (unread, "%s%s", unread->len ? ", " : "",
             parts[i]);
@@ -470,6 +471,57 @@ key_new (guint64 id)
   return key;
 }
 
+/* Every kind of problem, and whether it means data stopped moving. A new
+ * kind goes here first (finding_new warns about one that is not). */
+static const struct
+{
+  const gchar *name;
+  gboolean stops;
+} kinds[] = {
+  { "flow", TRUE }, { "blocked", TRUE }, { "stuck", TRUE },
+  { "starved", TRUE }, { "full", TRUE }, { "stalled", TRUE },
+  { "frozen", TRUE }, { "black", TRUE }, { "silence", TRUE },
+  { "channel-silent", TRUE }, { "dropouts", TRUE }, { "drift", TRUE },
+  { "link", FALSE }, { "missing", FALSE }, { "silent", FALSE },
+  { "dropping", FALSE }, { "late", FALSE }, { "behind", FALSE },
+  { "qos", FALSE }, { "busy", FALSE }, { "leftovers", FALSE },
+  { "clipping", FALSE },
+  { "app-bytes", FALSE }, { "app-latency", FALSE }, { "app-grows", FALSE },
+  { "app-full", FALSE }, { "app-segment", FALSE },
+  { "srt-dropped", FALSE }, { "rtp-lost", FALSE },
+  { "webrtc-failed", FALSE }, { "webrtc-disconnected", FALSE },
+  { "webrtc-loss", FALSE }, { "webrtc-keyframes", FALSE },
+};
+
+static gint
+kind_index (const gchar * name, gssize len)
+{
+  gsize n;
+  guint i;
+
+  if (name == NULL)
+    return -1;
+  n = len < 0 ? strlen (name) : (gsize) len;
+  for (i = 0; i < G_N_ELEMENTS (kinds); i++)
+    if (strlen (kinds[i].name) == n && strncmp (kinds[i].name, name, n) == 0)
+      return i;
+  return -1;
+}
+
+gboolean
+pm_finding_kind_known (const gchar * name, gssize len)
+{
+  return kind_index (name, len) >= 0;
+}
+
+gboolean
+pm_finding_kind_stops (const gchar * name, gssize len)
+{
+  gint i = kind_index (name, len);
+
+  return i >= 0 && kinds[i].stops;
+}
+
 /* A finding at an element, or at one of its pads (pad 0: none). Its id is
  * the kind and the place's path, the same in every run. */
 static PmFinding *
@@ -478,6 +530,7 @@ finding_new (const gchar * kind, PmSeverity severity, guint64 element,
 {
   PmFinding *f = g_new0 (PmFinding, 1);
 
+  g_warn_if_fail (pm_finding_kind_known (kind, -1));
   f->id = g_strdup_printf ("%s:%s", kind, pad_path ? pad_path :
       path ? path : "?");
   f->severity = severity;

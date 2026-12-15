@@ -1558,25 +1558,16 @@ send_findings (PmServer * self)
 
 static gboolean send_changes (PmServer * self);
 
-/* Kinds of problem that mean data is not moving: they save the last
- * seconds; of the others only errors do. */
+/* Kinds of problem that mean data is not moving save the last seconds; of
+ * the others only errors do. */
 static gboolean
 flight_worth (const gchar * id, const gchar * severity)
 {
-  static const gchar *const stopped[] = { "full", "blocked", "stuck",
-    "starved", "flow", "stalled", "frozen", "black", "silence",
-    "channel-silent", "dropouts", "drift", NULL
-  };
   const gchar *colon = id ? strchr (id, ':') : NULL;
-  guint i;
 
   if (g_strcmp0 (severity, "error") == 0)
     return TRUE;
-  for (i = 0; colon != NULL && stopped[i]; i++)
-    if (strlen (stopped[i]) == (gsize) (colon - id) &&
-        strncmp (id, stopped[i], colon - id) == 0)
-      return TRUE;
-  return FALSE;
+  return colon != NULL && pm_finding_kind_stops (id, colon - id);
 }
 
 /* A problem (key: its id) to save the last seconds for, FLIGHT_AFTER_US

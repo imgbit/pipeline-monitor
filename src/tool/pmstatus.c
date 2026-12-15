@@ -2976,7 +2976,8 @@ pm_status_main (gint argc, gchar ** argv)
     ignore = pm_ignore_new (ignore_text, &bad);
     if (bad != NULL) {
       g_printerr ("pipeline-monitor: --ignore: cannot read %s (KIND or "
-          "KIND:ELEMENT, joined by +)\n", bad);
+          "KIND:ELEMENT, joined by +; KIND a kind of problem, as a "
+          "problem's id begins: frozen, clipping…)\n", bad);
       g_free (bad);
       return 2;
     }

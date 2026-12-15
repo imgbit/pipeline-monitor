@@ -36,8 +36,14 @@ void pm_findings_set_stalled_after (PmFindings * findings, gint ms);
 #define PM_SILENCE_AFTER_MS 30000
 void pm_findings_set_checks (PmFindings * findings, gint frozen_ms,
     gint black_ms, gint silence_ms);
+/* The kinds of problem (a finding's id starts with one, then ':'): whether
+ * name (its first len bytes, or all if len < 0) is one, and whether it
+ * means data stopped moving (problem recordings save those). */
+gboolean pm_finding_kind_known (const gchar * name, gssize len);
+gboolean pm_finding_kind_stops (const gchar * name, gssize len);
 /* Problems not to report: "KIND[:ELEMENT]+..." (ELEMENT: its name, or the
- * end of its path). bad: the parts it could not read (to free), or NULL. */
+ * end of its path). bad: the parts it could not read or whose kind it does
+ * not know (to free), or NULL. */
 typedef struct _PmIgnore PmIgnore;
 PmIgnore *pm_ignore_new (const gchar * spec, gchar ** bad);
 void pm_ignore_free (PmIgnore * ignore);

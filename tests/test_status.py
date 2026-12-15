@@ -299,6 +299,11 @@ def recording(tool, folder):
     code, _, err = status(tool, path, "--ignore", "flow:")
     check(code == 2 and "cannot read flow:" in err,
           f"an unreadable --ignore exits 2, not {code}", err)
+    # A kind it does not know (a typo) is not taken as ignoring nothing.
+    code, _, err = status(tool, path, "--ignore", "frozn+flow")
+    check(code == 2 and "cannot read frozn" in err and
+          "a kind of problem" in err,
+          f"an unknown kind in --ignore exits 2, not {code}", err)
 
     code, out, _ = status(tool, path, "--at", "0.5")
     check(code == 0, f"before the error exits 0, not {code}", out)
