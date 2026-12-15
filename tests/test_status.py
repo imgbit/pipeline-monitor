@@ -24,12 +24,19 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 
+# The last status command, its exit code and stderr: shown with a failure.
+last = None
+
+
 def status(tool, *args):
+    global last
     r = subprocess.run([tool, "status", *args], capture_output=True,
                        timeout=60)
     # Windows ends lines with \r\n.
-    return (r.returncode, r.stdout.decode("utf-8").replace("\r\n", "\n"),
-            r.stderr.decode("utf-8").replace("\r\n", "\n"))
+    out, err = (r.stdout.decode("utf-8").replace("\r\n", "\n"),
+                r.stderr.decode("utf-8").replace("\r\n", "\n"))
+    last = (args, r.returncode, err)
+    return r.returncode, out, err
 
 
 def start(serve, pipeline, options=""):
@@ -56,6 +63,10 @@ def start(serve, pipeline, options=""):
 def check(condition, what, output):
     if not condition:
         print(f"FAILED: {what}\n--- output ---\n{output}")
+        if last is not None:
+            args, code, err = last
+            print(f"--- last: status {' '.join(args)} ---\n"
+                  f"exit {code}\n--- its stderr ---\n{err}")
         sys.exit(1)
 
 
@@ -839,6 +850,9 @@ def watch(serve, tool):
 
 
 def main():
+    # The status output has arrows and the like, which Windows' console
+    # encoding cannot print: a failure's message would fail itself.
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     serve, tool = sys.argv[1], sys.argv[2]
     with tempfile.TemporaryDirectory() as folder:
         recording(tool, folder)
