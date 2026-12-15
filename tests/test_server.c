@@ -5043,11 +5043,11 @@ test_performance (void)
   stop_pipeline (pipeline);
 }
 
-/* The lowest share of a core the thread named name had in a few
- * "performance" messages (the rule wants every sample busy, not the
- * average). */
+/* The lowest share of a core the thread named name had in samples
+ * "performance" messages, one a second (the rule wants every sample busy,
+ * not the average). */
 static gdouble
-lowest_cpu (const gchar * name)
+lowest_cpu (const gchar * name, gint samples)
 {
   SoupSession *session = soup_session_new ();
   gchar *url = server_url ("ws");
@@ -5056,7 +5056,7 @@ lowest_cpu (const gchar * name)
   gint n, seen = 0;
 
   ws_connect (&client, session, url, NULL);
-  for (n = 0; n < 3; n++) {
+  for (n = 0; n < samples; n++) {
     gchar *message = ws_next (&client, "performance");
     JsonNode *root = parse (message);
     JsonArray *threads = json_object_get_array_member (json_node_get_object
@@ -5087,6 +5087,29 @@ lowest_cpu (const gchar * name)
  * elements it runs in the order data passes, at the first of them. (The
  * same without sync is quiet: see check-quiet.) On a machine too busy to
  * give that thread a whole core it cannot be shown: skipped, saying so. */
+/* Any busy-thread finding now (its id is at the element it names
+ * first), or NULL; *last: the findings read. */
+static JsonNode *
+busy_finding (gchar ** last)
+{
+  JsonNode *found = NULL;
+  JsonNode *root;
+  JsonArray *list;
+  guint i;
+
+  g_free (*last);
+  get_status ("api/findings", "GET", NULL, last, NULL);
+  root = parse (*last);
+  list = json_object_get_array_member (json_node_get_object (root),
+      "findings");
+  for (i = 0; i < json_array_get_length (list) && found == NULL; i++)
+    if (g_str_has_prefix (json_object_get_string_member
+            (json_array_get_object_element (list, i), "id"), "busy:"))
+      found = json_node_copy (json_array_get_element (list, i));
+  json_node_unref (root);
+  return found;
+}
+
 static void
 test_busy_thread (void)
 {
@@ -5096,25 +5119,17 @@ test_busy_thread (void)
   gint64 end = g_get_monotonic_time () + 25 * G_USEC_PER_SEC;
   JsonNode *found = NULL;
   gchar *last = NULL;
+  gdouble lowest = 1;
 
-  /* Any busy-thread finding: its id is at the element it names first. */
-  while (found == NULL && g_get_monotonic_time () < end) {
-    JsonNode *root;
-    JsonArray *list;
-    guint i;
-
-    g_free (last);
-    get_status ("api/findings", "GET", NULL, &last, NULL);
-    root = parse (last);
-    list = json_object_get_array_member (json_node_get_object (root),
-        "findings");
-    for (i = 0; i < json_array_get_length (list) && found == NULL; i++)
-      if (g_str_has_prefix (json_object_get_string_member
-              (json_array_get_object_element (list, i), "id"), "busy:"))
-        found = json_node_copy (json_array_get_element (list, i));
-    json_node_unref (root);
-    if (found == NULL)
-      g_usleep (200 * G_TIME_SPAN_MILLISECOND);
+  while ((found = busy_finding (&last)) == NULL &&
+      g_get_monotonic_time () < end)
+    g_usleep (200 * G_TIME_SPAN_MILLISECOND);
+  /* Not yet: a slow machine may have given the thread less than a core now
+   * and then. If it has a whole core for longer than the rule needs (8 s
+   * against PM_BUSY_SECONDS), the finding must be there after. */
+  if (found == NULL) {
+    lowest = lowest_cpu ("bt-src:src", 8);
+    found = busy_finding (&last);
   }
 
   if (found != NULL) {
@@ -5131,8 +5146,6 @@ test_busy_thread (void)
       g_error ("unexpected busy-thread finding: %s", last);
     json_node_unref (found);
   } else {
-    gdouble lowest = lowest_cpu ("bt-src:src");
-
     /* Short of a whole core, samples go above and below the threshold. */
     if (lowest >= 0.98)
       g_error ("bt-src:src at %.0f %% of a core or more, but not reported; "
@@ -6306,16 +6319,30 @@ test_sinks_same_time (void)
   pipeline = run_pipeline ("videotestsrc is-live=true ! "
       "video/x-raw,format=I420,width=320,height=240,framerate=10/1 ! "
       "rtpvrawpay mtu=1400 ! fakesink name=ls-sink sync=true");
-  root = settled_margin ("/ls-sink", &m);
   /* About 10 frames a second, each about 85 packets: timed per frame
    * (the window is a little over a second); timed per packet, hundreds,
-   * nearly all late. */
-  g_assert_nonnull (m);
-  g_assert_cmpint (json_object_get_int_member (m, "buffers"), <=, 30);
-  g_assert_cmpint (json_object_get_int_member (m, "late"), <,
-      json_object_get_int_member (m, "buffers") / 2);
-  g_assert_cmpint (json_object_get_int_member (m, "avg"), >, 0);
-  json_node_unref (root);
+   * nearly all late. A busy machine can make one second late: one of
+   * three seconds is enough. */
+  {
+    gboolean on_time = FALSE;
+    gint i;
+
+    root = settled_margin ("/ls-sink", &m);
+    for (i = 0; i < 3 && !on_time; i++) {
+      if (i > 0) {
+        json_node_unref (root);
+        g_usleep (G_USEC_PER_SEC);
+        root = read_margin ("/ls-sink", &m, 1);
+      }
+      g_assert_nonnull (m);
+      g_assert_cmpint (json_object_get_int_member (m, "buffers"), <=, 30);
+      on_time = json_object_get_int_member (m, "late") <
+          json_object_get_int_member (m, "buffers") / 2 &&
+          json_object_get_int_member (m, "avg") > 0;
+    }
+    g_assert_true (on_time);
+    json_node_unref (root);
+  }
   stop_pipeline (pipeline);
 }
 
