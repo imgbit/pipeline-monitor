@@ -345,6 +345,7 @@ const charts = new ChartsView({
   timeMode: $("chart-time"),
   png: $("chart-png"),
   csv: $("chart-csv"),
+  svg: $("chart-svg"),
   legend: $("chart-legend"),
   empty: $("chart-empty"),
   canvas: $("chart-canvas"),

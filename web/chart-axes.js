@@ -17,7 +17,8 @@ export function scaled(unit, v) {
     return `${n} ${steps[i]}B${unit === "bytes/s" ? "/s" : ""}`;
   }
   const n = Math.abs(v) >= 100 ? Math.round(v)
-    : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2).replace(/\.?0+$/, "");
+    : Math.abs(v) >= 10 ? v.toFixed(1).replace(/\.0$/, "")
+      : v.toFixed(2).replace(/\.?0+$/, "");
   return unit === "%" ? `${n} %` : unit === "% of a core" ? `${n} %`
     : unit ? `${n} ${unit}` : String(n);
 }

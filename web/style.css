@@ -1179,7 +1179,7 @@ dl.sdp dl.fields dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere;
 .chart-tab-close { opacity: 0.7; }
 .chart-tab-close:hover { opacity: 1; }
 .chart-zoom { display: flex; align-items: center; gap: 4px; }
-.chart-zoom button, #chart-live, #chart-png, #chart-csv, #chart-clear, #chart-time { font-size: 12px; padding: 1px 6px; }
+.chart-zoom button, #chart-live, #chart-png, #chart-svg, #chart-csv, #chart-clear, #chart-time { font-size: 12px; padding: 1px 6px; }
 .chart-zoom button { min-width: 22px; }
 .chart-span { font-size: 12px; color: var(--muted); min-width: 9ch; text-align: center; white-space: nowrap; }
 #chart-live {

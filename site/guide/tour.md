@@ -96,7 +96,9 @@
   values again; **axis** switches the time axis between the time of day
   and the time elapsed. In a recording, the whole recording, with the
   slider's moment marked; click the chart to go there, drag to zoom in.
-  **PNG** saves the picture, **CSV** every value. **+** next to the tabs adds a
+  Zoomed in far enough, each measured point is a dot, and hovering shows
+  its value. **PNG** and **SVG** save the picture (SVG stays sharp at any
+  size), with the names of its lines; **CSV** every value. **+** next to the tabs adds a
   chart and names it; double click a name to change it. The charts are
   kept in this browser, not in recordings: open another recording and the
   same values are charted from it. For a whole night, see

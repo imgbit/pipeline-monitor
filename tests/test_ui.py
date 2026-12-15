@@ -26,6 +26,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from xml.etree import ElementTree
 
 PIPELINE = ("videotestsrc is-live=true ! jpegenc ! decodebin3 ! queue ! "
             "tee name=t ! queue ! videoconvert ! fakesink")
@@ -1064,7 +1065,7 @@ def chart_download(browser, button):
     return browser.eval(
         "fetch(window.offered[0]).then(async r => { const b = await r.blob();"
         " return {name: window.offered[1], type: b.type, size: b.size, "
-        "text: b.type.startsWith('text') ? await b.text() : ''}; })")
+        "text: /^text|svg/.test(b.type) ? await b.text() : ''}; })")
 
 
 # Charts, live: a queue's fill over time; the window, pause; kept in the
@@ -4696,6 +4697,19 @@ def check_charts_recording(browser, good):
     png = chart_download(browser, "#chart-png")
     assert png["type"] == "image/png" and png["size"] > 2000 and \
         png["name"].endswith(".png"), png
+    # Few points across the chart: each a dot (21 + 21 + 20).
+    assert browser.eval(f"{CHART}.dots") == "62", \
+        browser.eval(f"JSON.stringify({CHART})")
+    # SVG: the same drawing as a vector picture, with its legend.
+    svg = chart_download(browser, "#chart-svg")
+    assert svg["type"] == "image/svg+xml" and \
+        svg["name"].endswith("-chart-1.svg"), svg["name"]
+    tree = ElementTree.fromstring(svg["text"])
+    texts = [t.text for t in tree.iter("{http://www.w3.org/2000/svg}text")]
+    assert "in RTT (ms)" in texts and "in lost (/s)" in texts, texts
+    paths = list(tree.iter("{http://www.w3.org/2000/svg}path"))
+    assert len([p for p in paths if "A2.5" in p.get("d", "")]) == 3, \
+        "no dots in the SVG"
     # Zoomed in a recording: a drag picks a stretch (a quarter of 20 s),
     # double click: the whole again.
     chart_drag(browser, 0.25, 0.5)

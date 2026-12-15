@@ -9,6 +9,7 @@ import { COUNT_GAP_US, parse, pointsFrom, read, seriesInfo }
   from "./chart-series.js";
 import { clock, duration, nearest, niceStep, scaled, timeOfDay, timeTicks,
   usualSpacing } from "./chart-axes.js";
+import { SvgContext } from "./chart-svg.js";
 import { setCounter } from "./dock.js";
 import { tip } from "./tooltip.js";
 
@@ -80,6 +81,7 @@ export class ChartsView {
     });
     nodes.png.addEventListener("click", () => this.savePng());
     nodes.csv.addEventListener("click", () => this.saveCsv());
+    nodes.svg.addEventListener("click", () => this.saveSvg());
     const c = nodes.canvas;
     c.addEventListener("pointerdown", (e) => {
       if (e.button !== 0)
@@ -416,6 +418,7 @@ export class ChartsView {
     empty.hidden = !none;
     this.nodes.canvas.hidden = none;
     this.nodes.png.disabled = none;
+    this.nodes.svg.disabled = none;
     this.nodes.csv.disabled = none;
     this.legend(this.series());
     this.draw();
@@ -522,18 +525,38 @@ export class ChartsView {
   }
 
   // Draws the active chart into ctx (also for the PNG).
-  paint(ctx, w, h) {
+  // legend: with the series' names on top (a saved picture has no page
+  // around it).
+  paint(ctx, w, h, legend = false) {
     const style = getComputedStyle(this.nodes.panel);
     const fg = style.getPropertyValue("--fg") || "#222";
     const muted = style.getPropertyValue("--muted") || "#888";
     const grid = style.getPropertyValue("--border") || "#ddd";
     const all = this.series();
-    const [from, to] = this.span = this.spanNow(all);
-    const left = this.left = 64;
-    const right = this.width = w - 12;
+    const onScreen = ctx.canvas === this.nodes.canvas;
+    const [from, to] = this.spanNow(all);
+    const left = 64;
+    const right = w - 12;
     const bottom = h - 18;
+    // Where the screen's chart is, for the pointer (not a saved picture's).
+    if (onScreen)
+      Object.assign(this, { span: [from, to], left, width: right });
+    const top0 = legend ? 26 : 4;
     ctx.clearRect(0, 0, w, h);
     ctx.font = "11px system-ui, sans-serif";
+    if (legend) {
+      let lx = left;
+      ctx.textAlign = "left";
+      for (const s of all) {
+        const text = s.info.unit ? `${s.info.label} (${s.info.unit})`
+          : s.info.label;
+        ctx.fillStyle = s.colour;
+        ctx.fillRect(lx, 9, 12, 3);
+        ctx.fillStyle = fg;
+        ctx.fillText(text, lx + 16, 14);
+        lx += 16 + ctx.measureText(text).width + 18;
+      }
+    }
     const x = (t) => left + (right - left) * (t - from) / Math.max(to - from, 1);
     // Time axis: the time of day, or elapsed (since the recording's start, or
     // the chart's first point).
@@ -548,7 +571,7 @@ export class ChartsView {
       const px = Math.round(x(t)) + 0.5;
       ctx.globalAlpha = 0.5;
       ctx.beginPath();
-      ctx.moveTo(px, 4);
+      ctx.moveTo(px, top0);
       ctx.lineTo(px, bottom);
       ctx.stroke();
       ctx.globalAlpha = 1;
@@ -559,14 +582,15 @@ export class ChartsView {
     }
     // One lane per unit.
     const units = [...new Set(all.map((s) => s.info.lane))];
-    const laneH = (bottom - 4) / Math.max(units.length, 1);
+    const laneH = (bottom - top0) / Math.max(units.length, 1);
     const readout = [];
     let drawn = 0;
     let segments = 0;
-    const hoverT = this.hover !== null && this.hover >= left
+    let dotted = 0;
+    const hoverT = onScreen && this.hover !== null && this.hover >= left
       ? this.timeAt(this.hover) : null;
     units.forEach((laneKey, li) => {
-      const top = 4 + li * laneH;
+      const top = top0 + li * laneH;
       const lane = all.filter((s) => s.info.lane === laneKey);
       const unit = lane[0].info.unit;
       // A day of points is too many to spread into Math.min. The axis fits
@@ -624,11 +648,16 @@ export class ChartsView {
         // Where values are missing the line breaks: two points further
         // apart than 3 times its usual spacing (at least 1 s).
         const gap = Math.max(1e6, 3 * usualSpacing(s.points));
+        // Points far enough apart (6 px on average) are drawn as dots too.
+        const dotsMax = (right - left) / 6;
+        let dots = [];
         let last = null;
         for (const [t, v] of s.points) {
           if (t < from || t > to)
             continue;
           drawn++;
+          if (dots && dots.push([x(t), y(v)]) > dotsMax)
+            dots = null;
           const px = Math.round(x(t));
           const broken = last !== null && t - last > gap;
           if (last === null || broken) {
@@ -649,17 +678,37 @@ export class ChartsView {
         }
         flush();
         ctx.stroke();
+        ctx.fillStyle = s.colour;
+        if (dots)
+          dotted += dots.length;
+        if (dots?.length) {
+          // One path for all of a line's dots (one element in an SVG).
+          ctx.beginPath();
+          for (const [dx, dy] of dots) {
+            ctx.moveTo(dx + 2.5, dy);
+            ctx.arc(dx, dy, 2.5, 0, 2 * Math.PI);
+          }
+          ctx.fill();
+        }
         if (hoverT !== null) {
           // Only a point near the cursor: none where the series has none.
           const p = nearest(s.points, hoverT);
           const near = Math.max(2.5e6, 4 * (to - from) / (right - left));
-          if (p && Math.abs(p[0] - hoverT) <= near)
+          if (p && Math.abs(p[0] - hoverT) <= near) {
             readout.push([s, p[1]]);
+            // With dots: the point whose value is shown.
+            if (dots) {
+              ctx.beginPath();
+              ctx.arc(x(p[0]), y(p[1]), 4.5, 0, 2 * Math.PI);
+              ctx.lineWidth = 2;
+              ctx.stroke();
+            }
+          }
         }
       }
     });
     // A stretch being dragged.
-    if (this.drag?.moved && ctx.canvas === this.nodes.canvas) {
+    if (this.drag?.moved && onScreen) {
       const [a, b] = [Math.min(this.drag.x, this.drag.to),
         Math.max(this.drag.x, this.drag.to)];
       ctx.fillStyle = style.getPropertyValue("--accent") || "#3a7bd5";
@@ -667,14 +716,14 @@ export class ChartsView {
       ctx.fillRect(a, 4, b - a, bottom - 4);
       ctx.globalAlpha = 1;
     }
-    if (ctx.canvas === this.nodes.canvas)
+    if (onScreen)
       this.nodes.span.textContent = this.spanText(from, to, zero);
     // The recording's moment, and the hovered one.
     const mark = (t, colour) => {
       ctx.strokeStyle = colour;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(Math.round(x(t)) + 0.5, 4);
+      ctx.moveTo(Math.round(x(t)) + 0.5, top0);
       ctx.lineTo(Math.round(x(t)) + 0.5, bottom);
       ctx.stroke();
     };
@@ -702,8 +751,8 @@ export class ChartsView {
       });
     }
     // What was drawn, for the tests (the page's own canvas only).
-    if (ctx.canvas === this.nodes.canvas)
-      Object.assign(ctx.canvas.dataset, { lanes: units.length,
+    if (onScreen)
+      Object.assign(ctx.canvas.dataset, { lanes: units.length, dots: dotted,
         points: drawn, segments, from, to, at: v ? v.at : "",
         zero: zero ?? "",
         readout: JSON.stringify(readout.map(([s, value]) => [s.info.label,
@@ -774,8 +823,20 @@ export class ChartsView {
     ctx.fillStyle = getComputedStyle(this.nodes.panel)
       .getPropertyValue("--panel") || "#fff";
     ctx.fillRect(0, 0, w, h);
-    this.paint(ctx, w, h);
+    this.paint(ctx, w, h, true);
     c.toBlob((blob) => download(blob, this.fileName("png")));
+  }
+
+  // The chart as drawn, as a vector picture (with its legend).
+  saveSvg() {
+    const w = Math.max(this.nodes.canvas.clientWidth, 800);
+    const h = Math.max(this.nodes.canvas.clientHeight, 300);
+    const ctx = new SvgContext(w, h);
+    this.paint(ctx, w, h, true);
+    const background = getComputedStyle(this.nodes.panel)
+      .getPropertyValue("--panel").trim() || "#fff";
+    download(new Blob([ctx.svg(background)], { type: "image/svg+xml" }),
+      this.fileName("svg"));
   }
 
   csv() {

@@ -12,6 +12,7 @@
     <file>caps.js</file>
     <file>chart-axes.js</file>
     <file>chart-series.js</file>
+    <file>chart-svg.js</file>
     <file>charts.js</file>
     <file>tooltip.js</file>
     <file>pins.js</file>
