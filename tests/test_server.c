@@ -4372,15 +4372,15 @@ test_latency_element (void)
   g_object_unref (session);
 }
 
-/* "measure all" stops itself above its limit (50 buffers/s in this test,
- * see main). */
+/* "measure all" stops itself above its limit (120 calls/s in these tests,
+ * see main; here about 360). */
 static void
 test_latency_all_limit (void)
 {
   SoupSession *session = soup_session_new ();
   gchar *url = server_url ("ws");
   GstElement *pipeline = start_pipeline ("videotestsrc is-live=true ! "
-      "video/x-raw,framerate=60/1 ! queue ! identity ! queue ! "
+      "video/x-raw,framerate=120/1 ! queue ! identity ! queue ! "
       "fakesink async=false");
   WsClient client;
   gboolean stopped = FALSE;
@@ -4459,8 +4459,9 @@ test_pages_latency (void)
 {
   SoupSession *session = soup_session_new ();
   gchar *url = server_url ("ws");
-  /* 5 buffers/s through three elements (with the capsfilter): below the
-   * "measure all" limit of 50 calls/s used in these tests (see main). */
+  /* 5 buffers/s through three elements (with the capsfilter): far below
+   * the "measure all" limit of 120 calls/s used in these tests (see main),
+   * also when a slow machine catches up in bursts (72/s seen). */
   GstElement *pipeline = start_pipeline ("audiotestsrc is-live=true "
       "samplesperbuffer=9600 ! audio/x-raw,rate=48000 ! identity name=pg-a ! "
       "identity name=pg-b ! fakesink async=false");
@@ -7282,7 +7283,7 @@ main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
   /* Read when the tracer starts its server, in gst_init. */
-  g_setenv ("PM_MEASURE_ALL_LIMIT", "50", TRUE);
+  g_setenv ("PM_MEASURE_ALL_LIMIT", "120", TRUE);
   g_setenv ("PM_LEFTOVER_GRACE_MS", "2000", TRUE);
   /* Shorter times for the picture and sound problems. */
   {
