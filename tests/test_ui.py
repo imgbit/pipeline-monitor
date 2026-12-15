@@ -1070,6 +1070,24 @@ def chart_download(browser, button):
 # Charts, live: a queue's fill over time; the window, pause; kept in the
 # browser across a reload.
 def check_charts_live(browser):
+    # A saved setup this page does not fully know (another version, or
+    # edited): what it knows is kept, the rest left out.
+    browser.eval("localStorage.setItem('pipeline-monitor.charts', "
+                 "JSON.stringify({tabs: [{name: 'old', series: ["
+                 "'queue|pipeline0/queue0|0|time', 'gone|x|0|y', 7]}, null, "
+                 "{series: 'no'}], active: 'two', window: 12345}))")
+    browser.call("Page.reload")
+    assert browser.wait(f"!!{element_selector('queue0')}", timeout=10)
+    open_panel(browser, "charts")
+    assert browser.wait(f"{LEGEND}.join() === 'queue0 time (ms)'"), \
+        browser.eval(LEGEND)
+    assert browser.eval("[...document.querySelectorAll('.chart-tab')]"
+                        ".map(t => t.firstChild.textContent).join()") == \
+        "old,chart 2", "the saved tabs"
+    assert browser.eval("document.querySelector('#chart-windows "
+                        "[aria-pressed=\"true\"]').textContent") == "5 min"
+    assert not browser.errors, browser.errors
+    close_panel(browser, "charts")
     browser.eval("localStorage.removeItem('pipeline-monitor.charts')")
     browser.call("Page.reload")
     assert browser.wait(f"!!{element_selector('queue0')}", timeout=10)
@@ -1150,10 +1168,15 @@ def check_charts_live(browser):
         "a value with data marked as without"
     browser.eval(f"{item}.querySelector('.chart-series-remove').click()")
     browser.eval("document.getElementById('none-value').remove()")
-    # A new chart is named at once.
+    # A new chart is named at once; the field stays while the chart is
+    # drawn again meanwhile ("no data" is looked at again after 5 s).
+    browser.click("#chart-clear")
     browser.click("#chart-add")
     assert browser.wait("document.activeElement?.classList.contains("
                         "'chart-tab-input')"), "a new chart is not named"
+    time.sleep(6)
+    assert browser.eval("document.activeElement?.classList.contains("
+                        "'chart-tab-input')"), "the name field went away"
     browser.eval("document.activeElement.value = 'mine'")
     browser.call("Input.dispatchKeyEvent", type="keyDown", key="Enter",
                  code="Enter", windowsVirtualKeyCode=13)

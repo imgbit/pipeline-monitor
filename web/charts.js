@@ -63,8 +63,10 @@ export class ChartsView {
     });
     tip(nodes.timeMode, "Time of day, or the time elapsed since the " +
       "chart's first value (in a recording, since its start)");
+    // Paused where the chart is now (after the program ended: its last
+    // values, not the clock).
     nodes.pause.addEventListener("click", () => {
-      this.paused = this.paused ? null : Date.now() * 1000;
+      this.paused = this.paused ? null : this.spanNow(this.series())[1];
       this.render();
     });
     nodes.png.addEventListener("click", () => this.savePng());
@@ -87,18 +89,28 @@ export class ChartsView {
     this.render();
   }
 
+  // The setup saved in this browser; what this page does not know (from
+  // another version, or edited) is left out.
   load() {
+    let s = null;
     try {
-      const s = JSON.parse(localStorage.getItem(STORE_KEY));
-      if (s?.tabs?.length)
-        return { tabs: s.tabs, active: s.active ?? 0,
-          window: s.window === undefined ? 300e6 : s.window,
-          relative: Boolean(s.relative) };
+      s = JSON.parse(localStorage.getItem(STORE_KEY));
     } catch {
-      // Storage may be unavailable.
+      // Storage may be unavailable, or hold something else.
     }
-    return { tabs: [{ name: "chart 1", series: [] }], active: 0,
-      window: 300e6, relative: false };
+    const tabs = (Array.isArray(s?.tabs) ? s.tabs : [])
+      .filter((t) => t && typeof t === "object")
+      .map((t, i) => ({ name: typeof t.name === "string" && t.name.trim()
+        ? t.name : `chart ${i + 1}`, series: (Array.isArray(t.series)
+        ? t.series : []).filter((k) => typeof k === "string" &&
+        seriesInfo(k)) }));
+    const windows = WINDOWS.map(([, span]) => span);
+    return {
+      tabs: tabs.length ? tabs : [{ name: "chart 1", series: [] }],
+      active: Number.isInteger(s?.active) && s.active >= 0 ? s.active : 0,
+      window: windows.includes(s?.window) ? s.window : 300e6,
+      relative: Boolean(s?.relative),
+    };
   }
 
   changed() {
@@ -182,6 +194,7 @@ export class ChartsView {
       tab.querySelector(".chart-tab-name").textContent = this.tabs[i].name;
       input.replaceWith(tab);
       this.save();
+      this.renderControls();
     };
     input.addEventListener("blur", () => done(true));
     input.addEventListener("keydown", (e) => {
@@ -286,8 +299,17 @@ export class ChartsView {
   }
 
   render() {
-    const { counter, tabs, windows, pause, empty } = this.nodes;
+    const { counter, tabs } = this.nodes;
     setCounter(counter, "Charts", null);
+    // While a tab is being named the tabs stay as they are (its field
+    // would go).
+    if (!tabs.querySelector(".chart-tab-input"))
+      this.renderTabs();
+    this.renderControls();
+  }
+
+  renderTabs() {
+    const tabs = this.nodes.tabs;
     tabs.replaceChildren();
     this.tabs.forEach((t, i) => {
       const b = document.createElement("button");
@@ -311,7 +333,11 @@ export class ChartsView {
         x.title = "Remove this chart";
         x.addEventListener("click", (e) => {
           e.stopPropagation();
-          this.tabs.splice(i, 1);
+          const [gone] = this.tabs.splice(i, 1);
+          const still = this.charted();
+          for (const key of gone.series)
+            if (!still.has(key))
+              this.forget(key);
           this.active = Math.min(this.active, this.tabs.length - 1);
           this.changed();
         });
@@ -324,6 +350,10 @@ export class ChartsView {
       this.renaming = undefined;
       this.rename(i);
     }
+  }
+
+  renderControls() {
+    const { windows, pause, empty } = this.nodes;
     const viewing = Boolean(this.handlers.viewing?.());
     windows.replaceChildren();
     for (const [label, span] of WINDOWS) {
