@@ -30,6 +30,17 @@ export function clock(us) {
     two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
 }
 
+// A length of time in words, rounded: "45 s", "4 min", "2 h 10 min".
+export function duration(us) {
+  const s = Math.round(us / 1e6);
+  if (s < 90)
+    return `${s} s`;
+  const min = Math.round(s / 60);
+  if (min < 90)
+    return `${min} min`;
+  return `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""}`;
+}
+
 // A round step near span / n: 1, 2 or 5 times a power of ten, or of 1024
 // for bytes.
 export function niceStep(span, n, binary) {

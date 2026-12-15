@@ -73,8 +73,8 @@ rising, memory growing) with no one watching, record everything and chart
 the recording the next morning:
 `GST_TRACERS="pipeline-monitor(record=on,record-file-max=1G,record-total-max=2G)"`.
 A busy program writes about 10 kB a second, so the default 100M lasts
-about 3 hours. With the page open instead, **All** in the Charts panel
-shows everything since a value was charted, up to a day.
+about 3 hours. With the page open instead, a chart shows everything since its value was
+charted, up to a day (zoom in with + or a drag).
 
 <h3 id="remote">On another machine</h3>
 

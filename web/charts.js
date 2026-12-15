@@ -7,15 +7,17 @@
 
 import { COUNT_GAP_US, parse, pointsFrom, read, seriesInfo }
   from "./chart-series.js";
-import { clock, nearest, niceStep, scaled, timeOfDay, timeTicks,
+import { clock, duration, nearest, niceStep, scaled, timeOfDay, timeTicks,
   usualSpacing } from "./chart-axes.js";
 import { setCounter } from "./dock.js";
 import { tip } from "./tooltip.js";
 
 const STORE_KEY = "pipeline-monitor.charts";
 const KEEP_US = 24 * 3600e6;
-export const WINDOWS = [["1 min", 60e6], ["5 min", 300e6], ["30 min", 1800e6],
-  ["All", null]];
+// The shortest stretch a chart zooms to, µs.
+const MIN_SPAN = 2e6;
+// A drag shorter than this (px) is a click.
+const DRAG_PX = 5;
 const NO_DATA_AFTER = 5000;
 // Why a value may have none, by kind (live).
 const WHY_NONE = {
@@ -30,15 +32,20 @@ const COLOURS = ["#3a7bd5", "#e07b39", "#2e9d5b", "#c0392b", "#8e5cc4",
   "#b08d1a", "#1f9fae", "#d4508b"];
 
 export class ChartsView {
-  // nodes: {counter, panel, tabs, add, canvas, windows, pause, png, csv,
-  // empty}; handlers: seek(time µs) in a recording, viewing() -> {start,
-  // end, at, byType} or null, name() -> for file names.
+  // nodes: {counter, panel, tabs, add, canvas, zoomIn, zoomOut, span,
+  // live, clear, timeMode, png, csv, legend, empty}; handlers: seek(time
+  // µs) in a recording, viewing() -> {start, end, at, byType} or null,
+  // name() -> for file names.
+  //
+  // What is shown: following now (live, this.window µs up to now, or all
+  // since the values were charted when null), or a fixed stretch
+  // (this.fixed, [from, to]: live, paused; in a recording, zoomed in).
   constructor(nodes, handlers) {
     this.nodes = nodes;
     this.handlers = handlers;
     this.points = new Map();
     this.prev = new Map();
-    this.paused = null;
+    this.fixed = null;
     this.live = true;
     this.since = Date.now();
     this.started = new Map();
@@ -63,28 +70,74 @@ export class ChartsView {
     });
     tip(nodes.timeMode, "Time of day, or the time elapsed since the " +
       "chart's first value (in a recording, since its start)");
-    // Paused where the chart is now (after the program ended: its last
-    // values, not the clock).
-    nodes.pause.addEventListener("click", () => {
-      this.paused = this.paused ? null : this.spanNow(this.series())[1];
+    nodes.zoomIn.addEventListener("click", () => this.zoom(0.5));
+    nodes.zoomOut.addEventListener("click", () => this.zoom(2));
+    tip(nodes.span, "Drag across the chart to look at a stretch; the mouse "
+      + "wheel or + and − for more or less time; double click for all");
+    nodes.live.addEventListener("click", () => {
+      this.fixed = null;
       this.render();
     });
     nodes.png.addEventListener("click", () => this.savePng());
     nodes.csv.addEventListener("click", () => this.saveCsv());
     const c = nodes.canvas;
+    c.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0)
+        return;
+      this.drag = { x: e.offsetX, to: e.offsetX, moved: false };
+      c.setPointerCapture(e.pointerId);
+    });
     c.addEventListener("pointermove", (e) => {
       this.hover = e.offsetX;
+      if (this.drag) {
+        this.drag.to = e.offsetX;
+        this.drag.moved ||= Math.abs(e.offsetX - this.drag.x) >= DRAG_PX;
+      }
       this.draw();
+    });
+    c.addEventListener("pointerup", () => {
+      const d = this.drag;
+      this.drag = null;
+      if (!d?.moved)
+        return;
+      // A drag: that stretch, held still.
+      this.dragged = true;
+      const [a, b] = [this.timeAt(Math.min(d.x, d.to)),
+        this.timeAt(Math.max(d.x, d.to))];
+      this.setFixed(a, b);
     });
     c.addEventListener("pointerleave", () => {
       this.hover = null;
       this.draw();
     });
     c.addEventListener("click", (e) => {
+      if (this.dragged) {
+        this.dragged = false;
+        return;
+      }
       const v = this.handlers.viewing?.();
       if (v && this.span)
         this.handlers.seek?.(this.timeAt(e.offsetX));
     });
+    c.addEventListener("dblclick", () => {
+      this.fixed = null;
+      this.window = null;
+      this.changed();
+    });
+    c.addEventListener("wheel", (e) => {
+      if (c.hidden)
+        return;
+      e.preventDefault();
+      const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+      if (sideways || e.shiftKey) {
+        this.pan((sideways ? e.deltaX : e.deltaY) *
+          (this.span[1] - this.span[0]) / Math.max(this.width - this.left, 1));
+        return;
+      }
+      // A pinch comes as a wheel with ctrl, in smaller steps.
+      this.zoom(Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.002)),
+        this.timeAt(e.offsetX));
+    }, { passive: false });
     new ResizeObserver(() => this.draw()).observe(c);
     this.render();
   }
@@ -104,11 +157,11 @@ export class ChartsView {
         ? t.name : `chart ${i + 1}`, series: (Array.isArray(t.series)
         ? t.series : []).filter((k) => typeof k === "string" &&
         seriesInfo(k)) }));
-    const windows = WINDOWS.map(([, span]) => span);
     return {
       tabs: tabs.length ? tabs : [{ name: "chart 1", series: [] }],
       active: Number.isInteger(s?.active) && s.active >= 0 ? s.active : 0,
-      window: windows.includes(s?.window) ? s.window : 300e6,
+      window: typeof s?.window === "number" && s.window >= MIN_SPAN
+        ? s.window : null,
       relative: Boolean(s?.relative),
     };
   }
@@ -353,26 +406,12 @@ export class ChartsView {
   }
 
   renderControls() {
-    const { windows, pause, empty } = this.nodes;
+    const { empty } = this.nodes;
     const viewing = Boolean(this.handlers.viewing?.());
-    windows.replaceChildren();
-    for (const [label, span] of WINDOWS) {
-      const b = document.createElement("button");
-      b.textContent = label;
-      b.setAttribute("aria-pressed", String(span === this.window));
-      b.addEventListener("click", () => {
-        this.window = span;
-        this.changed();
-      });
-      windows.append(b);
-    }
-    windows.hidden = viewing;
-    pause.hidden = viewing;
+    this.nodes.live.hidden = viewing || !this.fixed;
     this.nodes.clear.hidden = viewing;
     this.nodes.timeMode.textContent = this.relative ? "axis: elapsed"
       : "axis: time of day";
-    pause.setAttribute("aria-pressed", String(Boolean(this.paused)));
-    pause.textContent = this.paused ? "resume" : "pause";
     const none = !this.tabs[this.active].series.length;
     empty.hidden = !none;
     this.nodes.canvas.hidden = none;
@@ -382,18 +421,83 @@ export class ChartsView {
     this.draw();
   }
 
-  // The time span shown, µs: [from, to].
-  spanNow(all) {
+  // Where the values can be: the recording, or live from the first value
+  // to now (after the program ended: its last values), µs.
+  bounds(all) {
     const v = this.handlers.viewing?.();
     if (v)
       return [v.start, v.end];
-    // After the program ended, time stands still at its last values.
-    const to = this.paused ?? (this.live ? Date.now() * 1000
-      : this.lastTime ?? Date.now() * 1000);
-    if (this.window !== null)
-      return [to - this.window, to];
+    const to = this.live ? Date.now() * 1000
+      : this.lastTime ?? Date.now() * 1000;
     const first = Math.min(...all.map((s) => s.points[0]?.[0] ?? to));
     return [Math.min(first, to - 60e6), to];
+  }
+
+  // The time span shown, µs: [from, to].
+  spanNow(all) {
+    const v = this.handlers.viewing?.();
+    // Another recording, or back to live: its whole time again.
+    if (this.fixedFor !== (v?.byType ?? null)) {
+      this.fixed = null;
+      this.fixedFor = v?.byType ?? null;
+    }
+    if (this.fixed)
+      return this.fixed;
+    const [first, to] = this.bounds(all);
+    if (v || this.window === null)
+      return [first, to];
+    return [to - this.window, to];
+  }
+
+  // A fixed stretch from a to b (µs), within where the values can be; live,
+  // the chart then holds still.
+  setFixed(a, b) {
+    const [first, last] = this.bounds(this.series());
+    let span = Math.max(b - a, MIN_SPAN);
+    span = Math.min(span, last - first);
+    a = Math.max(first, Math.min(a, last - span));
+    this.fixed = [a, a + span];
+    // All of a recording: not zoomed.
+    if (this.handlers.viewing?.() && span >= last - first)
+      this.fixed = null;
+    this.render();
+  }
+
+  // factor times as much time; at (µs) stays where it is (default: now
+  // while following, else the middle).
+  zoom(factor, at) {
+    const [from, to] = this.spanNow(this.series());
+    const [first, last] = this.bounds(this.series());
+    const span = Math.min(Math.max((to - from) * factor, MIN_SPAN),
+      last - first);
+    if (!this.fixed && !this.handlers.viewing?.()) {
+      // Following now: the span changes, now stays at the right.
+      this.window = span >= last - first ? null : span;
+      this.changed();
+      return;
+    }
+    const anchor = at ?? (from + to) / 2;
+    const a = anchor - (anchor - from) * span / Math.max(to - from, 1);
+    this.setFixed(a, a + span);
+  }
+
+  // Moved along by dt µs (live, that holds the chart still).
+  pan(dt) {
+    const [from, to] = this.spanNow(this.series());
+    this.setFixed(from + dt, to + dt);
+  }
+
+  // What is shown, in words.
+  spanText(from, to, zero) {
+    const v = this.handlers.viewing?.();
+    const when = (t) => (zero !== null || v
+      ? clock(t - (zero ?? v.start)) : timeOfDay(t, to - from < 600e6));
+    if (v)
+      return this.fixed ? `${when(from)}–${when(to)}` : "whole recording";
+    if (this.fixed)
+      return `paused · ${when(from)}–${when(to)}`;
+    return this.window === null ? `all (${duration(to - from)})`
+      : `last ${duration(this.window)}`;
   }
 
   timeAt(x) {
@@ -465,8 +569,9 @@ export class ChartsView {
       const top = 4 + li * laneH;
       const lane = all.filter((s) => s.info.lane === laneKey);
       const unit = lane[0].info.unit;
-      // A day of points is too many to spread into Math.min.
-      let lo = 0;
+      // A day of points is too many to spread into Math.min. The axis fits
+      // what is shown.
+      let lo = Infinity;
       let hi = -Infinity;
       for (const s of lane)
         for (const [t, value] of s.points)
@@ -474,8 +579,14 @@ export class ChartsView {
             lo = Math.min(lo, value);
             hi = Math.max(hi, value);
           }
-      if (!(hi > lo))
-        hi = lo + 1;
+      if (lo === Infinity) {
+        lo = 0;
+        hi = 1;
+      } else if (!(hi > lo)) {
+        const pad = Math.abs(lo) * 0.1 || 1;
+        lo -= pad;
+        hi += pad;
+      }
       const step = niceStep(hi - lo, Math.max(1, Math.floor((laneH - 16) /
         28)), unit.startsWith("bytes"));
       lo = Math.floor(lo / step) * step;
@@ -547,10 +658,17 @@ export class ChartsView {
         }
       }
     });
-    if (!v && this.paused) {
-      ctx.textAlign = "right";
-      ctx.fillText("paused", right, h - 4);
+    // A stretch being dragged.
+    if (this.drag?.moved && ctx.canvas === this.nodes.canvas) {
+      const [a, b] = [Math.min(this.drag.x, this.drag.to),
+        Math.max(this.drag.x, this.drag.to)];
+      ctx.fillStyle = style.getPropertyValue("--accent") || "#3a7bd5";
+      ctx.globalAlpha = 0.15;
+      ctx.fillRect(a, 4, b - a, bottom - 4);
+      ctx.globalAlpha = 1;
     }
+    if (ctx.canvas === this.nodes.canvas)
+      this.nodes.span.textContent = this.spanText(from, to, zero);
     // The recording's moment, and the hovered one.
     const mark = (t, colour) => {
       ctx.strokeStyle = colour;

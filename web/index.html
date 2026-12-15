@@ -139,9 +139,13 @@
     <span id="chart-tabs" class="chart-tabs"></span>
     <button id="chart-add" title="A new chart">+</button>
     <span class="spacer"></span>
-    <span id="chart-windows" class="chart-windows"></span>
+    <span class="chart-zoom">
+      <button id="chart-zoom-out" aria-label="More time">−</button>
+      <span id="chart-span" class="chart-span"></span>
+      <button id="chart-zoom-in" aria-label="Less time">+</button>
+    </span>
+    <button id="chart-live" hidden>live</button>
     <button id="chart-time">axis: time of day</button>
-    <button id="chart-pause" aria-pressed="false">pause</button>
     <button id="chart-clear">clear</button>
     <button id="chart-png" title="Save this chart as a picture">PNG</button>
     <button id="chart-csv" title="Save its values as a table">CSV</button>

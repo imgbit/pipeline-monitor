@@ -87,12 +87,16 @@
   measured latency, the pipeline's latency, a pinned property, the CPU and
   memory. Where a value holds several numbers (min / avg / max), choose
   one or all. Values with the same unit share a lane; counters (lost,
-  dropped, rendered) are shown per second. Live, show the last 1, 5 or 30
-  minutes or **All** (everything since the value was charted, up to a
-  day), **pause**, or **clear** to start again. **axis** switches the
-  time axis between the time of day and the time elapsed. In a recording, the whole
-  recording, with the slider's moment marked; click the chart to go
-  there. **PNG** saves the picture, **CSV** every value. **+** adds a
+  dropped, rendered) are shown per second. Live, a chart shows everything
+  since the value was charted (up to a day), following now; **−** and
+  **+**, or the mouse wheel, show more or less time, still following.
+  Drag across the chart to look at a stretch: it holds still (the values
+  keep coming) until **live**; double click for all again. Where the
+  values stopped for a while, the line breaks. **clear** starts the
+  values again; **axis** switches the time axis between the time of day
+  and the time elapsed. In a recording, the whole recording, with the
+  slider's moment marked; click the chart to go there, drag to zoom in.
+  **PNG** saves the picture, **CSV** every value. **+** next to the tabs adds a
   chart and names it; double click a name to change it. The charts are
   kept in this browser, not in recordings: open another recording and the
   same values are charted from it. For a whole night, see

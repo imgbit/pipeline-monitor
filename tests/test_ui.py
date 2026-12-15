@@ -1084,8 +1084,8 @@ def check_charts_live(browser):
     assert browser.eval("[...document.querySelectorAll('.chart-tab')]"
                         ".map(t => t.firstChild.textContent).join()") == \
         "old,chart 2", "the saved tabs"
-    assert browser.eval("document.querySelector('#chart-windows "
-                        "[aria-pressed=\"true\"]').textContent") == "5 min"
+    assert browser.wait("document.getElementById('chart-span').textContent"
+                        ".startsWith('all (')"), "a bad saved span not left out"
     assert not browser.errors, browser.errors
     close_panel(browser, "charts")
     browser.eval("localStorage.removeItem('pipeline-monitor.charts')")
@@ -1116,20 +1116,7 @@ def check_charts_live(browser):
         browser.eval(LEGEND)
     assert browser.wait(f"Number({CHART}.points) >= 4", timeout=10), \
         f"no points drawn: {browser.eval(f'JSON.stringify({CHART})')}"
-    # The default window: 5 min up to now.
-    span = browser.eval(f"{CHART}.to - {CHART}.from")
-    assert abs(span - 300e6) < 1e6, span
-    browser.click("#chart-windows button:first-child")
-    assert browser.wait(f"Math.abs({CHART}.to - {CHART}.from - 60e6) < 1e6")
-    # Paused: the view stays where it was.
-    browser.click("#chart-pause")
-    to = browser.eval(f"{CHART}.to")
-    time.sleep(1)
-    browser.eval("document.getElementById('chart-canvas').dispatchEvent("
-                 "new PointerEvent('pointermove'))")
-    assert browser.eval(f"{CHART}.to") == to, "paused, but the chart moved"
-    browser.click("#chart-pause")
-    assert browser.wait(f"{CHART}.to > {to}"), "resumed, but it stays"
+    check_chart_zoom_live(browser)
     # Clear: the values start again; removed and added again: the same.
     browser.click("#chart-clear")
     assert browser.wait(f"Number({CHART}.points) <= 1")
@@ -1192,16 +1179,71 @@ def check_charts_live(browser):
     open_panel(browser, "charts")
     assert browser.wait(f"{LEGEND}.join() === 'queue0 buffers (buffers)'"), \
         "the chart is not kept after a reload"
-    assert browser.eval("document.querySelector('#chart-windows "
-                        "[aria-pressed=\"true\"]').textContent") == "1 min"
+    assert browser.eval("document.getElementById('chart-span').textContent"
+                        ".startsWith('last ')"), "the span is not kept"
     browser.click("#chart-legend .chart-series-remove")
     assert browser.wait(f"{LEGEND}.length === 0"), browser.eval(
         "(b => { const r = b.getBoundingClientRect(); const t = document."
         "elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return "
         "JSON.stringify([r, t?.outerHTML.slice(0, 120)]); })(document."
         "querySelector('#chart-legend .chart-series-remove'))")
-    browser.click("#chart-windows button:nth-child(2)")
     close_panel(browser, "charts")
+
+
+# Drags across the chart from one share of its plot to another.
+def chart_drag(browser, a, b):
+    box = browser.eval("(r => [r.x, r.y, r.width, r.height])(document."
+                       "getElementById('chart-canvas').getBoundingClientRect())")
+    left = 64
+    width = box[2] - 12 - left
+    y = box[1] + box[3] / 2
+    xa, xb = box[0] + left + width * a, box[0] + left + width * b
+    browser.call("Input.dispatchMouseEvent", type="mousePressed", x=xa, y=y,
+                 button="left", clickCount=1)
+    for i in range(1, 6):
+        browser.call("Input.dispatchMouseEvent", type="mouseMoved",
+                     x=xa + (xb - xa) * i / 5, y=y, button="left", buttons=1)
+    browser.call("Input.dispatchMouseEvent", type="mouseReleased", x=xb, y=y,
+                 button="left", clickCount=1)
+
+
+CANVAS = "document.getElementById('chart-canvas')"
+
+
+# Zoom, live: all by default, following now; + and the wheel for less time,
+# still following; a drag holds a stretch still, "live" follows again;
+# double click: all.
+def check_chart_zoom_live(browser):
+    span = "document.getElementById('chart-span').textContent"
+    live = "document.getElementById('chart-live')"
+    redraw = f"{CANVAS}.dispatchEvent(new PointerEvent('pointermove'))"
+    assert browser.wait(f"{span}.startsWith('all (')"), browser.eval(span)
+    assert browser.eval(f"{live}.hidden"), "live shown while following"
+    browser.click("#chart-zoom-in")
+    assert browser.wait(f"{span}.startsWith('last ')"), browser.eval(span)
+    to = browser.eval(f"Number({CHART}.to)")
+    time.sleep(1)
+    browser.eval(redraw)
+    assert browser.wait(f"Number({CHART}.to) > {to}"), "+ stopped following"
+    chart_drag(browser, 0.3, 0.7)
+    assert browser.wait(f"{span}.startsWith('paused · ') && !{live}.hidden"), \
+        browser.eval(span)
+    to = browser.eval(f"Number({CHART}.to)")
+    time.sleep(1)
+    browser.eval(redraw)
+    assert browser.eval(f"Number({CHART}.to)") == to, "held, but it moved"
+    browser.click("#chart-live")
+    assert browser.wait(f"{live}.hidden && Number({CHART}.to) > {to}"), \
+        "live did not follow again"
+    browser.eval(f"{CANVAS}.dispatchEvent(new MouseEvent('dblclick', "
+                 "{bubbles: true}))")
+    assert browser.wait(f"{span}.startsWith('all (')"), browser.eval(span)
+    browser.eval(f"(c => {{ const r = c.getBoundingClientRect(); "
+                 "c.dispatchEvent(new WheelEvent('wheel', {bubbles: true, "
+                 "cancelable: true, deltaY: -300, clientX: r.x + r.width / 2, "
+                 f"clientY: r.y + r.height / 2}})); }})({CANVAS})")
+    assert browser.wait(f"{span}.startsWith('last ')"), \
+        "the wheel did not zoom in"
 
 
 def check_properties(browser):
@@ -4610,9 +4652,10 @@ def check_charts_recording(browser, good):
         browser.eval(f"JSON.stringify({CHART})")
     assert browser.eval(f"Number({CHART}.to) - Number({CHART}.from)") == \
         20000000
-    assert browser.eval("document.getElementById('chart-windows').hidden && "
-                        "document.getElementById('chart-pause').hidden && "
-                        "document.getElementById('chart-clear').hidden")
+    assert browser.eval("document.getElementById('chart-live').hidden && "
+                        "document.getElementById('chart-clear').hidden && "
+                        "document.getElementById('chart-span').textContent "
+                        "=== 'whole recording'")
     # Elapsed in a recording: from its start.
     browser.click("#chart-time")
     assert browser.wait(f"Number({CHART}.zero) === {started}")
@@ -4653,6 +4696,18 @@ def check_charts_recording(browser, good):
     png = chart_download(browser, "#chart-png")
     assert png["type"] == "image/png" and png["size"] > 2000 and \
         png["name"].endswith(".png"), png
+    # Zoomed in a recording: a drag picks a stretch (a quarter of 20 s),
+    # double click: the whole again.
+    chart_drag(browser, 0.25, 0.5)
+    assert browser.wait(f"Math.abs({CHART}.to - {CHART}.from - 5e6) < 4e5"), \
+        browser.eval(f"JSON.stringify({CHART})")
+    assert re.match(r"^0:0[45]–0:1[01]$", browser.eval(
+        "document.getElementById('chart-span').textContent")), \
+        browser.eval("document.getElementById('chart-span').textContent")
+    browser.eval(f"{CANVAS}.dispatchEvent(new MouseEvent('dblclick', "
+                 "{bubbles: true}))")
+    assert browser.wait("document.getElementById('chart-span').textContent "
+                        "=== 'whole recording'")
     # Another chart, its own values; the first one kept.
     browser.click("#chart-add")
     assert browser.wait("!document.getElementById('chart-empty').hidden")
