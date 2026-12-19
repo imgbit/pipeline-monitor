@@ -45,4 +45,5 @@ two clocks show the same time.
 **See it yourself.** Open
 [the recording of this pipeline](../#file=episodes/live-video-seconds-behind.jsonl)
 in the viewer, no install needed: press ▶ or move the slider to see the
-latency under each element.
+latency under each element. Or watch the
+[video](https://www.youtube.com/watch?v=reHk-KQ32fg).

@@ -53,4 +53,5 @@ are made, in hardware or on the GPU.
 **See it yourself.** Open
 [the recording of this pipeline](../#file=episodes/video-stutters-frames-dropped.jsonl)
 in the viewer, no install needed: videoconvert0 is selected, with its QoS
-drops, and the two pads are pinned; click the sink for its timing.
+drops, and the two pads are pinned; click the sink for its timing. Or
+watch the [video](https://www.youtube.com/watch?v=XPYeAaU0GUg).

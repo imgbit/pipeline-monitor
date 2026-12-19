@@ -51,4 +51,5 @@ shows what each side handles.
 
 **See it yourself.** Open
 [the recording of this pipeline](../#file=episodes/internal-data-stream-error.jsonl)
-in the viewer, no install needed.
+in the viewer, no install needed, or watch the
+[video](https://www.youtube.com/watch?v=RPPOLh9UeHI).
