@@ -124,7 +124,8 @@
 ![A demo in the viewer: its question and answer, play, the steps, the slider, the time and the step; the list of recordings](images/viewer.png)
 
 - **Viewer:** a recording opens read-only at its start, with ▶, the speed
-  and a slider to any moment. ◂ and ▸ (or the arrow keys) step from one
+  and a slider to any moment. Marks under the slider show where each
+  problem starts (hover for which); click one to go there. ◂ and ▸ (or the arrow keys) step from one
   recorded moment to the next; click the time or the step to type where to
   go. Where the recording has no pipeline, the page says when it appears and
   takes you there. Its pins show the recorded values.

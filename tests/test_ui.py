@@ -2982,6 +2982,7 @@ def check_viewer(browser, rows, url):
     check_switch_recordings(browser, os.path.join(RECORDINGS, name))
     check_charts_recording(browser, os.path.join(RECORDINGS, name))
     check_chart_gaps(browser, os.path.join(RECORDINGS, name))
+    check_slider_marks(browser, os.path.join(RECORDINGS, name))
 
     # Back to the live page for the rest.
     browser.call("Page.navigate", url="about:blank")
@@ -4830,6 +4831,48 @@ def check_chart_gaps(browser, good):
     browser.click("#viewing-close")
     browser.eval("localStorage.removeItem('pipeline-monitor.charts')")
     close_panel(browser, "charts")
+    os.remove(path)
+
+
+# Where problems start in a recording: marks under the slider, by
+# severity; again when a problem comes back; a click goes there.
+def check_slider_marks(browser, good):
+    with open(good) as f:
+        header = json.loads(f.readline())
+    started = header["started"]
+    graph = {"type": "graph", "protocol": 1, "time": started, "links": [],
+             "threads": [], "pipelines": [{
+                 "id": 1, "name": "p", "path": "p", "factory": "pipeline",
+                 "type": "GstPipeline", "bin": True, "state": "PLAYING",
+                 "pads": [], "children": []}]}
+    full = {"id": "full:p/q", "severity": "warning", "element": 1,
+            "path": "p/q", "text": "p/q has been full for 5 s"}
+    link = {"id": "link:p/a", "severity": "error", "element": 1,
+            "path": "p/a", "text": "p/a could not link"}
+
+    def findings(at, *found):
+        return {"type": "findings", "protocol": 1,
+                "time": started + at * 1000000, "findings": list(found)}
+    messages = [graph, findings(0), findings(2, full), findings(3, full),
+                findings(5), findings(6, link), findings(8, full, link),
+                {"type": "end", "protocol": 1, "time": started + 10000000,
+                 "reason": "stopped"}]
+    path = open_messages(browser, header, messages, "marks.jsonl")
+    marks = "[...document.querySelectorAll('#seek-marks .seek-mark')]"
+    assert browser.wait(f"{marks}.length === 3"), \
+        browser.eval(f"{marks}.length")
+    got = browser.eval(f"{marks}.map(m => [Math.round(parseFloat("
+                       "m.style.left)), m.classList.contains('error'), "
+                       "m.dataset.tip])")
+    # The recording ends at its last state (8 s), not at "end".
+    assert [g[:2] for g in got] == [[25, False], [75, True], [100, False]], got
+    assert got[1][2] == "0:06.000 p/a could not link", got[1][2]
+    browser.eval(f"{marks}[1].click()")
+    assert browser.wait("Number(document.getElementById('seek').value) "
+                        "=== 750"), browser.eval(
+                            "document.getElementById('seek').value")
+    browser.click("#viewing-close")
+    assert browser.wait(f"{marks}.length === 0"), "marks left after closing"
     os.remove(path)
 
 

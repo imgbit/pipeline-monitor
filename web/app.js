@@ -1343,6 +1343,7 @@ function showRecording(text, name, title = null) {
     at: start, shownGraph: undefined, speed: 1, timer: null,
     steps: recordedSteps(byType), emptyKey: null, performance };
   charts.render();
+  showProblemMarks(state.viewing);
   const recorded = header.view ?? {};
   state.collapsed = new Set(Array.isArray(recorded.collapsed)
     ? recorded.collapsed : []);
@@ -1440,6 +1441,40 @@ function parseClock(text) {
 
 // The moments when something new was recorded: messages less than 10 ms
 // apart are one step. Each step: [first time, last time].
+// Where problems start in a recording: each problem when it appears (again,
+// after it was gone), as marks under the slider; a click goes there.
+function problemStarts(byType) {
+  const starts = [];
+  let shown = new Set();
+  for (const m of byType.findings ?? []) {
+    const now = new Set();
+    for (const f of m.findings ?? []) {
+      now.add(f.id);
+      if (!shown.has(f.id))
+        starts.push({ time: m.time, id: f.id, text: f.text,
+          severity: f.severity });
+    }
+    shown = now;
+  }
+  return starts;
+}
+
+function showProblemMarks(v) {
+  const box = $("seek-marks");
+  box.replaceChildren();
+  if (!v)
+    return;
+  const span = v.end - v.start;
+  for (const p of problemStarts(v.byType)) {
+    const mark = document.createElement("span");
+    mark.className = `seek-mark ${p.severity ?? "warning"}`;
+    mark.style.left = `${span > 0 ? 100 * (p.time - v.start) / span : 0}%`;
+    tip(mark, `${clock(p.time - v.start)} ${p.text ?? p.id}`);
+    mark.addEventListener("click", () => seek(p.time));
+    box.append(mark);
+  }
+}
+
 function recordedSteps(byType) {
   const times = Object.values(byType).flat().map((m) => m.time)
     .sort((a, b) => a - b);
@@ -1760,6 +1795,7 @@ function closeRecording() {
   $("play").classList.remove("glow");
   state.viewing = null;
   charts.render();
+  showProblemMarks(null);
   document.body.classList.remove("viewing-dot");
   recordings.setShown(null);
   $("viewing").hidden = true;

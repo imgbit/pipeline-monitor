@@ -921,6 +921,16 @@ body.viewing .pin-card .pin-close, body.viewing .pin-card .pin-prop-close {
   gap: 6px; margin-left: 8px; }
 .playback[hidden] { display: none; }
 .playback input[type="range"] { width: 180px; }
+/* Where problems start in a recording, under the slider's track (the
+   thumb's half width in from each end, where the track's ends are). */
+.seek-wrap { position: relative; display: inline-flex; }
+.seek-marks { position: absolute; left: 7px; right: 7px; bottom: -3px;
+  height: 7px; pointer-events: none; }
+.seek-mark { position: absolute; width: 3px; height: 7px; margin-left: -1px;
+  border-radius: 1px; background: var(--warning); pointer-events: auto;
+  cursor: pointer; }
+.seek-mark.error { background: var(--error); }
+.seek-mark.info { background: var(--muted); }
 
 /* The slider drawn the same in every browser (Safari's own is a thick
    dark bar with a large knob). */
@@ -955,6 +965,8 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent);
   .playback { display: flex; margin: 6px 0 0; }
   .playback[hidden] { display: none; }
   .playback input[type="range"] { flex: 1 1 100%; width: auto; order: -1; }
+  .playback .seek-wrap { flex: 1 1 100%; order: -1; }
+  .playback .seek-wrap input[type="range"] { width: 100%; }
   .viewing-banner #viewing-close { margin: 6px 0 0; }
 }
 .play-time { font-variant-numeric: tabular-nums; color: var(--muted); }
