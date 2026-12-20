@@ -324,7 +324,7 @@ test_dmabuf (void)
   check_dmabuf ("video/x-raw(memory:DMABuf),format=RGBA,width=64,height=36");
 #if GST_CHECK_VERSION(1, 24, 0)
   check_dmabuf ("video/x-raw(memory:DMABuf),format=DMA_DRM,width=64,"
-      "height=36,drm-format=AB24:0x0000000000000000");
+      "height=36,drm-format=AB24");
 #endif
 }
 #endif

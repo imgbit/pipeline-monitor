@@ -7208,7 +7208,13 @@ check_gpu_frames (const gchar * source, const gchar * memory)
 static void
 test_check_gl_frames (void)
 {
+#ifdef G_OS_WIN32
+  /* GL without a display fails inside GStreamer there (a GError set
+   * twice); Windows sinks use D3D11/12, tested below. */
+  g_test_skip ("GL on Windows");
+#else
   check_gpu_frames ("gltestsrc", "memory:GLMemory");
+#endif
 }
 
 static void

@@ -221,7 +221,7 @@ test_readers (void)
     {"video/x-raw(memory:D3D12Memory), format=NV12", "d3d12"},
     {"video/x-raw(memory:DMABuf), format=NV12", "dmabuf"},
     {"video/x-raw(memory:DMABuf), format=DMA_DRM, "
-          "drm-format=NV12:0x0000000000000000", "dmabuf"},
+          "drm-format=NV12", "dmabuf"},
   };
   guint i;
   gchar *reason, *unknown;
