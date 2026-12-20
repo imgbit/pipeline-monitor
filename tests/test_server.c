@@ -7118,6 +7118,111 @@ test_monitor_pad_gone (void)
   g_object_unref (session);
 }
 
+/* GL on macOS warns that no application loop runs; the test does not need
+ * one. */
+static gboolean
+not_gl_warning (const gchar * domain, GLogLevelFlags level,
+    const gchar * message, gpointer data)
+{
+  return g_strcmp0 (domain, "GStreamer-GL") != 0;
+}
+
+static void
+quiet_log (const gchar * domain, GLogLevelFlags level, const gchar * message,
+    gpointer data)
+{
+}
+
+/* GPU frames are read too: one goes black, one freezes, and a pinned pad
+ * has its picture. Skipped without the source element or a GPU device (a
+ * CI runner without a display). */
+static void
+check_gpu_frames (const gchar * source, const gchar * memory)
+{
+  SoupSession *session;
+  GstElementFactory *factory = gst_element_factory_find (source);
+  GError *error = NULL;
+  GstElement *pipeline, *e;
+  gchar *url, *id, *desc;
+  WsClient client;
+  JsonNode *node;
+  guint i, quiet;
+
+  if (factory == NULL) {
+    g_test_skip_printf ("no %s", source);
+    return;
+  }
+  gst_object_unref (factory);
+  g_test_log_set_fatal_handler (not_gl_warning, NULL);
+  quiet = g_log_set_handler ("GStreamer-GL", G_LOG_LEVEL_WARNING |
+      G_LOG_FLAG_FATAL, quiet_log, NULL);
+  desc = g_strdup_printf ("%s name=gpu-v1 is-live=true pattern=snow ! "
+      "video/x-raw(%s),format=RGBA,width=160,height=90,framerate=30/1 ! "
+      "fakesink name=gpu-screen1 sync=true %s name=gpu-v2 is-live=true "
+      "pattern=snow ! video/x-raw(%s),format=RGBA,width=160,height=90,"
+      "framerate=30/1 ! fakesink name=gpu-screen2 sync=true", source, memory,
+      source, memory);
+  pipeline = gst_parse_launch (desc, &error);
+  g_free (desc);
+  g_assert_no_error (error);
+  if (gst_element_set_state (pipeline, GST_STATE_PLAYING) ==
+      GST_STATE_CHANGE_FAILURE || gst_element_get_state (pipeline, NULL,
+          NULL, 5 * GST_SECOND) != GST_STATE_CHANGE_SUCCESS) {
+    stop_pipeline (pipeline);
+    g_test_log_set_fatal_handler (NULL, NULL);
+    g_log_remove_handler ("GStreamer-GL", quiet);
+    g_test_skip_printf ("%s does not play here (no GPU device)", source);
+    return;
+  }
+
+  session = soup_session_new ();
+  url = server_url ("ws");
+  ws_connect (&client, session, url, NULL);
+  ws_send (&client, "{\"type\":\"watch-pad\",\"pad\":%" G_GINT64_FORMAT
+      "}", pad_id ("gpu-screen1", "sink"));
+  g_assert_cmpuint (count_messages (&client, "video", 3000), >=, 1);
+  ws_disconnect (&client);
+
+  e = gst_bin_get_by_name (GST_BIN (pipeline), "gpu-v1");
+  gst_util_set_object_arg (G_OBJECT (e), "pattern", "black");
+  gst_object_unref (e);
+  /* Frozen needs a moving picture before (5 s). */
+  g_usleep (5 * G_USEC_PER_SEC);
+  e = gst_bin_get_by_name (GST_BIN (pipeline), "gpu-v2");
+  gst_util_set_object_arg (G_OBJECT (e), "pattern", "white");
+  gst_object_unref (e);
+  for (i = 0; i < 2; i++) {
+    id = element_finding (i ? "frozen" : "black", i ? "gpu-screen2" :
+        "gpu-screen1");
+    expect_finding (id, 15, &node);
+    json_node_unref (node);
+    g_free (id);
+  }
+  stop_pipeline (pipeline);
+  g_test_log_set_fatal_handler (NULL, NULL);
+  g_log_remove_handler ("GStreamer-GL", quiet);
+  g_object_unref (session);
+  g_free (url);
+}
+
+static void
+test_check_gl_frames (void)
+{
+  check_gpu_frames ("gltestsrc", "memory:GLMemory");
+}
+
+static void
+test_check_d3d11_frames (void)
+{
+  check_gpu_frames ("d3d11testsrc", "memory:D3D11Memory");
+}
+
+static void
+test_check_d3d12_frames (void)
+{
+  check_gpu_frames ("d3d12testsrc", "memory:D3D12Memory");
+}
+
 /* Three pictures and three sounds at once: one goes black, one freezes, one
  * stalls; one sound goes silent, one stalls. Each problem is at its own
  * sink (or the element that holds the data back), none at the others.
@@ -7439,6 +7544,9 @@ main (int argc, char **argv)
   g_test_add_func ("/server/check-stalled", test_check_stalled);
   g_test_add_func ("/server/check-stalled-sink", test_check_stalled_sink);
   g_test_add_func ("/server/check-many-streams", test_check_many_streams);
+  g_test_add_func ("/server/check-gl-frames", test_check_gl_frames);
+  g_test_add_func ("/server/check-d3d11-frames", test_check_d3d11_frames);
+  g_test_add_func ("/server/check-d3d12-frames", test_check_d3d12_frames);
   g_test_add_func ("/server/check-sound", test_check_sound);
   g_test_add_func ("/server/check-behind-threshold",
       test_check_behind_threshold);

@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "pmsinkcheck.h"
 #include "pmaudio.h"
+#include "pmframes.h"
 
 #include <gst/audio/audio.h>
 #include <gst/video/video.h>
@@ -66,8 +67,11 @@ struct _PmSinkCheck
   GMutex lock;
   PmSinkCheckKind kind;
 
-  /* Video. */
+  /* Video: read at most one frame per every (ns; 0: each), the last at
+   * read_us. */
   GstVideoInfo vinfo;
+  GstClockTime every;
+  gint64 read_us;
   gboolean rgb;
   guint8 grid[GRID];
   gboolean has_grid;
@@ -127,8 +131,9 @@ pm_sink_check_free (PmSinkCheck * check)
   g_free (check);
 }
 
-/* Raw video in system memory, in a format whose components are whole
- * bytes or 16-bit words, not tiled: its picture can be read. */
+/* Raw video in a format whose components are whole bytes or 16-bit
+ * words, not tiled: its picture can be read (in memory a frame reader
+ * reads, see pmframes.h). */
 static gboolean
 video_readable (const GstVideoInfo * info)
 {
@@ -166,14 +171,20 @@ pm_sink_check_caps (PmSinkCheck * check, GstCaps * caps)
   GstStructure *s = caps && gst_caps_get_size (caps) > 0 ?
       gst_caps_get_structure (caps, 0) : NULL;
   PmSinkCheckKind kind = PM_SINK_CHECK_NONE;
+  const PmFrameReader *reader = NULL;
+  gchar *reason = NULL;
+
+  if (s != NULL && gst_structure_has_name (s, "video/x-raw"))
+    reader = pm_frame_reader_for (caps, &reason);
+  g_free (reason);
 
   g_mutex_lock (&check->lock);
-  if (s != NULL && system_memory (caps) &&
-      gst_structure_has_name (s, "video/x-raw") &&
-      gst_video_info_from_caps (&check->vinfo, caps) &&
+  if (reader != NULL && pm_frame_info (caps, &check->vinfo) &&
       video_readable (&check->vinfo)) {
     kind = PM_SINK_CHECK_VIDEO;
     check->rgb = GST_VIDEO_FORMAT_INFO_IS_RGB (check->vinfo.finfo);
+    check->every = reader->every;
+    check->read_us = 0;
   } else if (s != NULL && system_memory (caps) &&
       gst_structure_has_name (s, "audio/x-raw") &&
       gst_audio_info_from_caps (&check->ainfo, caps) &&
@@ -299,6 +310,12 @@ video_buffer (PmSinkCheck * check, GstBuffer * buffer, gint64 now)
   gfloat changed;
   gboolean black;
 
+  /* A GPU frame is read only now and then: its copy down waits for the
+   * GPU. */
+  if (check->every && check->read_us &&
+      now - check->read_us < (gint64) (check->every / GST_USECOND))
+    return;
+  check->read_us = now;
   if (!gst_video_frame_map (&frame, &check->vinfo, buffer, GST_MAP_READ))
     return;
   read_grid (check, &frame, grid);

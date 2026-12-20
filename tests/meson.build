@@ -37,7 +37,7 @@ endif
 
 test_core = executable('test_core',
   'test_core.c', '../src/core/pmjson.c', '../src/core/pmmodel.c', '../src/core/pmthread.c', '../src/core/pmperf.c',
-  '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmaddons.c', '../src/core/pmmeta.c', '../src/core/pmvideo.c',
+  '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmaddons.c', '../src/core/pmmeta.c', '../src/core/pmvideo.c', '../src/core/pmframes.c',
   '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmsinkcheck.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
   '../src/core/pmfindings.c',
   c_args : core_args,
@@ -61,7 +61,7 @@ if host_machine.system() == 'windows'
 endif
 
 test_video = executable('test_video',
-  'test_video.c', '../src/core/pmvideo.c', '../src/core/pmdomain.c', '../src/core/pmjson.c',
+  'test_video.c', '../src/core/pmvideo.c', '../src/core/pmframes.c', '../src/core/pmdomain.c', '../src/core/pmjson.c',
   include_directories : include_directories('../src/core'),
   dependencies : [gst_dep, gst_video_dep, m_dep])
 
@@ -69,7 +69,7 @@ test('video', test_video, timeout : 120)
 
 test_server = executable('test_server',
   'test_server.c', '../src/core/pmjson.c', '../src/core/pmmodel.c', '../src/core/pmthread.c', '../src/core/pmperf.c',
-  '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmaddons.c', '../src/core/pmmeta.c', '../src/core/pmvideo.c',
+  '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmaddons.c', '../src/core/pmmeta.c', '../src/core/pmvideo.c', '../src/core/pmframes.c',
   '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmsinkcheck.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
   '../src/core/pmfindings.c',
   '../src/server/pmrecorder.c', '../src/server/pmflight.c',
@@ -113,7 +113,7 @@ fuzz_main = get_option('fuzz') ? [] : ['fuzz/standalone.c']
 fuzz_command = executable('fuzz_command',
   'fuzz/fuzz_command.c', fuzz_main,
   '../src/core/pmjson.c', '../src/core/pmmodel.c', '../src/core/pmthread.c', '../src/core/pmperf.c',
-  '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmaddons.c', '../src/core/pmmeta.c', '../src/core/pmvideo.c',
+  '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmaddons.c', '../src/core/pmmeta.c', '../src/core/pmvideo.c', '../src/core/pmframes.c',
   '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmsinkcheck.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
   '../src/core/pmfindings.c', '../src/server/pmrecorder.c',
   '../src/server/pmflight.c',
@@ -167,7 +167,7 @@ if not get_option('lgpl_only')
 
   test_addons = executable('test_addons',
     'test_addons.c', 'addon_layout.c', '../src/core/pmjson.c', '../src/core/pmmodel.c', '../src/core/pmthread.c', '../src/core/pmperf.c',
-    '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmaddons.c', '../src/core/pmmeta.c', '../src/core/pmvideo.c',
+    '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmaddons.c', '../src/core/pmmeta.c', '../src/core/pmvideo.c', '../src/core/pmframes.c',
     '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmsinkcheck.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
     '../src/core/pmfindings.c',
     c_args : core_args + addon_args,
@@ -188,10 +188,12 @@ test_meta = executable('test_meta',
 test('meta', test_meta, timeout : 60)
 
 test_sinkcheck = executable('test_sinkcheck',
-  'test_sinkcheck.c', '../src/core/pmsinkcheck.c', '../src/core/pmaudio.c',
+  'test_sinkcheck.c', '../src/core/pmsinkcheck.c', '../src/core/pmframes.c', '../src/core/pmaudio.c',
   '../src/core/pmdomain.c', '../src/core/pmjson.c',
   include_directories : include_directories('../src/core'),
-  dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep])
+  dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep,
+    dependency('gstreamer-allocators-1.0', version : gst_req,
+      required : host_machine.system() == 'linux')])
 
 test('sinkcheck', test_sinkcheck, timeout : 60)
 

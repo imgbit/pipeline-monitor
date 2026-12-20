@@ -23,6 +23,7 @@ GST_TRACERS="pipeline-monitor(port=9000,record=on)" ./my-program
 | `silence-after=30s` | `30s` | sound gone this long at a sink, or one of two channels silent while the other plays; `off` for none |
 | `clipping=off`, `dropouts=off` | on | no clipping or audio dropout problems |
 | `ignore=frozen:display+clipping` | – | problems not to report: a kind everywhere (`clipping`), or at one element (`frozen:display`: its name, or its path such as `pipeline0/display`), joined by `+`. They are not shown, counted, or recorded; a kind it does not know (a typo) is reported when the program starts |
+| `frame-readers=system+gl` | all | where video frames are read for frozen and black pictures and the pictures of pinned pads: `system` (normal memory), `gl`, `d3d11`, `d3d12`, `dmabuf`, joined by `+` |
 | `recordings=PATH` | `~/.local/share/pipeline-monitor/recordings` (Windows: `%LOCALAPPDATA%\pipeline-monitor\recordings`) | where recordings go (on Windows write the path with `/`) |
 | `record-file-max=SIZE` | `100M` | a recording ends at this size |
 | `record-total-max=SIZE` | `1G` | above this, the oldest recordings are deleted |
@@ -159,10 +160,14 @@ silence, a screen capture that goes idle or a still slide after motion is a
 frozen picture, a film whose own mix is very loud can clip. Turn them off
 with the `-after` options or `ignore`.
 
-Frozen and black pictures are seen where the sink gets the picture in
-normal memory (`fakesink`, `appsink`, `xvimagesink`, …). A sink that takes
-it on the GPU (`glimagesink`, and `autovideosink` on macOS) is not looked
-at yet.
+Frozen and black pictures are seen at sinks that get the picture in normal
+memory (`fakesink`, `appsink`, `xvimagesink`, …) and on the GPU: OpenGL
+(`glimagesink`, `autovideosink` on macOS and Linux), Direct3D 11 and 12 on
+Windows (`d3d11videosink`, `d3d12videosink`), and DMABuf in a linear
+layout. A GPU picture is copied down at most five times a second.
+`frame-readers=system` reads normal memory only; the names are `system`,
+`gl`, `d3d11`, `d3d12` and `dmabuf`, joined by `+`. Other memory (Vulkan,
+CUDA, VA, NVMM, a tiled DMABuf) is not looked at; a pinned pad says so.
 
 To ignore or mute a problem at one element, name your pipelines and
 elements (`name=camera2`): unnamed ones are numbered in the order they are

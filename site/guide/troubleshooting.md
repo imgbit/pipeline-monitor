@@ -25,8 +25,9 @@
   kind), or leave it out everywhere with `ignore=KIND` or
   `ignore=KIND:ELEMENT` ([Options](options.html)).
 - **A frozen or black picture is not reported.** The picture is looked at
-  where the sink gets it in normal memory; a sink that takes it on the GPU
-  (`glimagesink`, `autovideosink` on macOS) is not looked at yet.
+  in normal memory, OpenGL, Direct3D 11/12 and linear DMABuf; other memory
+  (Vulkan, CUDA, VA, NVMM, a tiled DMABuf) is not. Pin the sink's pad: its
+  card says why there is no picture.
 - **A recording does not open.** Files that are not recordings, or are
   damaged, are refused with a message; a cut-off last line (after a
   crash) is skipped.

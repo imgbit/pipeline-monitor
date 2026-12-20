@@ -3,10 +3,18 @@
 /* What reaches a sink, on made-up streams with their own times: the facts
  * (black, repeated frames, silence, zeros, clipping, dropouts) and when a
  * picture counts as frozen. Each case says what a person would expect. */
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
 #include <gst/audio/audio.h>
 #include <gst/video/video.h>
 #include <math.h>
 #include <string.h>
+#ifdef __linux__
+#include <gst/allocators/allocators.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #include "pmsinkcheck.h"
 
@@ -237,17 +245,89 @@ test_formats (void)
   }
   {
     PmSinkCheck *check = pm_sink_check_new ();
-    GstCaps *c = gst_caps_from_string ("video/x-raw(memory:GLMemory),"
+    GstCaps *c = gst_caps_from_string ("video/x-raw(memory:VulkanImage),"
         "format=RGBA,width=64,height=36");
     PmSinkCheckState s;
 
+    /* Memory no frame reader reads: not looked at. */
     pm_sink_check_caps (check, c);
     pm_sink_check_state (check, US (1), &s);
     g_assert_cmpint (s.kind, ==, PM_SINK_CHECK_NONE);
     gst_caps_unref (c);
     pm_sink_check_free (check);
   }
+  {
+    PmSinkCheck *check = pm_sink_check_new ();
+    GstCaps *c = gst_caps_from_string ("video/x-raw(memory:GLMemory),"
+        "format=RGBA,width=64,height=36");
+    GstVideoInfo info;
+    PmSinkCheckState s;
+    gint i;
+
+    /* GL frames (mapped here from a plain buffer, as GL memory maps): read,
+     * at most one per 200 ms. */
+    pm_sink_check_caps (check, c);
+    gst_video_info_from_caps (&info, c);
+    for (i = 0; i < 10; i++) {
+      GstBuffer *b = gst_buffer_new_allocate (NULL, GST_VIDEO_INFO_SIZE
+          (&info), NULL);
+
+      gst_buffer_memset (b, 0, 0, GST_VIDEO_INFO_SIZE (&info));
+      pm_sink_check_buffer (check, b, US (1) + i * 50000);
+      gst_buffer_unref (b);
+    }
+    pm_sink_check_state (check, US (1) + 450000, &s);
+    g_assert_cmpint (s.kind, ==, PM_SINK_CHECK_VIDEO);
+    g_assert_cmpuint (s.frames, ==, 3);
+    gst_caps_unref (c);
+    pm_sink_check_free (check);
+  }
 }
+
+#ifdef __linux__
+/* Black frames in DMABuf (a memory file, mapped as a camera's or decoder's
+ * buffers are): read at most five times a second, black. */
+static void
+check_dmabuf (const gchar * caps_text)
+{
+  PmSinkCheck *check = pm_sink_check_new ();
+  GstCaps *c = gst_caps_from_string (caps_text);
+  GstAllocator *allocator = gst_dmabuf_allocator_new ();
+  gsize size = 64 * 36 * 4;
+  PmSinkCheckState s;
+  gint i;
+
+  pm_sink_check_caps (check, c);
+  for (i = 0; i < 10; i++) {
+    gint fd = memfd_create ("frame", 0);
+    GstBuffer *b = gst_buffer_new ();
+
+    g_assert_cmpint (fd, >=, 0);
+    g_assert_cmpint (ftruncate (fd, size), ==, 0);
+    gst_buffer_append_memory (b, gst_dmabuf_allocator_alloc (allocator, fd,
+            size));
+    pm_sink_check_buffer (check, b, US (1) + i * 100000);
+    gst_buffer_unref (b);
+  }
+  pm_sink_check_state (check, US (2), &s);
+  g_assert_cmpint (s.kind, ==, PM_SINK_CHECK_VIDEO);
+  g_assert_cmpuint (s.frames, ==, 5);
+  g_assert_cmpuint (s.black_frames, ==, 5);
+  gst_object_unref (allocator);
+  gst_caps_unref (c);
+  pm_sink_check_free (check);
+}
+
+static void
+test_dmabuf (void)
+{
+  check_dmabuf ("video/x-raw(memory:DMABuf),format=RGBA,width=64,height=36");
+#if GST_CHECK_VERSION(1, 24, 0)
+  check_dmabuf ("video/x-raw(memory:DMABuf),format=DMA_DRM,width=64,"
+      "height=36,drm-format=AB24:0x0000000000000000");
+#endif
+}
+#endif
 
 /* Audio: 48 kHz stereo S16, 10 ms buffers, made by a function of the
  * channel and the sample's time. */
@@ -463,6 +543,9 @@ main (int argc, char **argv)
   g_test_add_func ("/sinkcheck/frozen", test_frozen);
   g_test_add_func ("/sinkcheck/black", test_black);
   g_test_add_func ("/sinkcheck/formats", test_formats);
+#ifdef __linux__
+  g_test_add_func ("/sinkcheck/dmabuf", test_dmabuf);
+#endif
   g_test_add_func ("/sinkcheck/audio", test_audio);
   return g_test_run ();
 }

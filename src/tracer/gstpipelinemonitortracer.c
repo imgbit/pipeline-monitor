@@ -4,6 +4,7 @@
 #include <gst/base/gstbasesink.h>
 
 #include "pmaddons.h"
+#include "pmframes.h"
 #include "pmlevels.h"
 #include "pmsinks.h"
 #include "pmmodel.h"
@@ -1153,6 +1154,17 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
               alone[i]);
       g_free (self->ignore);
       self->ignore = g_string_free (ignore, ignore->len == 0);
+    }
+    /* frame-readers=system+gl: read video frames only in these memories
+     * (the default: all, see pmframes.c). */
+    if (gst_structure_get_string (s, "frame-readers") != NULL) {
+      gchar *unknown = pm_frame_readers_set (gst_structure_get_string (s,
+              "frame-readers"));
+
+      if (unknown != NULL)
+        g_printerr ("pipeline-monitor: frame-readers: unknown %s (system, "
+            "gl, d3d11, d3d12, dmabuf)\n", unknown);
+      g_free (unknown);
     }
     /* addons=none: no modules; addons=NAME+NAME: these providers where
      * several fill a domain. */

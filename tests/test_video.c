@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "pmvideo.h"
+#include "pmframes.h"
 #include "pmjson.h"
 
 static void
@@ -187,11 +188,74 @@ test_reasons (void)
 {
   check_reason ("video/x-h264, stream-format=byte-stream", NULL);
   check_reason ("image/jpeg", NULL);
-  check_reason ("video/x-raw(memory:GLMemory), format=RGBA, width=320, "
+  /* GPU memory a frame reader reads gives a picture (see test_readers);
+   * these do not. */
+  check_reason ("video/x-raw(memory:VulkanImage), format=RGBA, width=320, "
       "height=240, framerate=30/1",
-      "frames in GPU or device memory (memory:GLMemory): no picture");
+      "frames in memory:VulkanImage, which is not read: no picture");
+  check_reason ("video/x-raw(memory:GLMemory), format=RGBA, width=320, "
+      "height=240, framerate=30/1, texture-target=external-oes",
+      "frames in an external GL texture (external-oes), which cannot be "
+      "read: no picture");
+  check_reason ("video/x-raw(memory:DMABuf), format=DMA_DRM, width=320, "
+      "height=240, framerate=30/1, drm-format=NV12:0x0100000000000002",
+      "frames in DMABuf with a tiled layout (NV12:0x0100000000000002), "
+      "which cannot be read: no picture");
   check_reason ("video/x-raw, format=I420", "video caps not complete yet");
   check_reason ("audio/x-raw, format=S16LE, rate=48000, channels=2", NULL);
+}
+
+/* Which memory is read: each reader's caps; frame-readers= leaves some
+ * out, saying so. */
+static void
+test_readers (void)
+{
+  const struct
+  {
+    const gchar *caps, *reader;
+  } cases[] = {
+    {"video/x-raw, format=RGBA", "system"},
+    {"video/x-raw(memory:SystemMemory), format=RGBA", "system"},
+    {"video/x-raw(memory:GLMemory), format=RGBA, texture-target=2D", "gl"},
+    {"video/x-raw(memory:D3D11Memory), format=NV12", "d3d11"},
+    {"video/x-raw(memory:D3D12Memory), format=NV12", "d3d12"},
+    {"video/x-raw(memory:DMABuf), format=NV12", "dmabuf"},
+    {"video/x-raw(memory:DMABuf), format=DMA_DRM, "
+          "drm-format=NV12:0x0000000000000000", "dmabuf"},
+  };
+  guint i;
+  gchar *reason, *unknown;
+  GstCaps *caps;
+
+  for (i = 0; i < G_N_ELEMENTS (cases); i++) {
+    const PmFrameReader *r;
+
+    caps = gst_caps_from_string (cases[i].caps);
+    r = pm_frame_reader_for (caps, &reason);
+    g_assert_nonnull (r);
+    g_assert_cmpstr (r->name, ==, cases[i].reader);
+    g_assert_null (reason);
+    /* GPU frames now and then; system memory every frame. */
+    g_assert_true ((r->every == 0) == (strcmp (r->name, "system") == 0));
+    gst_caps_unref (caps);
+  }
+  caps = gst_caps_from_string ("audio/x-raw, format=S16LE");
+  g_assert_null (pm_frame_reader_for (caps, &reason));
+  g_assert_null (reason);
+  gst_caps_unref (caps);
+
+  g_assert_null (pm_frame_readers_set ("system"));
+  caps = gst_caps_from_string ("video/x-raw(memory:GLMemory), format=RGBA");
+  g_assert_null (pm_frame_reader_for (caps, &reason));
+  g_assert_cmpstr (reason, ==, "frames in memory:GLMemory, not read "
+      "(frame-readers= leaves out gl)");
+  g_free (reason);
+  gst_caps_unref (caps);
+  unknown = pm_frame_readers_set ("system+gl+vulkan+cuda");
+  g_assert_cmpstr (unknown, ==, "vulkan, cuda");
+  g_free (unknown);
+  /* All again, for the other tests. */
+  g_assert_null (pm_frame_readers_set ("system+gl+d3d11+d3d12+dmabuf"));
 }
 
 /* The "video" message's format and picture for fixed frames, as pages
@@ -315,6 +379,7 @@ main (int argc, char **argv)
   g_test_add_func ("/video/sizes", test_sizes);
   g_test_add_func ("/video/unchanged", test_unchanged);
   g_test_add_func ("/video/reasons", test_reasons);
+  g_test_add_func ("/video/readers", test_readers);
   g_test_add_func ("/video/messages", test_messages);
   return g_test_run ();
 }

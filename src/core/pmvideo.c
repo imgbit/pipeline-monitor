@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Łukasz Huńczak */
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "pmvideo.h"
+#include "pmframes.h"
 #include "pmjson.h"
 
 #include <string.h>
@@ -18,7 +19,6 @@ PmVideoThumb *
 pm_video_thumb_new (GstCaps * caps, gchar ** reason)
 {
   GstStructure *s;
-  GstCapsFeatures *features;
   const gchar *name;
   PmVideoThumb *thumb;
   gint width, height;
@@ -35,20 +35,19 @@ pm_video_thumb_new (GstCaps * caps, gchar ** reason)
   /* Compressed: nothing to say, its caps tell. */
   if (strcmp (name, "video/x-raw") != 0)
     return NULL;
-  features = gst_caps_get_features (caps, 0);
-  if (features != NULL && !gst_caps_features_is_any (features) &&
-      !gst_caps_features_contains (features,
-          GST_CAPS_FEATURE_MEMORY_SYSTEM_MEMORY)) {
-    gchar *text = gst_caps_features_to_string (features);
+  /* In memory no frame reader reads: no picture, and why. */
+  if (pm_frame_reader_for (caps, reason) == NULL) {
+    if (*reason != NULL) {
+      gchar *text = g_strdup_printf ("%s: no picture", *reason);
 
-    *reason = g_strdup_printf ("frames in GPU or device memory (%s): no "
-        "picture", text);
-    g_free (text);
+      g_free (*reason);
+      *reason = text;
+    }
     return NULL;
   }
 
   thumb = g_new0 (PmVideoThumb, 1);
-  if (!gst_video_info_from_caps (&thumb->in, caps) ||
+  if (!pm_frame_info (caps, &thumb->in) ||
       GST_VIDEO_INFO_WIDTH (&thumb->in) <= 0 ||
       GST_VIDEO_INFO_HEIGHT (&thumb->in) <= 0) {
     g_free (thumb);
