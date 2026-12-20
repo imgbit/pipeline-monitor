@@ -71,4 +71,4 @@ short gap (still saved as a problem: it was a real one).
 **See it yourself.** Open the recordings in the viewer, no install needed:
 [the network freeze](../#file=episodes/srt-network-trouble.jsonl) and
 [the freeze that never came back](../#file=episodes/srt-never-came-back.jsonl).
-Or watch the [video](https://www.youtube.com/watch?v=Ulz0wh8rX0g).
+Or watch the [video](https://www.youtube.com/watch?v=q0hBeCSiQsw).
