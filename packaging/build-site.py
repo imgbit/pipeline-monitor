@@ -124,6 +124,12 @@ PROBLEMS = [
      "A GStreamer video stutters while the sink reports few dropped frames: "
      "QoS makes videoconvert and videoscale drop frames first, how to see "
      "them, and the fix, n-threads=0."),
+    ("random-srt-freezes",
+     "Random SRT freezes: the network, or a listener that does not take the "
+     "sender back",
+     "A GStreamer SRT receiver freezes now and then, once for good: a "
+     "network that jumps (give SRT more latency), or a listener with "
+     "keep-listening=false. How to catch each freeze, and the fix."),
 ]
 
 PAGE = """<!doctype html>
