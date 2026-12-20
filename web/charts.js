@@ -73,8 +73,9 @@ export class ChartsView {
       "chart's first value (in a recording, since its start)");
     nodes.zoomIn.addEventListener("click", () => this.zoom(0.5));
     nodes.zoomOut.addEventListener("click", () => this.zoom(2));
-    tip(nodes.span, "Drag across the chart to look at a stretch; the mouse "
-      + "wheel or + and − for more or less time; double click for all");
+    tip(nodes.span, "Drag across the chart to look at a stretch, and when "
+      + "zoomed in, to move along it (Shift+drag: a stretch again); the "
+      + "mouse wheel or + and − for more or less time; double click for all");
     nodes.live.addEventListener("click", () => {
       this.fixed = null;
       this.render();
@@ -83,18 +84,30 @@ export class ChartsView {
     nodes.csv.addEventListener("click", () => this.saveCsv());
     nodes.svg.addEventListener("click", () => this.saveSvg());
     const c = nodes.canvas;
+    // A drag picks a stretch to look at; zoomed in, it moves along the time
+    // (Shift: a stretch again).
     c.addEventListener("pointerdown", (e) => {
       if (e.button !== 0)
         return;
-      this.drag = { x: e.offsetX, to: e.offsetX, moved: false };
+      this.drag = { x: e.offsetX, to: e.offsetX, moved: false,
+        pan: !e.shiftKey && this.zoomedIn(), span: this.span };
       c.setPointerCapture(e.pointerId);
     });
     c.addEventListener("pointermove", (e) => {
       this.hover = e.offsetX;
-      if (this.drag) {
-        this.drag.to = e.offsetX;
-        this.drag.moved ||= Math.abs(e.offsetX - this.drag.x) >= DRAG_PX;
+      const d = this.drag;
+      if (d) {
+        d.to = e.offsetX;
+        d.moved ||= Math.abs(e.offsetX - d.x) >= DRAG_PX;
+        if (d.moved && d.pan) {
+          const [from, to] = d.span;
+          const dt = (d.x - e.offsetX) * (to - from) /
+            Math.max(this.width - this.left, 1);
+          this.setFixed(from + dt, to + dt, false);
+        }
       }
+      c.style.cursor = d?.pan && d.moved ? "grabbing"
+        : !e.shiftKey && this.zoomedIn() ? "grab" : "";
       this.draw();
     });
     c.addEventListener("pointerup", () => {
@@ -102,8 +115,12 @@ export class ChartsView {
       this.drag = null;
       if (!d?.moved)
         return;
-      // A drag: that stretch, held still.
       this.dragged = true;
+      if (d.pan) {
+        this.render();
+        return;
+      }
+      // A stretch, held still.
       const [a, b] = [this.timeAt(Math.min(d.x, d.to)),
         this.timeAt(Math.max(d.x, d.to))];
       this.setFixed(a, b);
@@ -454,7 +471,7 @@ export class ChartsView {
 
   // A fixed stretch from a to b (µs), within where the values can be; live,
   // the chart then holds still.
-  setFixed(a, b) {
+  setFixed(a, b, render = true) {
     const [first, last] = this.bounds(this.series());
     let span = Math.max(b - a, MIN_SPAN);
     span = Math.min(span, last - first);
@@ -463,7 +480,16 @@ export class ChartsView {
     // All of a recording: not zoomed.
     if (this.handlers.viewing?.() && span >= last - first)
       this.fixed = null;
-    this.render();
+    if (render)
+      this.render();
+  }
+
+  // Whether less than all of the time is shown (so there is room to move).
+  zoomedIn() {
+    if (!this.span)
+      return false;
+    const [first, last] = this.bounds(this.series());
+    return this.span[1] - this.span[0] < (last - first) * 0.98;
   }
 
   // factor times as much time; at (µs) stays where it is (default: now
@@ -708,7 +734,7 @@ export class ChartsView {
       }
     });
     // A stretch being dragged.
-    if (this.drag?.moved && onScreen) {
+    if (this.drag?.moved && !this.drag.pan && onScreen) {
       const [a, b] = [Math.min(this.drag.x, this.drag.to),
         Math.max(this.drag.x, this.drag.to)];
       ctx.fillStyle = style.getPropertyValue("--accent") || "#3a7bd5";

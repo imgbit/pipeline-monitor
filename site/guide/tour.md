@@ -91,7 +91,8 @@
   since the value was charted (up to a day), following now; **−** and
   **+**, or the mouse wheel, show more or less time, still following.
   Drag across the chart to look at a stretch: it holds still (the values
-  keep coming) until **live**; double click for all again. Where the
+  keep coming) until **live**; double click for all again. Zoomed in, a
+  drag moves along the time instead (Shift+drag picks a stretch again). Where the
   values stopped for a while, the line breaks. **clear** starts the
   values again; **axis** switches the time axis between the time of day
   and the time elapsed. In a recording, the whole recording, with the

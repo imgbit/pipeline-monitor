@@ -1192,20 +1192,22 @@ def check_charts_live(browser):
 
 
 # Drags across the chart from one share of its plot to another.
-def chart_drag(browser, a, b):
+def chart_drag(browser, a, b, shift=False):
     box = browser.eval("(r => [r.x, r.y, r.width, r.height])(document."
                        "getElementById('chart-canvas').getBoundingClientRect())")
     left = 64
     width = box[2] - 12 - left
     y = box[1] + box[3] / 2
     xa, xb = box[0] + left + width * a, box[0] + left + width * b
+    keys = 8 if shift else 0
     browser.call("Input.dispatchMouseEvent", type="mousePressed", x=xa, y=y,
-                 button="left", clickCount=1)
+                 button="left", clickCount=1, modifiers=keys)
     for i in range(1, 6):
         browser.call("Input.dispatchMouseEvent", type="mouseMoved",
-                     x=xa + (xb - xa) * i / 5, y=y, button="left", buttons=1)
+                     x=xa + (xb - xa) * i / 5, y=y, button="left", buttons=1,
+                     modifiers=keys)
     browser.call("Input.dispatchMouseEvent", type="mouseReleased", x=xb, y=y,
-                 button="left", clickCount=1)
+                 button="left", clickCount=1, modifiers=keys)
 
 
 CANVAS = "document.getElementById('chart-canvas')"
@@ -4718,6 +4720,17 @@ def check_charts_recording(browser, good):
     assert re.match(r"^0:0[45]–0:1[01]$", browser.eval(
         "document.getElementById('chart-span').textContent")), \
         browser.eval("document.getElementById('chart-span').textContent")
+    # Zoomed in, a drag moves along: right to left, a fifth of the 5 s
+    # later; the same length.
+    start = browser.eval(f"Number({CHART}.from)")
+    chart_drag(browser, 0.6, 0.4)
+    assert browser.wait(f"Math.abs(Number({CHART}.from) - {start} - 1e6) < "
+                        f"2e5 && Math.abs({CHART}.to - {CHART}.from - 5e6) < "
+                        "4e5"), browser.eval(f"JSON.stringify({CHART})")
+    # Shift+drag: a stretch again (zooming further in).
+    chart_drag(browser, 0.2, 0.6, shift=True)
+    assert browser.wait(f"Math.abs({CHART}.to - {CHART}.from - 2e6) < "
+                        "3e5"), browser.eval(f"JSON.stringify({CHART})")
     browser.eval(f"{CANVAS}.dispatchEvent(new MouseEvent('dblclick', "
                  "{bubbles: true}))")
     assert browser.wait("document.getElementById('chart-span').textContent "
