@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ['ubuntu:24.04', 'debian:12']
+        image: ['ubuntu:24.04', 'debian:12', 'debian:13']
         arch: [amd64, arm64]
         include:
           - arch: amd64
@@ -65,7 +65,7 @@ jobs:
         run: packaging/build-deb.sh build dist
       - uses: actions/upload-artifact@v4
         with:
-          name: deb-${{ matrix.image == 'debian:12' && 'debian12' || 'ubuntu24.04' }}-${{ matrix.arch }}
+          name: deb-${{ matrix.image == 'debian:12' && 'debian12' || matrix.image == 'debian:13' && 'debian13' || 'ubuntu24.04' }}-${{ matrix.arch }}
           path: dist/*.deb
 
   # Where nothing was built: apt must find every dependency.
@@ -78,7 +78,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ['ubuntu:24.04', 'debian:12']
+        image: ['ubuntu:24.04', 'debian:12', 'debian:13']
         arch: [amd64, arm64]
         include:
           - arch: amd64
@@ -86,7 +86,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     env:
-      DISTRO: ${{ matrix.image == 'debian:12' && 'debian12' || 'ubuntu24.04' }}
+      DISTRO: ${{ matrix.image == 'debian:12' && 'debian12' || matrix.image == 'debian:13' && 'debian13' || 'ubuntu24.04' }}
     steps:
       - name: Install tools
         timeout-minutes: 10

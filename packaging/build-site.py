@@ -262,7 +262,7 @@ program needs no changes. It serves a page on 127.0.0.1 (the address is
 printed) that shows the running pipeline live. It can record a run to a
 file that opens in the same viewer, also on this site without installing.
 
-Install: packages for Ubuntu 24.04 and Debian 12 (amd64, arm64), Homebrew
+Install: packages for Ubuntu 24.04, Debian 12 and 13 (amd64, arm64), Homebrew
 (brew install imgbit/tap/pipeline-monitor), and the official GStreamer on
 macOS and Windows; or build from source (GStreamer 1.22 or newer).
 

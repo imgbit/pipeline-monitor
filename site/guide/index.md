@@ -12,7 +12,7 @@ time, SRT and RTP losses, and the elements' properties. It is a GStreamer tracer
 
 ### Install
 
-- **Ubuntu 24.04, Debian 12** (amd64, arm64): download the `.deb` from the
+- **Ubuntu 24.04, Debian 12 and 13** (amd64, arm64): download the `.deb` from the
   latest release and `sudo apt install ./pipeline-monitor_*.deb`.
 - **macOS with Homebrew** (Apple Silicon):
   `brew tap imgbit/tap`, `brew trust imgbit/tap` (Homebrew 7 and newer),

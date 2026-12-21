@@ -52,7 +52,7 @@ Everything in the [tour](https://imaginarybit.com/pipeline-monitor/guide/tour.ht
 Packages are attached to every [release](https://github.com/imgbit/pipeline-monitor/releases/latest)
 from 0.8.0 on.
 
-On Ubuntu 24.04 or Debian 12 (amd64, arm64), download the `.deb` for your
+On Ubuntu 24.04, Debian 12 or Debian 13 (amd64, arm64), download the `.deb` for your
 system, then:
 
 ```sh
@@ -105,7 +105,7 @@ runs inside. To see your own, add it to the command:
 
 Requires GStreamer 1.22 or newer, libsoup 3, json-glib and Meson.
 
-On Ubuntu 24.04 or Debian 12:
+On Ubuntu 24.04, Debian 12 or Debian 13:
 
 ```sh
 sudo apt install meson ninja-build pkg-config libgstreamer1.0-dev \
@@ -233,9 +233,10 @@ e.g. `curl -s http://127.0.0.1:8765/api/findings`; see
 
 ## Tested on
 
-macOS (Apple Silicon) with GStreamer 1.28.8, and in CI on Ubuntu 24.04
-(GStreamer 1.24), Debian 12 (GStreamer 1.22), macOS (Homebrew) and Windows
-(official GStreamer 1.28.8, MSVC). The interface the page uses is
+macOS (Apple Silicon) with GStreamer 1.28.8, a Raspberry Pi 2 (Raspberry
+Pi OS 13, 32-bit, GStreamer 1.26.2), and in CI on Ubuntu 24.04 (GStreamer
+1.24), Debian 12 (GStreamer 1.22), Debian 13 (GStreamer 1.26), macOS
+(Homebrew) and Windows (official GStreamer 1.28.8, MSVC). The interface the page uses is
 documented for other tools: [docs/protocol.md](docs/protocol.md),
 protocol 1.
 
