@@ -2049,6 +2049,10 @@ function handleMessage(message) {
     if (state.hello && state.hello.pid !== message.pid)
       charts.reset();
     state.hello = message;
+    // pin=: the program's pads to pin, as if clicked (on each connection).
+    for (const path of Array.isArray(message.pin) ? message.pin : [])
+      if (typeof path === "string" && !pins.has(path))
+        pins.toggle(path);
   }
   if (message.type === "graph") {
     state.graph = { pipelines: message.pipelines, links: message.links,

@@ -144,6 +144,8 @@ struct _PmServer
   /* Serving recordings only (the pipeline-monitor command), and the file it
    * was given, if any. */
   gboolean viewer;
+  /* pin=: pads the page pins when they appear (paths), or NULL. */
+  gchar **pins;
   gchar *opened;
 
   /* A change was reported and not sent yet; it is due at change_due. */
@@ -547,6 +549,17 @@ hello_body (PmServer * self)
   g_free (program);
   g_string_append_printf (json, ",\"pid\":%d%s", (gint) getpid (),
       self->viewer ? ",\"viewer\":true" : "");
+  if (self->pins != NULL && self->pins[0] != NULL) {
+    guint i;
+
+    g_string_append (json, ",\"pin\":[");
+    for (i = 0; self->pins[i] != NULL; i++) {
+      if (i > 0)
+        g_string_append_c (json, ',');
+      pm_json_append_string (json, self->pins[i]);
+    }
+    g_string_append_c (json, ']');
+  }
   if (!self->viewer) {
     gchar *providers = pm_addons_json ();
 
@@ -2615,6 +2628,7 @@ pm_server_free (PmServer * self)
   g_free (self->flight_reason);
   g_free (self->flight_label);
   g_free (self->view);
+  g_strfreev (self->pins);
   pm_recorder_free (self->recorder);
   g_hash_table_unref (self->recorded);
 
@@ -2707,6 +2721,13 @@ pm_server_set_viewer (PmServer * self, const gchar * opened)
 }
 
 /* Sets the recordings folder and limits; with record, starts recording. */
+void
+pm_server_set_pins (PmServer * self, const gchar * const *paths)
+{
+  g_strfreev (self->pins);
+  self->pins = g_strdupv ((gchar **) paths);
+}
+
 void
 pm_server_set_stalled_after (PmServer * self, gint ms)
 {

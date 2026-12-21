@@ -142,6 +142,9 @@ belongs to that connection only. A new connection starts with nothing.
 When the `pipeline-monitor` command serves recordings without a program,
 hello also has `"viewer":true`, and the graph is empty.
 
+Since 0.21, with the tracer's `pin=` option, `pin` lists the pads (paths)
+a page pins when it connects, as if clicked: `"pin":["watch/video-0:sink"]`.
+
 Since 0.17, `providers` says what fills each kind of data, built in or
 from an add-on module (`module`: its name and version, or `null`); kinds
 filled by several side by side (`metadata`) have a list:

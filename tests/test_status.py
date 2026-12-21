@@ -849,6 +849,125 @@ def watch(serve, tool):
         proc.wait()
 
 
+def free_port():
+    import socket
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def get_json(port, path):
+    import urllib.request
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/{path}",
+                                timeout=5) as r:
+        return json.load(r)
+
+
+def sink_names(port):
+    text = json.dumps(get_json(port, "api/graph"))
+    return sorted(set(re.findall(r'"name": "((?:video|audio|other)-\d+)"',
+                                 text)))
+
+
+def wait_for(condition, timeout=15):
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            if condition():
+                return True
+        except OSError:
+            pass
+        time.sleep(0.3)
+    return False
+
+
+# pipeline-monitor watch: a file plays to its end with a sink per output,
+# named by kind, the first video and sound pinned (hello says so); a
+# stream that stops (an SRT listener whose sender leaves) is started again
+# and takes the sender back.
+def watch_command(serve, tool, folder):
+    media = os.path.join(folder, "watch.mkv")
+    subprocess.run([serve, "videotestsrc num-buffers=45 ! video/x-raw,"
+                    "width=80,height=60,framerate=30/1 ! matroskamux name=m "
+                    f"! filesink location=\"{media}\" audiotestsrc "
+                    "num-buffers=70 ! audio/x-raw,rate=48000,channels=2 ! m."],
+                   env={**os.environ, "GST_TRACERS": ""}, timeout=30,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    check(os.path.getsize(media) > 0, "the test file was made", media)
+    port = free_port()
+    w = subprocess.Popen([tool, "watch", media, "--no-browser",
+                          "--record=off", "--port", str(port)],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        check(wait_for(lambda: sink_names(port) == ["audio-0", "video-0"]),
+              "watch: a sink for the video and one for the sound",
+              str(sink_names(port)) if wait_for(lambda: True, 1) else "")
+        hello = get_json(port, "api/hello")
+        check(hello.get("pin") == ["watch/video-0:sink",
+                                   "watch/audio-0:sink"],
+              "watch: hello names the pads to pin", json.dumps(hello))
+        code = w.wait(timeout=30)
+    finally:
+        if w.poll() is None:
+            w.kill()
+    out = w.stdout.read().decode("utf-8", "replace")
+    check(code == 0 and "the end of the file" in out,
+          "watch: a file ends the command", out)
+
+    srt_port = free_port()
+    sender = ("videotestsrc is-live=true ! video/x-raw,width=80,height=60,"
+              "framerate=15/1 ! matroskamux streamable=true ! srtsink "
+              f"uri=srt://127.0.0.1:{srt_port}?mode=caller")
+    port = free_port()
+    log_path = os.path.join(folder, "watch.log")
+    log = open(log_path, "wb")
+    w = subprocess.Popen([tool, "watch",
+                          f"srt://:{srt_port}?mode=listener", "--no-browser",
+                          "--record=off", "--port", str(port)],
+                         stdout=log, stderr=subprocess.STDOUT)
+    senders = []
+
+    def output():
+        with open(log_path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    try:
+        def send():
+            p = subprocess.Popen([serve, sender], env={**os.environ,
+                                 "GST_TRACERS": ""},
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.PIPE)
+            senders.append(p)
+            return p
+        first = send()
+        time.sleep(1.5)
+        if first.poll() is not None:
+            print("watch: skipped the SRT check (no srtsink here)")
+            return
+        check(wait_for(lambda: "video-0" in sink_names(port)),
+              "watch: the SRT stream plays", str(sink_names(port)))
+        first.terminate()
+        first.wait(timeout=10)
+        check(wait_for(lambda: "starting again" in output(), 20),
+              "watch: a stopped stream starts again", output())
+        # Started again: no sinks until the sender is back.
+        check(wait_for(lambda: "video-0" not in sink_names(port)),
+              "watch: a new pipeline", str(sink_names(port)))
+        send()
+        check(wait_for(lambda: "video-0" in sink_names(port), 30),
+              "watch: the sender is taken back", output())
+    finally:
+        for p in senders:
+            if p.poll() is None:
+                p.terminate()
+                p.wait(timeout=10)
+        w.terminate()
+        try:
+            w.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            w.kill()
+        log.close()
+
+
 def main():
     # The status output has arrows and the like, which Windows' console
     # encoding cannot print: a failure's message would fail itself.
@@ -857,6 +976,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         recording(tool, folder)
         details(tool, folder)
+        watch_command(serve, tool, folder)
     follow(tool)
     follow_ends(tool)
     live(serve, tool)

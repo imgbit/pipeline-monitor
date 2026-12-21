@@ -9,6 +9,7 @@
 #include "pmrecorder.h"
 #include "pmserver.h"
 #include "pmstatus.h"
+#include "pmwatch.h"
 
 #include <gio/gio.h>
 #include <gst/gst.h>
@@ -17,7 +18,10 @@
 #endif
 
 static const gchar *usage =
-    "[open [FILE] | status [FILE]]\n\n"
+    "[open [FILE] | status [FILE] | watch URI]\n\n"
+    "Watches a stream or a file, in the browser:\n"
+    "  pipeline-monitor watch URI    plays it with pipeline-monitor on (see "
+    "watch --help)\n"
     "Shows pipeline-monitor recordings in the browser, without a program:\n"
     "  pipeline-monitor              the recordings in the folder\n"
     "  pipeline-monitor open FILE    that recording, or a GStreamer .dot "
@@ -62,6 +66,10 @@ main (int argc, char **argv)
   if (argc > 1 && g_strcmp0 (argv[1], "status") == 0) {
     g_option_context_free (context);
     return pm_status_main (argc - 1, argv + 1);
+  }
+  if (argc > 1 && g_strcmp0 (argv[1], "watch") == 0) {
+    g_option_context_free (context);
+    return pm_watch_main (argc - 1, argv + 1, argv[0]);
   }
   g_option_context_add_main_entries (context, entries, NULL);
   if (!g_option_context_parse (context, &argc, &argv, &error)) {

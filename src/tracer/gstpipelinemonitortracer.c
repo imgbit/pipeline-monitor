@@ -32,6 +32,8 @@ struct _GstPipelineMonitorTracer
   gint stalled_ms, frozen_ms, black_ms, silence_ms;
   /* ignore=KIND[:ELEMENT]+..., with clipping=off and dropouts=off. */
   gchar *ignore;
+  /* pin=PATH+PATH: pads the page pins when they appear. */
+  gchar **pins;
   /* appsinks and appsrcs made; pairing: both exist. */
   gint appsinks, appsrcs, pairing;
 };
@@ -1142,6 +1144,10 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
     self->frozen_ms = ms_option (s, "frozen-after", PM_FROZEN_AFTER_MS);
     self->black_ms = ms_option (s, "black-after", 0);
     self->silence_ms = ms_option (s, "silence-after", PM_SILENCE_AFTER_MS);
+    /* Pads the page pins: pin=pipeline0/display:sink+watch/audio-0:sink. */
+    g_strfreev (self->pins);
+    self->pins = gst_structure_get_string (s, "pin") ? g_strsplit
+        (gst_structure_get_string (s, "pin"), "+", -1) : NULL;
     /* Problems not to report: ignore=frozen:display+clipping. */
     {
       GString *ignore = g_string_new (gst_structure_get_string (s,
@@ -1282,6 +1288,7 @@ gst_pipeline_monitor_tracer_constructed (GObject * object)
     return;
   }
   pm_server_set_stalled_after (self->server, self->stalled_ms);
+  pm_server_set_pins (self->server, (const gchar * const *) self->pins);
   pm_server_set_checks (self->server, self->frozen_ms, self->black_ms,
       self->silence_ms);
   if (self->ignore != NULL) {
@@ -1342,6 +1349,7 @@ gst_pipeline_monitor_tracer_finalize (GObject * object)
   }
   pm_model_free (self->model);
   g_free (self->ignore);
+  g_strfreev (self->pins);
 
   G_OBJECT_CLASS (gst_pipeline_monitor_tracer_parent_class)->finalize (object);
 }

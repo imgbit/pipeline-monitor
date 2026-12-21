@@ -1847,6 +1847,27 @@ PICTURE_PIPELINE = (
     "jpegenc ! identity name=pic-jpeg ! fakesink sync=true")
 
 
+# pin= (as pipeline-monitor watch sets it): the page pins those pads when
+# it connects, as if clicked; unpinned, the card goes as usual.
+def check_pin_option(browser, serve):
+    server, url = start_server(serve, "videotestsrc is-live=true ! "
+                               "fakesink name=pinned-sink",
+                               extra="pin=pipeline0/pinned-sink:sink")
+    card = ("[...document.querySelectorAll('.pin-card')].find(c => "
+            "c.querySelector('.pin-title').textContent === "
+            "'pinned-sink:sink')")
+    try:
+        browser.call("Page.navigate", url=url)
+        assert browser.wait(f"!!{card}", timeout=10), browser.eval(
+            "[...document.querySelectorAll('.pin-title')]"
+            ".map(t => t.textContent).join()")
+        browser.eval(f"{card}.querySelector('.pin-close').click()")
+        assert browser.wait(f"!{card}"), "the card stayed"
+    finally:
+        server.terminate()
+        server.wait()
+
+
 def check_pictures(browser, serve):
     server, url = start_server(serve, PICTURE_PIPELINE)
 
@@ -6166,6 +6187,7 @@ def main():
             check_phone(browser, serve)
             check_dot_reading(browser, serve)
             check_audio_meters(browser, serve)
+            check_pin_option(browser, serve)
             check_pictures(browser, serve)
             check_metadata(browser, serve)
             if klv_addon:

@@ -70,6 +70,8 @@ typedef struct
 #define PM_RECORD_FILE_MAX (100 * 1024 * 1024)
 #define PM_RECORD_TOTAL_MAX (1024 * 1024 * 1024)
 
+/* pin=: pads (paths) the page pins when they appear; told in hello. */
+void pm_server_set_pins (PmServer * server, const gchar * const *paths);
 /* A source quiet this long after sending is "stalled" (0: off). */
 void pm_server_set_stalled_after (PmServer * server, gint ms);
 /* A picture frozen or black, sound silent this long (ms; 0: off). */

@@ -24,6 +24,7 @@ GST_TRACERS="pipeline-monitor(port=9000,record=on)" ./my-program
 | `clipping=off`, `dropouts=off` | on | no clipping or audio dropout problems |
 | `ignore=frozen:display+clipping` | – | problems not to report: a kind everywhere (`clipping`), or at one element (`frozen:display`: its name, or its path such as `pipeline0/display`), joined by `+`. They are not shown, counted, or recorded; a kind it does not know (a typo) is reported when the program starts |
 | `frame-readers=system+gl` | all | where video frames are read for frozen and black pictures and the pictures of pinned pads: `system` (normal memory), `gl`, `d3d11`, `d3d12`, `dmabuf`, joined by `+` |
+| `pin=pipeline0/display:sink+pipeline0/sound:sink` | – | pads the page pins when it opens, as if clicked: their paths, joined by `+` (`pipeline-monitor watch` sets it) |
 | `recordings=PATH` | `~/.local/share/pipeline-monitor/recordings` (Windows: `%LOCALAPPDATA%\pipeline-monitor\recordings`) | where recordings go (on Windows write the path with `/`) |
 | `record-file-max=SIZE` | `100M` | a recording ends at this size |
 | `record-total-max=SIZE` | `1G` | above this, the oldest recordings are deleted |

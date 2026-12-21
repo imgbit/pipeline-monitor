@@ -183,6 +183,24 @@ an SSH tunnel, or `address=0.0.0.0` with a link that holds a token.
 Passwords in addresses and secret properties are hidden in the page
 (`secrets=show` shows them) and always in recordings.
 
+### Watch a stream or a file
+
+No pipeline of your own? `pipeline-monitor watch` plays a stream or a file
+with pipeline-monitor on and opens its page:
+
+```sh
+pipeline-monitor watch srt://encoder.local:7001
+pipeline-monitor watch "srt://:7001?mode=listener"
+pipeline-monitor watch rtsp://camera.local/stream1
+pipeline-monitor watch video.mp4 --show
+```
+
+Each video and sound goes to a sink of its own (`video-0`, `audio-0`, …),
+which only looks at it; `--show` shows and plays it. The first video and
+sound are pinned. The seconds around each problem are saved
+(`--record=problems`, the default). A stream that stops is started again;
+a file ends the command. `watch --help` has the rest.
+
 ### In the terminal
 
 `pipeline-monitor status` prints what the page shows, as text: each
