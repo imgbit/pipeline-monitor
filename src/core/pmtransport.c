@@ -598,6 +598,21 @@ pm_transport_totals (GstElement * element, PmTransportTotals * t)
   return TRUE;
 }
 
+/* Running, and not being stopped: a stopped element has no connection to
+ * report, and one on its way to NULL may soon be freed (an SRT element's
+ * stats read then crashed once, under ThreadSanitizer). */
+static gboolean
+running (GstElement * element)
+{
+  gboolean yes;
+
+  GST_OBJECT_LOCK (element);
+  yes = GST_STATE (element) >= GST_STATE_PAUSED &&
+      GST_STATE_TARGET (element) >= GST_STATE_PAUSED;
+  GST_OBJECT_UNLOCK (element);
+  return yes;
+}
+
 static gboolean
 transport_filter (GstElement * element, gboolean top_level)
 {
@@ -626,7 +641,8 @@ pm_transport_append_json (GString * json, PmModel * model)
   for (i = 0; i < found->len; i++) {
     PmElementRef *ref = g_ptr_array_index (found, i);
     const PmElementProvider *p = provider_for (ref->element);
-    gpointer values = p ? p->read (ref->element) : NULL;
+    gpointer values = p && running (ref->element) ?
+        p->read (ref->element) : NULL;
 
     if (values == NULL)
       continue;
