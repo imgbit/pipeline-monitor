@@ -32,6 +32,17 @@ const WHY_NONE = {
 const COLOURS = ["#3a7bd5", "#e07b39", "#2e9d5b", "#c0392b", "#8e5cc4",
   "#b08d1a", "#1f9fae", "#d4508b"];
 
+// Charts as saved (in this browser or a recording); what this page does not
+// know (from another version, or edited) is left out.
+function cleanTabs(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((t) => t && typeof t === "object")
+    .map((t, i) => ({ name: typeof t.name === "string" && t.name.trim()
+      ? t.name : `chart ${i + 1}`, series: (Array.isArray(t.series)
+      ? t.series : []).filter((k) => typeof k === "string" &&
+      seriesInfo(k)) }));
+}
+
 export class ChartsView {
   // nodes: {counter, panel, tabs, add, canvas, zoomIn, zoomOut, span,
   // live, clear, timeMode, png, csv, legend, empty}; handlers: seek(time
@@ -170,12 +181,7 @@ export class ChartsView {
     } catch {
       // Storage may be unavailable, or hold something else.
     }
-    const tabs = (Array.isArray(s?.tabs) ? s.tabs : [])
-      .filter((t) => t && typeof t === "object")
-      .map((t, i) => ({ name: typeof t.name === "string" && t.name.trim()
-        ? t.name : `chart ${i + 1}`, series: (Array.isArray(t.series)
-        ? t.series : []).filter((k) => typeof k === "string" &&
-        seriesInfo(k)) }));
+    const tabs = cleanTabs(s?.tabs);
     return {
       tabs: tabs.length ? tabs : [{ name: "chart 1", series: [] }],
       active: Number.isInteger(s?.active) && s.active >= 0 ? s.active : 0,
@@ -191,12 +197,36 @@ export class ChartsView {
   }
 
   save() {
+    // A recording's own charts are shown, not kept.
+    if (this.own)
+      return;
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify({ tabs: this.tabs,
         active: this.active, window: this.window, relative: this.relative }));
     } catch {
       // Charting still works for this session.
     }
+  }
+
+  // A recording's charts (its view.charts) while it is open, instead of
+  // this browser's; false when it has none.
+  showRecorded(list) {
+    const tabs = cleanTabs(list).filter((t) => t.series.length);
+    if (!tabs.length)
+      return false;
+    this.own ??= { tabs: this.tabs, active: this.active };
+    this.tabs = tabs;
+    this.active = 0;
+    this.render();
+    return true;
+  }
+
+  endRecorded() {
+    if (!this.own)
+      return;
+    ({ tabs: this.tabs, active: this.active } = this.own);
+    this.own = null;
+    this.render();
   }
 
   charted() {

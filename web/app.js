@@ -277,6 +277,7 @@ function pageView() {
     measure_all: measure.all,
     selected: state.selectedPath,
     collapsed: [...state.collapsed],
+    charts: charts.tabs.filter((t) => t.series.length),
   };
 }
 
@@ -1342,15 +1343,25 @@ function showRecording(text, name, title = null) {
   state.viewing = { name, header, properties: new Map(), byType, start, end,
     at: start, shownGraph: undefined, speed: 1, timer: null,
     steps: recordedSteps(byType), emptyKey: null, performance };
-  charts.render();
-  showProblemMarks(state.viewing);
   const recorded = header.view ?? {};
+  // A recording with charts opens with them shown.
+  if (charts.showRecorded(recorded.charts)) {
+    dock.open("charts");
+  } else {
+    charts.endRecorded();
+    charts.render();
+  }
+  showProblemMarks(state.viewing);
   state.collapsed = new Set(Array.isArray(recorded.collapsed)
     ? recorded.collapsed : []);
   // The page's pins when it recorded, as read-only cards.
   const saved = (list) => (Array.isArray(list) ? list : [])
     .filter((p) => typeof p?.path === "string");
-  pins.replaceAll(saved(recorded.pins));
+  // None named (a recording the tracer made for a problem): the pads it
+  // has pictures, sound or events of, which were pinned.
+  const pinned = saved(recorded.pins);
+  pins.replaceAll(pinned.length ? pinned
+    : watchedPads(byType).map((path) => ({ path })));
   elementPins.replaceAll(saved(recorded.element_pins).map((p) => ({ ...p,
     props: Array.isArray(p.props) ? p.props.filter((n) =>
       typeof n === "string") : [] })));
@@ -1377,6 +1388,20 @@ function showRecording(text, name, title = null) {
   if (header.kind !== "snapshot")
     glowPlay();
   return true;
+}
+
+// The pads a recording has pictures, sound, metadata or events of, in the
+// order they first come.
+function watchedPads(byType) {
+  const paths = new Set();
+  for (const type of ["video", "audio", "metadata", "pad-events"])
+    for (const m of byType[type] ?? [])
+      for (const value of Object.values(m))
+        if (Array.isArray(value))
+          for (const e of value)
+            if (typeof e?.pad_path === "string")
+              paths.add(e.pad_path);
+  return [...paths];
 }
 
 // The last message of a list (in time order) at or before t, or null.
@@ -1794,6 +1819,7 @@ function closeRecording() {
   resetView();
   $("play").classList.remove("glow");
   state.viewing = null;
+  charts.endRecorded();
   charts.render();
   showProblemMarks(null);
   document.body.classList.remove("viewing-dot");

@@ -2983,6 +2983,9 @@ def check_viewer(browser, rows, url):
     check_charts_recording(browser, os.path.join(RECORDINGS, name))
     check_chart_gaps(browser, os.path.join(RECORDINGS, name))
     check_slider_marks(browser, os.path.join(RECORDINGS, name))
+    check_recorded_view(browser, os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "site", "episodes",
+        "srt-never-came-back.jsonl"))
 
     # Back to the live page for the rest.
     browser.call("Page.navigate", url="about:blank")
@@ -4874,6 +4877,48 @@ def check_slider_marks(browser, good):
     browser.click("#viewing-close")
     assert browser.wait(f"{marks}.length === 0"), "marks left after closing"
     os.remove(path)
+
+
+# A recording the tracer made for a problem names no pins and no charts:
+# its pads with pictures are pinned (with the picture). One with charts in
+# its view shows them while open, and this browser's own charts come back
+# after; the episode recordings on the site have both.
+def check_recorded_view(browser, episode):
+    with open(episode) as f:
+        lines = [json.loads(l) for l in f if l.strip()]
+    header, messages = lines[0], lines[1:]
+    cards = "[...document.querySelectorAll('.pin-card')]"
+    tabs = ("[...document.querySelectorAll('.chart-tab-name')]"
+            ".map(t => t.textContent)")
+    stored = "localStorage.getItem('pipeline-monitor.charts')"
+    own, own_stored = None, browser.eval(stored)
+    for view, name in ((None, "no-view.jsonl"), (header["view"], "view.jsonl")):
+        path = open_messages(browser, {**header, "view": view}, messages, name)
+        assert browser.wait(f"{cards}.length === 2 && {cards}.every((c, i) "
+                            "=> c.textContent.startsWith(['avdec_h264-0:src', "
+                            "'videoconvert0:src'][i]))"), \
+            browser.eval(f"{cards}.map(c => c.textContent.slice(0, 60))")
+        # Halfway: a moment with a picture.
+        browser.eval("(s => { s.value = s.max / 2; s.dispatchEvent("
+                     "new Event('input', {bubbles: true})); })"
+                     "(document.getElementById('seek'))")
+        assert browser.wait("[...document.querySelectorAll('.pin-picture')]"
+                            ".some(c => !c.closest('[hidden]'))"), \
+            "no picture on the pinned pad"
+        if view:
+            assert browser.wait(f"JSON.stringify({tabs}) === '[\"SRT\"]' && "
+                                "!document.getElementById('charts-panel')"
+                                ".hidden"), browser.eval(tabs)
+        else:
+            # This browser's own charts.
+            own = browser.eval(tabs)
+            assert "SRT" not in own, own
+        browser.click("#viewing-close")
+        own_json = json.dumps(own, separators=(",", ":"))
+        assert browser.wait(f"JSON.stringify({tabs}) === "
+                            f"{json.dumps(own_json)}"), browser.eval(tabs)
+        os.remove(path)
+    assert browser.eval(stored) == own_stored, "the browser's charts changed"
 
 
 def element_path_id(graph, name):
