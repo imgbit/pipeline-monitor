@@ -668,12 +668,13 @@ do_pad_push_event_pre (GstTracer * tracer, GstClockTime ts, GstPad * pad,
       type != GST_EVENT_FLUSH_STOP)
     return;
   g_atomic_int_set (&pm_push_timing (pad)->ended, type == GST_EVENT_EOS);
-  peer = gst_pad_get_peer (pad);
+  /* GStreamer 1.26.0-1.26.3 calls this hook for sticky events with the
+   * pad's lock held: nothing here may take it (gst_pad_get_peer does). */
+  peer = GST_PAD_PEER (pad);
   if (peer == NULL)
     return;
   g_object_set_qdata (G_OBJECT (peer), eos_quark (),
       GINT_TO_POINTER (type == GST_EVENT_EOS));
-  gst_object_unref (peer);
 }
 
 /* Prerolled on EOS: EOS has reached the sink's own sink pad. */

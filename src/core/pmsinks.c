@@ -132,11 +132,13 @@ pm_sinks_push_segment (GstPad * pad, PmPushTiming * t, GstEvent * event)
   gst_segment_copy_into (segment, &s->segment);
   s->last_running = GST_CLOCK_TIME_NONE;
   /* As the sink gets it: the pads' offsets are applied after this hook,
-   * the pushing pad's on the way out, the sink pad's on the way in. */
+   * the pushing pad's on the way out, the sink pad's on the way in. The
+   * pushing pad's lock may be held here (GStreamer 1.26.0-1.26.3), so its
+   * offset is read as it is. */
   peer = GST_PAD_PEER (pad);
   if (s->segment.format == GST_FORMAT_TIME)
     gst_segment_offset_running_time (&s->segment, GST_FORMAT_TIME,
-        gst_pad_get_offset (pad) + (peer ? gst_pad_get_offset (peer) : 0));
+        pad->offset + (peer ? gst_pad_get_offset (peer) : 0));
   s->has_segment = TRUE;
 }
 
