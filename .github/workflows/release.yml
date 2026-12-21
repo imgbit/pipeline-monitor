@@ -56,14 +56,14 @@ jobs:
             echo "apt-get failed or hung (try $try)"
           done
           exit 1
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build
         run: |
           meson setup build --prefix=/usr --buildtype=release -Dlgpl_only=true
           meson compile -C build
       - name: Package
         run: packaging/build-deb.sh build dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: deb-${{ matrix.image == 'debian:12' && 'debian12' || matrix.image == 'debian:13' && 'debian13' || 'ubuntu24.04' }}-${{ matrix.arch }}
           path: dist/*.deb
@@ -100,10 +100,10 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl git \
             gstreamer1.0-tools
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           sparse-checkout: packaging
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: deb-${{ env.DISTRO }}-${{ matrix.arch }}
           path: new
@@ -157,10 +157,10 @@ jobs:
       GST_DEVEL_SHA256: e6d380bc17be7eccf13e0154567d4718fc9321da822408c7ca0cd808b3d4a3f7
       FW: /Library/Frameworks/GStreamer.framework/Versions/1.0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # The installers, kept between runs: the download server drops long
       # transfers. Tag runs restore what a run on main saved.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: gst-pkg
           key: gst-osx-${{ env.GST_VERSION }}-${{ env.GST_SHA256 }}-${{ env.GST_DEVEL_SHA256 }}
@@ -225,7 +225,7 @@ jobs:
           https://github.com/imgbit/pipeline-monitor
           EOF
           (cd dist && zip -r $name.zip $name)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: macos-framework
           path: dist/*.zip
@@ -241,13 +241,13 @@ jobs:
       GST_SHA256: d371ab04a7632713626836c2fc234e863cc98484c74c473eba99b0fbd9b3a3fe
       FW: /Library/Frameworks/GStreamer.framework/Versions/1.0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           sparse-checkout: packaging
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: macos-framework
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: gst-pkg
           key: gst-osx-runtime-${{ env.GST_VERSION }}-${{ env.GST_SHA256 }}
@@ -306,12 +306,12 @@ jobs:
       GST_SHA256: e4c41ee6ee9c6c32a45d198463ec08d79bac3bd5fa58adc93d13fe4a08abc9d9
       GST_ROOT: C:\gstreamer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # The installed GStreamer CI keeps (same key), so usually no download.
       - name: Restore GStreamer
         id: gst-cache
         if: ${{ !inputs.download }}
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: C:\gstreamer
           key: gstreamer-msvc-x86_64-${{ env.GST_VERSION }}-${{ env.GST_SHA256 }}
@@ -381,7 +381,7 @@ jobs:
           https://github.com/imgbit/pipeline-monitor
           "@ | Set-Content "dist\$name\README.txt"
           Compress-Archive -Path "dist\$name" -DestinationPath "dist\$name.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: windows
           path: dist/*.zip
@@ -397,7 +397,7 @@ jobs:
       GST_RUNTIME_SHA256: e4c41ee6ee9c6c32a45d198463ec08d79bac3bd5fa58adc93d13fe4a08abc9d9
       GST_ROOT: C:\gstreamer
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: windows
       - name: Install GStreamer (runtime only)
@@ -489,7 +489,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build
         run: docker build -f packaging/docker/Dockerfile -t pipeline-monitor:check .
       - name: Check
@@ -506,8 +506,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
         with:
           path: dist
           merge-multiple: true

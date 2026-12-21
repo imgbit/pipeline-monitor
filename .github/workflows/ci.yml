@@ -18,12 +18,12 @@ jobs:
         # handler and the recording reader, from tests/fuzz/corpus.
         variant: [default, sanitizers, fuzz]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # The Ubuntu mirrors are sometimes very slow: the downloaded packages
       # are kept between runs, so usually only the package lists are
       # fetched.
       - name: Restore package cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ~/apt-cache
           key: apt-ubuntu-24.04-${{ hashFiles('.github/workflows/ci.yml') }}
@@ -55,7 +55,7 @@ jobs:
           sudo chown -R "$USER" ~/apt-cache
           [ "$installed" = yes ]
       - name: Save package cache
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ~/apt-cache
           key: apt-ubuntu-24.04-${{ hashFiles('.github/workflows/ci.yml') }}
@@ -96,7 +96,7 @@ jobs:
               -max_len=65536 -artifact_prefix=fuzz-crashes/$target- \
               fuzz-work/$target
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: failure()
         with:
           name: testlog-ubuntu-${{ matrix.variant }}
@@ -135,12 +135,12 @@ jobs:
             echo "apt-get failed or hung (try $try)"
           done
           exit 1
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build
         run: meson setup build && meson compile -C build
       - name: Test
         run: meson test -C build --print-errorlogs --verbose
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: failure()
         with:
           name: testlog-debian-${{ matrix.version }}
@@ -151,7 +151,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install dependencies
         timeout-minutes: 15
         run: brew install meson ninja pkgconf gstreamer libnice-gstreamer libsoup json-glib
@@ -159,7 +159,7 @@ jobs:
         run: meson setup build && meson compile -C build
       - name: Test
         run: meson test -C build --print-errorlogs --verbose
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: failure()
         with:
           name: testlog-macos
@@ -175,7 +175,7 @@ jobs:
     timeout-minutes: 40
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install dependencies
         timeout-minutes: 15
         run: brew install meson ninja pkgconf gstreamer libnice-gstreamer libsoup json-glib
@@ -191,7 +191,7 @@ jobs:
           meson test -C build --print-errorlogs --verbose
           --timeout-multiplier 3
           core model server options load fuzz-command fuzz-recording addons
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: failure()
         with:
           name: testlog-macos-tsan
@@ -207,10 +207,10 @@ jobs:
       GST_SHA256: e4c41ee6ee9c6c32a45d198463ec08d79bac3bd5fa58adc93d13fe4a08abc9d9
       GST_ROOT: C:\gstreamer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Restore GStreamer
         id: gst-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: C:\gstreamer
           key: gstreamer-msvc-x86_64-${{ env.GST_VERSION }}-${{ env.GST_SHA256 }}
@@ -226,7 +226,7 @@ jobs:
       # Saved right after installing, so failing tests don't prevent it.
       - name: Save GStreamer
         if: steps.gst-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: C:\gstreamer
           key: ${{ steps.gst-cache.outputs.cache-primary-key }}
@@ -243,7 +243,7 @@ jobs:
           meson compile -C build
       - name: Test
         run: meson test -C build --print-errorlogs --verbose
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: failure()
         with:
           name: testlog-windows
