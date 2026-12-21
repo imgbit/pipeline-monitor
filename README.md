@@ -14,36 +14,18 @@ plays demo recordings in your browser, and the
 pipeline-monitor is a GStreamer tracer plugin. Enable it with one environment
 variable, without changing your application, and open http://127.0.0.1:8765/.
 
-- The pipeline as a graph, live: elements, pads, links, nested bins, states
-- Problems found and named, with what they mean: data stopped or blocked,
-  a stream that stalled (the sender or the network went away, or an
-  element that stopped giving output), a frozen or black picture, silence,
-  a silent channel, clipping, audio dropouts and drift at the sinks,
-  formats that do not match, a pipeline stuck in a state, full queues,
-  sinks behind their time, frames dropped before the sink, SRT, RTP and
-  WebRTC losses, and more
-- Errors and warnings per element, collapsed when they repeat
-- Negotiated caps on every pad and link
-- Pinned pads: buffers per second, gaps, timestamps, delay; a picture of
-  raw video and a level meter of raw audio; the metadata they carry
-  (captions, timecodes, KLV, ID3, …); the events and queries that pass
-  them, with their answers
-- Queue fill, latency per element, which thread runs each element and its
-  CPU
-- Charts of any of these values over time, live or from a recording; saved
-  as PNG, SVG or CSV
-- Sinks against the pipeline clock: how early or late buffers arrive, and
-  what they drop
-- SRT and RTP: packets lost, recovered and dropped, RTT, as the elements
-  count them; WebRTC: the connection, its route (direct, through NAT or a
-  TURN relay), and each stream's packets, loss, jitter and keyframe
-  requests
-- appsrc and appsink: their queues, and which appsink feeds which appsrc
-- Recordings you can play back or send, and GStreamer's `.dot` files,
-  without Graphviz
+- Your pipeline as a live graph: every element, link and state
+- Problems found and named in plain words: a stream that stopped, a frozen
+  or black picture, silence, clipping, full queues, dropped frames, losses
+  on SRT, RTP and WebRTC, and more
+- A look inside: pin any pad to see its picture, sound levels, timestamps
+  and metadata; latency and CPU per element
+- Charts of any value over time, saved as PNG, SVG or CSV
+- Recordings of a run, or only of the moments around each problem, to play
+  back later or send to someone
 - `pipeline-monitor status`: the same as text, for terminals, scripts and CI
-- Local by default (127.0.0.1); on another machine with a token or an SSH
-  tunnel. The page loads nothing from the internet
+- Local by default; on another machine with a token or an SSH tunnel. The
+  page loads nothing from the internet
 
 Everything in the [tour](https://imaginarybit.com/pipeline-monitor/guide/tour.html).
 

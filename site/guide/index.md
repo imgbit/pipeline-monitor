@@ -12,20 +12,45 @@ time, SRT and RTP losses, and the elements' properties. It is a GStreamer tracer
 
 ### Install
 
-- **Ubuntu 24.04, Debian 12 and 13** (amd64, arm64): download the `.deb` from the
-  latest release and `sudo apt install ./pipeline-monitor_*.deb`.
-- **macOS with Homebrew** (Apple Silicon):
-  `brew tap imgbit/tap`, `brew trust imgbit/tap` (Homebrew 7 and newer),
-  `brew install pipeline-monitor`, then
-  `export GST_PLUGIN_PATH="$(brew --prefix)/lib/gstreamer-1.0"`. On an
-  Intel Mac, use the zip below: Homebrew no longer supports Intel Macs.
-- **macOS with the official GStreamer.framework, Windows with the official
-  MSVC package** (GStreamer 1.28 or newer): download the zip, unpack it,
-  set `GST_PLUGIN_PATH` to its folder. The zips are not signed: on macOS
-  run `xattr -d com.apple.quarantine libgstpipelinemonitor.dylib
-  pipeline-monitor` in the folder; on Windows use `Unblock-File` or
-  Properties → Unblock if the files are blocked.
-- **Anything else:** build from source (see the README).
+**Ubuntu 24.04, Debian 12 and 13** (amd64, arm64):
+
+```sh
+curl -LO https://github.com/imgbit/pipeline-monitor/releases/download/v0.20.0/pipeline-monitor_0.20.0-1.ubuntu24.04_amd64.deb
+sudo apt install ./pipeline-monitor_0.20.0-1.ubuntu24.04_amd64.deb \
+  gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+```
+
+On Debian, `debian12` or `debian13` instead of `ubuntu24.04`; on ARM,
+`arm64` instead of `amd64`.
+
+**macOS with Homebrew** (Apple Silicon):
+
+```sh
+brew tap imgbit/tap
+brew trust imgbit/tap        # Homebrew 7 and newer
+brew install pipeline-monitor
+export GST_PLUGIN_PATH="$(brew --prefix)/lib/gstreamer-1.0"
+```
+
+On an Intel Mac, use the zip below: Homebrew no longer supports Intel Macs.
+
+**Windows** (x86_64), in PowerShell:
+
+```powershell
+winget install gstreamerproject.gstreamer
+Invoke-WebRequest https://github.com/imgbit/pipeline-monitor/releases/download/v0.20.0/pipeline-monitor-0.20.0-windows-msvc-x86_64.zip -OutFile pipeline-monitor.zip
+Expand-Archive pipeline-monitor.zip $env:LOCALAPPDATA
+```
+
+**macOS with the official GStreamer.framework** (1.28 or newer): download
+the macOS zip from the latest release, unpack it, set `GST_PLUGIN_PATH` to
+its folder.
+
+The zips are not signed: on macOS run `xattr -d com.apple.quarantine
+libgstpipelinemonitor.dylib pipeline-monitor` in the folder; on Windows use
+`Unblock-File` or Properties → Unblock if the files are blocked.
+
+**Anything else:** build from source (see the README).
 
 Check: `gst-inspect-1.0 pipeline-monitor` lists the tracer.
 
@@ -35,8 +60,16 @@ Check: `gst-inspect-1.0 pipeline-monitor` lists the tracer.
 GST_TRACERS=pipeline-monitor gst-launch-1.0 videotestsrc ! autovideosink
 ```
 
-(Windows: `set GST_TRACERS=pipeline-monitor`, then the command.) The
-program prints an address, by default `http://127.0.0.1:8765/`. Open it.
+On Windows, in a new PowerShell window:
+
+```powershell
+$env:PATH = "$env:GSTREAMER_1_0_ROOT_MSVC_X86_64\bin;$env:PATH"
+$env:GST_PLUGIN_PATH = "$env:LOCALAPPDATA\pipeline-monitor-0.20.0-windows-msvc-x86_64"
+$env:GST_TRACERS = "pipeline-monitor"
+gst-launch-1.0 videotestsrc ! autovideosink
+```
+
+The program prints an address, by default `http://127.0.0.1:8765/`. Open it.
 For your own program, set `GST_TRACERS=pipeline-monitor` in its
 environment, or with `setenv()` before `gst_init()`.
 
