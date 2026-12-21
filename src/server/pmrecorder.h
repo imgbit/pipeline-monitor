@@ -27,8 +27,8 @@ gboolean pm_recorder_running (PmRecorder * self);
  * NULL. */
 gchar *pm_recorder_save (PmRecorder * self, const gchar * kind,
     const gchar * program, const gchar * label, const gchar * hello,
-    const gchar * reason, gint64 started, GPtrArray * messages,
-    GError ** error);
+    const gchar * view, const gchar * reason, gint64 started,
+    GPtrArray * messages, GError ** error);
 
 gchar *pm_recorder_list_json (PmRecorder * self);
 gchar *pm_recorder_path (PmRecorder * self, const gchar * name);

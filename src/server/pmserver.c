@@ -132,6 +132,9 @@ struct _PmServer
   gchar *flight_reason;
   /* Its kind, for the file's name ("stalled", "error"...). */
   gchar *flight_label;
+  /* The last view a page sent (its pins and charts, JSON), kept when it
+   * closes: the recordings made without a page get it. */
+  gchar *view;
   GHashTable *flight_seen;
   guint flight_saved, flight_max;
   guint64 flight_saved_bytes, flight_size;
@@ -1070,6 +1073,34 @@ run_command (PmServer * self, SoupWebsocketConnection * conn,
     return NULL;
   }
 
+  /* {"type":"view","view":{...}}: the page's pins and charts, for the
+   * recordings made without it. A recording running gets it as a "view"
+   * message. */
+  if (g_strcmp0 (command, "view") == 0) {
+    JsonNode *view = json_object_get_member (object, "view");
+    gchar *text;
+
+    if (view == NULL || !JSON_NODE_HOLDS_OBJECT (view))
+      return g_strdup ("\"view\" must be an object.");
+    /* Its size is kept down by MAX_COMMAND_SIZE. */
+    text = json_to_string (view, FALSE);
+    if (g_strcmp0 (text, self->view) != 0) {
+      if (pm_recorder_running (self->recorder)) {
+        gchar *body = g_strdup_printf ("{\"view\":%s}", text);
+        gchar *message = pm_json_message ("view", body);
+
+        pm_recorder_write (self->recorder, message);
+        g_free (message);
+        g_free (body);
+      }
+      g_free (self->view);
+      self->view = text;
+    } else {
+      g_free (text);
+    }
+    return NULL;
+  }
+
   /* {"type":"record-start","view":{...}}, {"type":"snapshot",...} */
   if (g_strcmp0 (command, "record-start") == 0 ||
       g_strcmp0 (command, "snapshot") == 0) {
@@ -1695,7 +1726,8 @@ flight_save (PmServer * self)
   gchar *hello = hello_body (self);
   gchar *program = program_name ();
   gchar *path = pm_recorder_save (self->recorder, "problem", program,
-      self->flight_label, hello, self->flight_reason, since, lines, &error);
+      self->flight_label, hello, self->view, self->flight_reason, since,
+      lines, &error);
   gchar *reason = pm_recorder_hide_secrets_text (self->flight_reason);
 
   if (path != NULL) {
@@ -2582,6 +2614,7 @@ pm_server_free (PmServer * self)
   g_hash_table_unref (self->flight_seen);
   g_free (self->flight_reason);
   g_free (self->flight_label);
+  g_free (self->view);
   pm_recorder_free (self->recorder);
   g_hash_table_unref (self->recorded);
 

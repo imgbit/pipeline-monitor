@@ -698,6 +698,7 @@ Sent over the WebSocket as JSON text, at most 64 KiB:
 | `record-stop` | – | ends the running recording |
 | `snapshot` | `view` (optional object) | saves the state of this moment |
 | `record-delete` | `name` | deletes a recording that is not running |
+| `view` | `view` (object) | the page's pins and charts, kept for the recordings the program makes by itself (`record=problems`, `record=on`), also after the page closes; the last one sent wins (since 0.21) |
 
 - Ids are positive whole numbers. Property names are letters, digits, `-`
   and `_`.
@@ -751,11 +752,15 @@ version, and readers ignore what they do not know.
    1970; a `problem` file has `reason`, the problem's text;
    `hello` is the program's [hello](#hello); `view` is what the page that
    started it showed (pins, measurements, the selected element, collapsed
-   bins), or `null`.
+   bins, and since 0.21 its charts: `charts`, a list of
+   `{"name":…,"series":[…]}`), or `null`. A `problem` file has the last
+   view a page sent with the `view` command (since 0.21), or `null`.
 2. Then messages in the order they were made, as above, each with its
    `type` and `time`: `graph`, `log`, `findings`, `levels`, `properties`,
    `pads`, `pad-events`, `audio`, `metadata`, `video`, `latency`,
-   `performance`. At the start: the
+   `performance`, and since 0.21 `view` (`{"type":"view",…,"view":{…}}`,
+   a page's view sent while it recorded; a reader uses the last one when
+   the header has none). At the start: the
    graph, the whole log, the findings, the levels and every element's
    properties; then changes to the graph, new log entries and findings as
    they come, and once a second the levels, pipeline times, performance

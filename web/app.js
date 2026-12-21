@@ -267,6 +267,20 @@ const log = new LogView({
 });
 setInterval(() => pins.tickMeta(), 1000);
 
+// This page's pins and charts, for the recordings the program makes
+// without it (record=problems, record=on): sent when they change, from a
+// live page only.
+let sentView = null;
+setInterval(() => {
+  if (viewerMode || state.viewing || !state.connected)
+    return;
+  const text = JSON.stringify(pageView());
+  if (text === sentView)
+    return;
+  sentView = text;
+  send({ type: "view", view: JSON.parse(text) });
+}, 2000);
+
 // What this page shows, saved with a recording.
 function pageView() {
   return {
@@ -1333,6 +1347,9 @@ function showRecording(text, name, title = null) {
   // byType; but the slider reaches every sample.
   const performance = messages.filter((m) => m?.type === "performance")
     .map(cleanPerformance).filter(Boolean);
+  // The page's view sent while the program recorded (not a step either).
+  const sentViews = messages.filter((m) => m?.type === "view" &&
+    m.view && typeof m.view === "object");
   // From its first message shown: the header's time is a moment before it.
   const times = [...Object.values(byType).flat(), ...performance]
     .map((m) => m.time);
@@ -1343,7 +1360,8 @@ function showRecording(text, name, title = null) {
   state.viewing = { name, header, properties: new Map(), byType, start, end,
     at: start, shownGraph: undefined, speed: 1, timer: null,
     steps: recordedSteps(byType), emptyKey: null, performance };
-  const recorded = header.view ?? {};
+  // A recording the program made: the page's view sent while it ran.
+  const recorded = header.view ?? sentViews.at(-1)?.view ?? {};
   // A recording with charts opens with them shown.
   if (charts.showRecorded(recorded.charts)) {
     dock.open("charts");
@@ -2125,6 +2143,7 @@ function connect(delay = 1000) {
     $("lost").hidden = true;
     ended = false;
     state.connected = true;
+    sentView = null;
     charts.setLive(true);
     delay = 1000;
     log.reset();

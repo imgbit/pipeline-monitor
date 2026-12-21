@@ -376,6 +376,49 @@ test_final_state (void)
   run_in_subprocess ();
 }
 
+/* A page's view (its pins and charts) sent as one WebSocket message, as
+ * the page does; the server has it once this returns. */
+#define TEST_VIEW "{\"pins\":[{\"path\":\"pipeline1/fr-queue:src\"}]," \
+  "\"charts\":[{\"name\":\"fill\",\"series\":" \
+  "[\"queue|pipeline1/fr-queue|0|buffers\"]}]}"
+
+static void
+send_view (const gchar * url)
+{
+  GSocketClient *client = g_socket_client_new ();
+  GSocketConnection *conn = g_socket_client_connect_to_host (client,
+      "127.0.0.1", url_port (url), NULL, NULL);
+  GOutputStream *out;
+  GInputStream *in;
+  gchar *request, *text = g_strdup_printf ("{\"type\":\"view\",\"view\":%s}",
+      TEST_VIEW);
+  gsize len = strlen (text);
+  guint8 head[8] = { 0x81, 0x80 | 126, len >> 8, len & 0xff, 0, 0, 0, 0 };
+  guint8 c;
+  gint newlines = 0;
+
+  g_assert_nonnull (conn);
+  g_assert_cmpuint (len, >=, 126);
+  out = g_io_stream_get_output_stream (G_IO_STREAM (conn));
+  in = g_io_stream_get_input_stream (G_IO_STREAM (conn));
+  request = g_strdup_printf ("GET /ws HTTP/1.1\r\nHost: 127.0.0.1:%u\r\n"
+      "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+      "Sec-WebSocket-Version: 13\r\n\r\n", url_port (url));
+  g_output_stream_write_all (out, request, strlen (request), NULL, NULL,
+      NULL);
+  while (newlines < 2 && read_all (in, &c, 1))
+    newlines = c == '\n' ? newlines + 1 : c == '\r' ? newlines : 0;
+  /* A client's frame is masked: with a key of zeros, the text as it is. */
+  g_output_stream_write_all (out, head, sizeof (head), NULL, NULL, NULL);
+  g_output_stream_write_all (out, text, len, NULL, NULL, NULL);
+  g_usleep (500 * G_TIME_SPAN_MILLISECOND);
+  g_object_unref (conn);
+  g_object_unref (client);
+  g_free (request);
+  g_free (text);
+}
+
 /* record=on records from the start into the given folder; the program's
  * end closes the recording. */
 /* The recordings in dir saved around a problem: their names, sorted. */
@@ -436,10 +479,14 @@ test_record_problems (void)
     gchar *tracers = problems_tracers (dir);
     GstElement *pipeline, *late;
     GPtrArray *files;
-    gchar *path, *text;
+    gchar *path, *text, *url;
     gint i;
 
-    g_free (start_tracer (tracers));
+    url = start_tracer (tracers);
+    /* A page's pins and charts, kept after it closes: the recording has
+     * them. */
+    send_view (url);
+    g_free (url);
     /* Late only: behind its time, data still moving. */
     late = gst_parse_launch ("videotestsrc is-live=true ! "
         "video/x-raw,framerate=30/1 ! identity sleep-time=50000 ! "
@@ -484,6 +531,7 @@ test_record_problems (void)
             "\"pipeline-monitor-recording\",\"version\":1,"
             "\"protocol\":1,\"kind\":\"problem\","));
     g_assert_nonnull (strstr (text, "\"reason\":\"pipeline1/fr-queue "));
+    g_assert_nonnull (strstr (text, ",\"view\":" TEST_VIEW ","));
     /* It starts with the whole state, the properties too. */
     g_assert_nonnull (strstr (text, "}\n{\"type\":\"graph\","));
     g_assert_nonnull (strstr (text, "\n{\"type\":\"properties\","));
@@ -803,9 +851,9 @@ test_record (void)
     GstMessage *msg;
     GDir *folder;
     const gchar *name;
-    gchar *path, *text;
+    gchar *path, *text, *url;
 
-    g_free (start_tracer (tracers));
+    url = start_tracer (tracers);
     /* An element outside any bin for more than a round of reading: it is
      * read once it is in the pipeline, under its path there. */
     late = gst_element_factory_make ("queue", "rec-late");
@@ -816,6 +864,9 @@ test_record (void)
         "queue name=rec-queue ! fakesink", NULL);
     gst_bin_add (GST_BIN (pipeline), late);
     gst_element_set_state (pipeline, GST_STATE_PLAYING);
+    /* A page's view while it records: written in as a "view" message. */
+    send_view (url);
+    g_free (url);
     bus = gst_element_get_bus (pipeline);
     msg = gst_bus_timed_pop_filtered (bus, 10 * GST_SECOND, GST_MESSAGE_EOS);
     g_assert_nonnull (msg);
@@ -835,6 +886,7 @@ test_record (void)
             "\"pipeline-monitor-recording\",\"version\":1,"));
     g_assert_nonnull (strstr (text, "\n{\"type\":\"graph\","));
     g_assert_nonnull (strstr (text, "rec-queue"));
+    g_assert_nonnull (strstr (text, ",\"view\":" TEST_VIEW "}\n"));
     g_assert_nonnull (strstr (text, "\n{\"type\":\"levels\","));
     /* Elements added after the start get their properties too. */
     {

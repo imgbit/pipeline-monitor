@@ -617,8 +617,8 @@ pm_recorder_stop (PmRecorder * self, const gchar * reason)
 gchar *
 pm_recorder_save (PmRecorder * self, const gchar * kind,
     const gchar * program, const gchar * label, const gchar * hello,
-    const gchar * reason, gint64 started, GPtrArray * messages,
-    GError ** error)
+    const gchar * view, const gchar * reason, gint64 started,
+    GPtrArray * messages, GError ** error)
 {
   gchar *name = NULL, *path = NULL, *end, *body;
   GString *header;
@@ -637,7 +637,7 @@ pm_recorder_save (PmRecorder * self, const gchar * kind,
   file = open_new (self, kind, program, label, &name, error);
   if (file == NULL)
     goto done;
-  header = header_line (kind, started, hello, NULL, reason);
+  header = header_line (kind, started, hello, view, reason);
   messages = g_ptr_array_ref (messages);
   g_ptr_array_insert (messages, 0, g_string_free (header, FALSE));
   body = g_strdup_printf ("{\"reason\":\"%s\"}", kind);

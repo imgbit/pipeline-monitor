@@ -1873,7 +1873,19 @@ def check_pictures(browser, serve):
     try:
         browser.call("Page.navigate", url=url)
         assert browser.wait(f"!!{element_selector('pic-jpeg')}", timeout=10)
+        # The page tells the program its pins and charts (for recordings
+        # made without it): the new pin is sent within a few seconds.
+        browser.eval("window.sentViews = []; (send => { "
+                     "WebSocket.prototype.send = function (d) { try { "
+                     "const m = JSON.parse(d); if (m.type === 'view') "
+                     "window.sentViews.push(m.view); } catch {} "
+                     "return send.call(this, d); }; })"
+                     "(WebSocket.prototype.send)")
         pin("pic-white")
+        assert browser.wait("window.sentViews.some(v => v.pins.some(p => "
+                            "p.path.endsWith('pic-white:src')) && "
+                            "Array.isArray(v.charts))", timeout=6), \
+            browser.eval("JSON.stringify(window.sentViews)")
         white = card("pic-white:src")
         canvas = f"{white}.querySelector('.pin-picture')"
         assert browser.wait(f"!{canvas}.hidden && {canvas}.width === 160 "
