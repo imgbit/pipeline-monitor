@@ -7142,7 +7142,7 @@ check_gpu_frames (const gchar * source, const gchar * memory)
   SoupSession *session;
   GstElementFactory *factory = gst_element_factory_find (source);
   GError *error = NULL;
-  GstElement *pipeline, *e;
+  GstElement *pipeline;
   gchar *url, *id, *desc;
   WsClient client;
   JsonNode *node;
@@ -7156,12 +7156,16 @@ check_gpu_frames (const gchar * source, const gchar * memory)
   g_test_log_set_fatal_handler (not_gl_warning, NULL);
   quiet = g_log_set_handler ("GStreamer-GL", G_LOG_LEVEL_WARNING |
       G_LOG_FLAG_FATAL, quiet_log, NULL);
-  desc = g_strdup_printf ("%s name=gpu-v1 is-live=true pattern=snow ! "
+  /* Some sources take a new pattern only when they start: the frozen one
+   * switches from a moving source to a still one. */
+  desc = g_strdup_printf ("%s is-live=true pattern=black ! "
       "video/x-raw(%s),format=RGBA,width=160,height=90,framerate=30/1 ! "
-      "fakesink name=gpu-screen1 sync=true %s name=gpu-v2 is-live=true "
-      "pattern=snow ! video/x-raw(%s),format=RGBA,width=160,height=90,"
-      "framerate=30/1 ! fakesink name=gpu-screen2 sync=true", source, memory,
-      source, memory);
+      "fakesink name=gpu-screen1 sync=true input-selector name=gpu-sel ! "
+      "fakesink name=gpu-screen2 sync=true %s is-live=true pattern=snow ! "
+      "video/x-raw(%s),format=RGBA,width=160,height=90,framerate=30/1 ! "
+      "gpu-sel.sink_0 %s is-live=true pattern=white ! video/x-raw(%s),"
+      "format=RGBA,width=160,height=90,framerate=30/1 ! gpu-sel.sink_1",
+      source, memory, source, memory, source, memory);
   pipeline = gst_parse_launch (desc, &error);
   g_free (desc);
   g_assert_no_error (error);
@@ -7183,14 +7187,16 @@ check_gpu_frames (const gchar * source, const gchar * memory)
   g_assert_cmpuint (count_messages (&client, "video", 3000), >=, 1);
   ws_disconnect (&client);
 
-  e = gst_bin_get_by_name (GST_BIN (pipeline), "gpu-v1");
-  gst_util_set_object_arg (G_OBJECT (e), "pattern", "black");
-  gst_object_unref (e);
   /* Frozen needs a moving picture before (5 s). */
   g_usleep (5 * G_USEC_PER_SEC);
-  e = gst_bin_get_by_name (GST_BIN (pipeline), "gpu-v2");
-  gst_util_set_object_arg (G_OBJECT (e), "pattern", "white");
-  gst_object_unref (e);
+  {
+    GstElement *sel = gst_bin_get_by_name (GST_BIN (pipeline), "gpu-sel");
+    GstPad *still = gst_element_get_static_pad (sel, "sink_1");
+
+    g_object_set (sel, "active-pad", still, NULL);
+    gst_object_unref (still);
+    gst_object_unref (sel);
+  }
   for (i = 0; i < 2; i++) {
     id = element_finding (i ? "frozen" : "black", i ? "gpu-screen2" :
         "gpu-screen1");
