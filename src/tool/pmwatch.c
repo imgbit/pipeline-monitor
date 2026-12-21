@@ -221,9 +221,10 @@ quit (gpointer loop)
   return G_SOURCE_REMOVE;
 }
 
-int
-pm_watch_main (int argc, char **argv, const gchar * program)
+static int
+watch_main (int argc, char **argv, gpointer program_data)
 {
+  const gchar *program = program_data;
   gchar *record = NULL, *options = NULL, *tracers, *url;
   gint port = 0;
   gboolean show = FALSE, no_browser = FALSE;
@@ -337,4 +338,16 @@ pm_watch_main (int argc, char **argv, const gchar * program)
   g_free (options);
   gst_deinit ();
   return w.exit_code;
+}
+
+int
+pm_watch_main (int argc, char **argv, const gchar * program)
+{
+#ifdef __APPLE__
+  /* Video windows on macOS need its application loop on the main thread
+   * (as gst-launch-1.0 has); this runs on another one. */
+  return gst_macos_main (watch_main, argc, argv, (gpointer) program);
+#else
+  return watch_main (argc, argv, (gpointer) program);
+#endif
 }
