@@ -104,11 +104,20 @@ jobs:
             build/meson-logs/
             fuzz-crashes/
 
-  debian-12:
-    name: Debian 12 (GStreamer 1.22)
+  debian:
+    name: Debian ${{ matrix.version }} (GStreamer ${{ matrix.gst }})
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    container: debian:12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: 12
+            gst: '1.22'
+          # 1.26.0-1.26.3 call the event hook with the pad's lock held.
+          - version: 13
+            gst: '1.26'
+    container: debian:${{ matrix.version }}
     steps:
       - name: Install dependencies
         timeout-minutes: 10
@@ -134,7 +143,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: testlog-debian-12
+          name: testlog-debian-${{ matrix.version }}
           path: build/meson-logs/
 
   macos:
