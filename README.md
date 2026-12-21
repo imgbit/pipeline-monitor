@@ -31,7 +31,7 @@ variable, without changing your application, and open http://127.0.0.1:8765/.
 - Queue fill, latency per element, which thread runs each element and its
   CPU
 - Charts of any of these values over time, live or from a recording; saved
-  as PNG or CSV
+  as PNG, SVG or CSV
 - Sinks against the pipeline clock: how early or late buffers arrive, and
   what they drop
 - SRT and RTP: packets lost, recovered and dropped, RTT, as the elements
@@ -49,18 +49,21 @@ Everything in the [tour](https://imaginarybit.com/pipeline-monitor/guide/tour.ht
 
 ## Install
 
-Packages are attached to every [release](https://github.com/imgbit/pipeline-monitor/releases/latest)
-from 0.8.0 on.
+Packages are attached to every [release](https://github.com/imgbit/pipeline-monitor/releases/latest).
 
-On Ubuntu 24.04, Debian 12 or Debian 13 (amd64, arm64), download the `.deb` for your
-system, then:
+On Ubuntu 24.04:
 
 ```sh
-sudo apt install ./pipeline-monitor_*.deb
+curl -LO https://github.com/imgbit/pipeline-monitor/releases/download/v0.20.0/pipeline-monitor_0.20.0-1.ubuntu24.04_amd64.deb
+sudo apt install ./pipeline-monitor_0.20.0-1.ubuntu24.04_amd64.deb \
+  gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
 ```
 
-It goes where the system's GStreamer finds it. To update, install a newer
-`.deb` the same way.
+On Debian 12 or 13, use `debian12` or `debian13` instead of `ubuntu24.04`;
+on 64-bit ARM, `arm64` instead of `amd64`. The other packages are
+GStreamer's `gst-launch-1.0` and the plugins the example below uses. The
+plugin goes where the system's GStreamer finds it. To update, install a
+newer `.deb` the same way.
 
 On macOS with Homebrew (Apple Silicon):
 
@@ -76,10 +79,21 @@ with `brew upgrade`. Installed before Homebrew 7? Run `brew trust
 imgbit/tap` once, then `brew upgrade`. On an Intel Mac, use the zip
 below: Homebrew no longer supports Intel Macs.
 
-On macOS with the official GStreamer.framework (Apple Silicon and Intel)
-or on Windows with the official GStreamer MSVC package (x86_64), both 1.28
-or newer: download the zip, unpack it and set `GST_PLUGIN_PATH` to its
-folder. To update, replace it with a newer zip.
+On Windows (x86_64), in PowerShell: GStreamer from winget, then
+pipeline-monitor next to it.
+
+```powershell
+winget install gstreamerproject.gstreamer
+Invoke-WebRequest https://github.com/imgbit/pipeline-monitor/releases/download/v0.20.0/pipeline-monitor-0.20.0-windows-msvc-x86_64.zip -OutFile pipeline-monitor.zip
+Expand-Archive pipeline-monitor.zip $env:LOCALAPPDATA
+```
+
+It unpacks into `%LOCALAPPDATA%\pipeline-monitor-0.20.0-windows-msvc-x86_64`.
+To update, unpack a newer zip the same way.
+
+On macOS with the official GStreamer.framework (Apple Silicon and Intel),
+1.28 or newer: download the macOS zip from the release, unpack it and set
+`GST_PLUGIN_PATH` to its folder.
 
 The zips are not signed. On macOS, remove the quarantine mark after
 unpacking: `xattr -d com.apple.quarantine libgstpipelinemonitor.dylib
@@ -149,10 +163,13 @@ GST_TRACERS=pipeline-monitor \
   gst-launch-1.0 videotestsrc is-live=true ! videoconvert ! autovideosink
 ```
 
-On Windows:
+On Windows, in a new PowerShell window (GStreamer's installer sets
+`GSTREAMER_1_0_ROOT_MSVC_X86_64`, not `PATH`):
 
-```bat
-set GST_TRACERS=pipeline-monitor
+```powershell
+$env:PATH = "$env:GSTREAMER_1_0_ROOT_MSVC_X86_64\bin;$env:PATH"
+$env:GST_PLUGIN_PATH = "$env:LOCALAPPDATA\pipeline-monitor-0.20.0-windows-msvc-x86_64"
+$env:GST_TRACERS = "pipeline-monitor"
 gst-launch-1.0 videotestsrc is-live=true ! videoconvert ! autovideosink
 ```
 
