@@ -1013,7 +1013,8 @@ get_size_option (const GstStructure * s, const gchar * name, guint64 def)
   guint64 size;
 
   if (str == NULL)
-    return gst_structure_get_int (s, name, &value) && value > 0 ? value : def;
+    return gst_structure_get_int (s, name, &value) && value > 0 ?
+        (guint64) value : def;
   size = g_ascii_strtoull (str, &end, 10);
   switch (g_ascii_toupper (*end)) {
     case 'G':
