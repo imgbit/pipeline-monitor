@@ -887,9 +887,11 @@ def wait_for(condition, timeout=15):
 # and takes the sender back.
 def watch_command(serve, tool, folder):
     media = os.path.join(folder, "watch.mkv")
+    # In a pipeline description a backslash escapes: "/" on Windows.
+    media_launch = media.replace("\\", "/")
     subprocess.run([serve, "videotestsrc num-buffers=45 ! video/x-raw,"
                     "width=80,height=60,framerate=30/1 ! matroskamux name=m "
-                    f"! filesink location=\"{media}\" audiotestsrc "
+                    f"! filesink location=\"{media_launch}\" audiotestsrc "
                     "num-buffers=70 ! audio/x-raw,rate=48000,channels=2 ! m."],
                    env={**os.environ, "GST_TRACERS": ""}, timeout=30,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -949,9 +951,14 @@ def watch_command(serve, tool, folder):
         first.wait(timeout=10)
         check(wait_for(lambda: "starting again" in output(), 20),
               "watch: a stopped stream starts again", output())
-        # Started again: no sinks until the sender is back.
-        check(wait_for(lambda: "video-0" not in sink_names(port)),
+        # Started again: a new pipeline, listening, with no sinks until the
+        # sender is back. The sender starts only then: Matroska (here) is
+        # not readable from the middle, as MPEG-TS would be.
+        check(wait_for(lambda: "video-0" not in sink_names(port) and
+                       '"name": "decode"' in json.dumps(
+                           get_json(port, "api/graph"))),
               "watch: a new pipeline", str(sink_names(port)))
+        time.sleep(1)
         send()
         check(wait_for(lambda: "video-0" in sink_names(port), 30),
               "watch: the sender is taken back", output())
