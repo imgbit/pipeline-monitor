@@ -16,6 +16,9 @@
 #ifdef G_OS_UNIX
 #include <glib-unix.h>
 #endif
+#ifdef G_OS_WIN32
+#include <windows.h>
+#endif
 
 #define PIPELINE "watch"
 /* Waits before starting a stopped stream again: doubling up to the most;
@@ -33,7 +36,9 @@ typedef struct
   guint bus_watch, retry_source;
   gint retry_s, exit_code;
   gint64 started_us;
-  guint videos, audios, others;
+  /* Outputs so far, counted atomically: they may come from different
+   * streaming threads. */
+  gint videos, audios, others;
 } Watch;
 
 static void start (Watch * w);
@@ -48,8 +53,9 @@ pad_added (GstElement * decode, GstPad * pad, Watch * w)
   gboolean video = (type & GST_STREAM_TYPE_VIDEO) != 0;
   gboolean audio = !video && (type & GST_STREAM_TYPE_AUDIO) != 0;
   const gchar *kind = video ? "video" : audio ? "audio" : "other";
-  guint n = video ? w->videos++ : audio ? w->audios++ : w->others++;
-  gchar *name = g_strdup_printf ("%s-%u", kind, n);
+  gint n = g_atomic_int_add (video ? &w->videos : audio ? &w->audios :
+      &w->others, 1);
+  gchar *name = g_strdup_printf ("%s-%d", kind, n);
   gchar *queue_name = g_strconcat (name, "-queue", NULL);
   GstElement *queue = gst_element_factory_make ("queue", queue_name);
   GstElement *sink = NULL, *convert = NULL;
@@ -70,7 +76,8 @@ pad_added (GstElement * decode, GstPad * pad, Watch * w)
   gst_bin_add_many (GST_BIN (w->pipeline), queue, sink, NULL);
   if (convert != NULL) {
     gst_bin_add (GST_BIN (w->pipeline), convert);
-    gst_element_link_many (queue, convert, sink, NULL);
+    if (!gst_element_link_many (queue, convert, sink, NULL))
+      g_printerr ("pipeline-monitor: cannot show %s\n", name);
     gst_element_sync_state_with_parent (convert);
   } else {
     gst_element_link (queue, sink);
@@ -233,6 +240,24 @@ quit (gpointer loop)
   return G_SOURCE_REMOVE;
 }
 
+#ifdef G_OS_WIN32
+/* Ctrl+C, Ctrl+Break or the window closed: stopped as on Unix (the loop
+ * ends, the recording is closed), not cut off. */
+static GMainLoop *console_loop;
+
+static BOOL WINAPI
+console_event (DWORD event)
+{
+  if (console_loop == NULL)
+    return FALSE;
+  g_main_loop_quit (console_loop);
+  /* The window closing waits for this handler: time to stop. */
+  if (event == CTRL_CLOSE_EVENT)
+    Sleep (2000);
+  return TRUE;
+}
+#endif
+
 static int
 watch_main (int argc, char **argv, gpointer program_data)
 {
@@ -337,10 +362,18 @@ watch_main (int argc, char **argv, gpointer program_data)
   g_unix_signal_add (SIGINT, quit, w.loop);
   g_unix_signal_add (SIGTERM, quit, w.loop);
 #endif
+#ifdef G_OS_WIN32
+  console_loop = w.loop;
+  SetConsoleCtrlHandler (console_event, TRUE);
+#endif
   /* From inside the loop: a pipeline that fails at once quits it. */
   w.retry_source = g_idle_add (retry, &w);
   g_main_loop_run (w.loop);
 
+#ifdef G_OS_WIN32
+  SetConsoleCtrlHandler (console_event, FALSE);
+  console_loop = NULL;
+#endif
   if (w.retry_source)
     g_source_remove (w.retry_source);
   stop_pipeline (&w);
