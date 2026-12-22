@@ -73,6 +73,23 @@ The program prints an address, by default `http://127.0.0.1:8765/`. Open it.
 For your own program, set `GST_TRACERS=pipeline-monitor` in its
 environment, or with `setenv()` before `gst_init()`.
 
+### Or watch a stream or a file
+
+No pipeline of your own? `pipeline-monitor watch` plays a stream or a file
+with pipeline-monitor on and opens its page, with the video and sound
+pinned:
+
+```sh
+pipeline-monitor watch srt://encoder.local:7001
+pipeline-monitor watch "srt://:7001?mode=listener"
+pipeline-monitor watch rtsp://camera.local/stream1
+pipeline-monitor watch video.mp4 --show
+```
+
+It only looks at the stream; `--show` also shows and plays it. A stream
+that stops is started again; the seconds around each problem are saved.
+On Windows, add GStreamer's `bin` folder to `PATH` first, as above.
+
 ### Your first problem
 
 Open **Problems** in the header. pipeline-monitor names what it finds in

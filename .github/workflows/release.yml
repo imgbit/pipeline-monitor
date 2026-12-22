@@ -213,6 +213,10 @@ jobs:
             gst-launch-1.0 videotestsrc ! autovideosink
           then open the address it prints.
 
+          To watch a stream or a file, without a pipeline of your own:
+            ./pipeline-monitor watch srt://encoder.local:7001
+            ./pipeline-monitor watch video.mp4 --show
+
           To open recordings without a program:
             ./pipeline-monitor              (the recordings folder)
             ./pipeline-monitor open FILE    (that recording, or a GStreamer .dot)
@@ -367,6 +371,12 @@ jobs:
             gst-launch-1.0 videotestsrc ! autovideosink
           then open the address it prints. Or copy gstpipelinemonitor.dll
           into GStreamer's lib\gstreamer-1.0 folder and skip GST_PLUGIN_PATH.
+
+          To watch a stream or a file, without a pipeline of your own
+          (GStreamer's bin folder in PATH; the plugin is found next to the
+          program):
+            pipeline-monitor.exe watch srt://encoder.local:7001
+            pipeline-monitor.exe watch video.mp4 --show
 
           To open recordings without a program (GStreamer's bin folder in
           PATH):
