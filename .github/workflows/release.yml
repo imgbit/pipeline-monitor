@@ -477,13 +477,23 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item Env:GST_PLUGIN_PATH
+          # In a pipeline description a backslash escapes: "/" in the path.
           $wav = "$env:RUNNER_TEMP\watch.wav"
-          gst-launch-1.0 -q audiotestsrc num-buffers=100 ! wavenc ! filesink "location=$wav"
+          $make = Start-Process gst-launch-1.0 -PassThru -NoNewWindow `
+            -RedirectStandardError "$env:RUNNER_TEMP\make.log" `
+            -ArgumentList "-q","audiotestsrc","num-buffers=100","!","wavenc","!","filesink","location=$($wav -replace '\\','/')"
+          if (-not $make.WaitForExit(60000)) { Stop-Process -Id $make.Id -Force; throw "gst-launch-1.0 did not end" }
+          Get-Content "$env:RUNNER_TEMP\make.log"
+          if (-not (Test-Path $wav)) { throw "no test file at $wav" }
           $exe = Join-Path (Get-ChildItem unpacked -Directory | Select-Object -First 1).FullName "pipeline-monitor.exe"
-          $out = & $exe watch $wav --no-browser --record=off 2>&1 | Out-String
-          Write-Output $out
-          if ($LASTEXITCODE -ne 0) { throw "watch ended with $LASTEXITCODE" }
-          if ($out -notmatch "the end of the file") { throw "watch did not play the file to its end" }
+          $log = "$env:RUNNER_TEMP\watch.log"
+          $p = Start-Process $exe -PassThru -NoNewWindow -RedirectStandardOutput $log `
+            -RedirectStandardError "$log.err" -ArgumentList "watch",$wav,"--no-browser","--record=off"
+          $ended = $p.WaitForExit(60000)
+          Get-Content $log, "$log.err"
+          if (-not $ended) { Stop-Process -Id $p.Id -Force; throw "watch did not end" }
+          if ($p.ExitCode -ne 0) { throw "watch ended with $($p.ExitCode)" }
+          if (-not (Select-String -Path $log, "$log.err" -Pattern "the end of the file" -Quiet)) { throw "watch did not play the file to its end" }
       - name: Command
         shell: pwsh
         run: |
