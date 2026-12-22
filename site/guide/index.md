@@ -15,8 +15,8 @@ time, SRT and RTP losses, and the elements' properties. It is a GStreamer tracer
 **Ubuntu 24.04, Debian 12 and 13** (amd64, arm64):
 
 ```sh
-curl -LO https://github.com/imgbit/pipeline-monitor/releases/download/v0.20.0/pipeline-monitor_0.20.0-1.ubuntu24.04_amd64.deb
-sudo apt install ./pipeline-monitor_0.20.0-1.ubuntu24.04_amd64.deb \
+curl -LO https://github.com/imgbit/pipeline-monitor/releases/download/v0.21.0/pipeline-monitor_0.21.0-1.ubuntu24.04_amd64.deb
+sudo apt install ./pipeline-monitor_0.21.0-1.ubuntu24.04_amd64.deb \
   gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
 ```
 
@@ -38,7 +38,7 @@ On an Intel Mac, use the zip below: Homebrew no longer supports Intel Macs.
 
 ```powershell
 winget install gstreamerproject.gstreamer
-Invoke-WebRequest https://github.com/imgbit/pipeline-monitor/releases/download/v0.20.0/pipeline-monitor-0.20.0-windows-msvc-x86_64.zip -OutFile pipeline-monitor.zip
+Invoke-WebRequest https://github.com/imgbit/pipeline-monitor/releases/download/v0.21.0/pipeline-monitor-0.21.0-windows-msvc-x86_64.zip -OutFile pipeline-monitor.zip
 Expand-Archive pipeline-monitor.zip $env:LOCALAPPDATA
 ```
 
@@ -64,7 +64,7 @@ On Windows, in a new PowerShell window:
 
 ```powershell
 $env:PATH = "$env:GSTREAMER_1_0_ROOT_MSVC_X86_64\bin;$env:PATH"
-$env:GST_PLUGIN_PATH = "$env:LOCALAPPDATA\pipeline-monitor-0.20.0-windows-msvc-x86_64"
+$env:GST_PLUGIN_PATH = "$env:LOCALAPPDATA\pipeline-monitor-0.21.0-windows-msvc-x86_64"
 $env:GST_TRACERS = "pipeline-monitor"
 gst-launch-1.0 videotestsrc ! autovideosink
 ```
