@@ -114,6 +114,8 @@ stopped (Watch * w, const gchar * why, gint file_code)
 {
   stop_pipeline (w);
   if (w->file) {
+    if (file_code != 0)
+      g_printerr ("pipeline-monitor: %s\n", why);
     w->exit_code = file_code;
     g_main_loop_quit (w->loop);
     return;
@@ -135,8 +137,6 @@ on_bus (GstBus * bus, GstMessage * message, gpointer data)
     GError *error = NULL;
 
     gst_message_parse_error (message, &error, NULL);
-    if (w->file)
-      g_printerr ("pipeline-monitor: %s\n", error->message);
     stopped (w, error->message, 1);
     g_error_free (error);
     return G_SOURCE_REMOVE;
@@ -167,8 +167,20 @@ start (Watch * w)
   gst_object_unref (bus);
   w->started_us = g_get_monotonic_time ();
   if (gst_element_set_state (w->pipeline, GST_STATE_PLAYING) ==
-      GST_STATE_CHANGE_FAILURE)
-    stopped (w, "it did not start", 1);
+      GST_STATE_CHANGE_FAILURE) {
+    /* Why, from the error it posted (a file that is not there...). */
+    GstBus *b = gst_element_get_bus (w->pipeline);
+    GstMessage *m = gst_bus_pop_filtered (b, GST_MESSAGE_ERROR);
+    GError *error = NULL;
+
+    if (m != NULL)
+      gst_message_parse_error (m, &error, NULL);
+    stopped (w, error ? error->message : "it did not start", 1);
+    g_clear_error (&error);
+    if (m != NULL)
+      gst_message_unref (m);
+    gst_object_unref (b);
+  }
 }
 
 /* Where the tracer plugin is: next to this program (the zips) and where
@@ -325,7 +337,8 @@ watch_main (int argc, char **argv, gpointer program_data)
   g_unix_signal_add (SIGINT, quit, w.loop);
   g_unix_signal_add (SIGTERM, quit, w.loop);
 #endif
-  start (&w);
+  /* From inside the loop: a pipeline that fails at once quits it. */
+  w.retry_source = g_idle_add (retry, &w);
   g_main_loop_run (w.loop);
 
   if (w.retry_source)

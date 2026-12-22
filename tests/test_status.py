@@ -916,6 +916,15 @@ def watch_command(serve, tool, folder):
     check(code == 0 and "the end of the file" in out,
           "watch: a file ends the command", out)
 
+    # A file that is not there: an error and the end, not a wait.
+    missing = os.path.join(folder, "missing.mkv")
+    r = subprocess.run([tool, "watch", missing, "--no-browser",
+                        "--record=off", "--port", str(free_port())],
+                       capture_output=True, timeout=30)
+    err = (r.stdout + r.stderr).decode("utf-8", "replace")
+    check(r.returncode == 1 and "Resource not found" in err,
+          "watch: a missing file ends with an error", err)
+
     srt_port = free_port()
     sender = ("videotestsrc is-live=true ! video/x-raw,width=80,height=60,"
               "framerate=15/1 ! matroskamux streamable=true ! srtsink "
