@@ -169,6 +169,7 @@ export class ChartsView {
         this.timeAt(e.offsetX));
     }, { passive: false });
     new ResizeObserver(() => this.draw()).observe(c);
+    this.animate();
     this.render();
   }
 
@@ -369,6 +370,33 @@ export class ChartsView {
 
   isOpen() {
     return !this.nodes.panel.hidden;
+  }
+
+  // Live and following now: the chart moves on with the clock, redrawn
+  // about each pixel's step (at most 20 times a second), not only when a
+  // value comes. The browser stops this while the tab is hidden.
+  animate() {
+    requestAnimationFrame((t) => {
+      if (this.following() && t - (this.drawnAt ?? 0) >= this.stepMs()) {
+        this.drawnAt = t;
+        this.draw();
+      }
+      this.animate();
+    });
+  }
+
+  // With values to show: a chart with none does not move.
+  following() {
+    return this.live && !this.fixed && !this.handlers.viewing?.() &&
+      this.isOpen() && !this.nodes.canvas.hidden &&
+      this.tabs[this.active].series.some((k) => this.points.get(k)?.length);
+  }
+
+  // The time one pixel stands for, ms: 50 to 1000.
+  stepMs() {
+    const [from, to] = this.spanNow(this.series());
+    const w = this.nodes.canvas.clientWidth || 1;
+    return Math.min(1000, Math.max(50, (to - from) / 1000 / w));
   }
 
   drawSoon() {
@@ -573,9 +601,16 @@ export class ChartsView {
     const h = canvas.clientHeight;
     if (!w || !h)
       return;
-    canvas.width = Math.round(w * ratio);
-    canvas.height = Math.round(h * ratio);
+    // A new size reallocates the canvas: only when it changed.
+    const cw = Math.round(w * ratio);
+    const ch = Math.round(h * ratio);
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
     const ctx = canvas.getContext("2d");
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     this.paint(ctx, w, h);
   }
