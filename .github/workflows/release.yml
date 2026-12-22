@@ -275,6 +275,18 @@ jobs:
           gst-inspect-1.0 pipeline-monitor
           packaging/smoke-test.sh
           COMMAND=$PLUGIN_DIR/pipeline-monitor packaging/command-test.sh
+      # As unzipped, without GST_PLUGIN_PATH: watch finds the plugin next to
+      # the program.
+      - name: Watch
+        run: |
+          export PATH=$FW/bin:$PATH GST_REGISTRY=$RUNNER_TEMP/watch.bin
+          unset GST_PLUGIN_PATH
+          gst-launch-1.0 -q audiotestsrc num-buffers=100 ! wavenc ! \
+            filesink location=$RUNNER_TEMP/watch.wav
+          $PLUGIN_DIR/pipeline-monitor watch $RUNNER_TEMP/watch.wav \
+            --no-browser --record=off 2>&1 | tee $RUNNER_TEMP/watch.log
+          test ${PIPESTATUS[0]} -eq 0
+          grep -q "the end of the file" $RUNNER_TEMP/watch.log
       - name: Load (Intel, through Rosetta)
         run: |
           if ! arch -x86_64 /usr/bin/true 2> /dev/null; then
@@ -459,6 +471,19 @@ jobs:
           } finally {
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           }
+      # As unzipped, without GST_PLUGIN_PATH: watch finds the plugin next to
+      # the program.
+      - name: Watch
+        shell: pwsh
+        run: |
+          Remove-Item Env:GST_PLUGIN_PATH
+          $wav = "$env:RUNNER_TEMP\watch.wav"
+          gst-launch-1.0 -q audiotestsrc num-buffers=100 ! wavenc ! filesink "location=$wav"
+          $exe = Join-Path (Get-ChildItem unpacked -Directory | Select-Object -First 1).FullName "pipeline-monitor.exe"
+          $out = & $exe watch $wav --no-browser --record=off 2>&1 | Out-String
+          Write-Output $out
+          if ($LASTEXITCODE -ne 0) { throw "watch ended with $LASTEXITCODE" }
+          if ($out -notmatch "the end of the file") { throw "watch did not play the file to its end" }
       - name: Command
         shell: pwsh
         run: |
