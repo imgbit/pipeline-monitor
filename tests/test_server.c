@@ -1,10 +1,12 @@
 /* SPDX-FileCopyrightText: 2026 Łukasz Huńczak */
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include <gst/gst.h>
+#include <gst/audio/audio.h>
 #include <gst/gsttracer.h>
 #include <glib/gstdio.h>
 #include <json-glib/json-glib.h>
 #include <libsoup/soup.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef G_OS_WIN32
@@ -7393,6 +7395,200 @@ test_check_surround (void)
   stop_pipeline (pipeline);
 }
 
+/* Audio for appsrcs, 48 kHz S16 in 10 ms buffers, until stopped: per
+ * channel a 440 Hz tone, silence, or a full-scale square (clipping). */
+typedef struct
+{
+  GstElement *src;
+  guint channels;
+  gboolean silent[256], clip[256];
+} Feed;
+
+typedef struct
+{
+  Feed *feeds;
+  guint n;
+  gint stop;
+} Feeder;
+
+/* An appsrc named name, with caps for these positions (NULL: none). */
+static void
+feed_setup (Feed * f, GstElement * pipeline, const gchar * name,
+    guint channels, const GstAudioChannelPosition * positions)
+{
+  GstAudioInfo info;
+  GstCaps *caps;
+
+  f->src = gst_bin_get_by_name (GST_BIN (pipeline), name);
+  f->channels = channels;
+  gst_audio_info_set_format (&info, GST_AUDIO_FORMAT_S16, 48000, channels,
+      positions);
+  caps = gst_audio_info_to_caps (&info);
+  g_object_set (f->src, "caps", caps, NULL);
+  gst_caps_unref (caps);
+}
+
+static gpointer
+feed_run (gpointer data)
+{
+  Feeder *feeder = data;
+  const guint block = 480;
+  guint64 sample = 0;
+
+  while (!g_atomic_int_get (&feeder->stop)) {
+    guint k;
+
+    for (k = 0; k < feeder->n; k++) {
+      Feed *f = &feeder->feeds[k];
+      GstBuffer *b = gst_buffer_new_allocate (NULL, block * f->channels * 2,
+          NULL);
+      GstFlowReturn ret = GST_FLOW_OK;
+      GstMapInfo m;
+      guint i, c;
+
+      gst_buffer_map (b, &m, GST_MAP_WRITE);
+      for (i = 0; i < block; i++) {
+        gdouble sine = sin (2 * G_PI * 440.0 * (sample + i) / 48000);
+
+        for (c = 0; c < f->channels; c++)
+          ((gint16 *) m.data)[i * f->channels + c] = f->silent[c] ? 0 :
+              f->clip[c] ? (sine > 0 ? G_MAXINT16 : G_MININT16) :
+              (gint16) (9000 * sine);
+      }
+      gst_buffer_unmap (b, &m);
+      GST_BUFFER_DURATION (b) = 10 * GST_MSECOND;
+      /* The signal (no libgstapp needed) does not take the buffer. */
+      g_signal_emit_by_name (f->src, "push-buffer", b, &ret);
+      gst_buffer_unref (b);
+    }
+    sample += block;
+    g_usleep (10000);
+  }
+  return NULL;
+}
+
+static void
+feeder_stop (Feeder * feeder, GThread * thread)
+{
+  guint k;
+
+  g_atomic_int_set (&feeder->stop, 1);
+  g_thread_join (thread);
+  for (k = 0; k < feeder->n; k++)
+    gst_object_unref (feeder->feeds[k].src);
+}
+
+/* A sink's problem of this kind: its text has text, and channels (from 0,
+ * -1 ends). */
+static void
+expect_channels (const gchar * kind, const gchar * sink, const gchar * text,
+    const gint * channels)
+{
+  gchar *id = element_finding (kind, sink);
+  JsonNode *node;
+  JsonObject *f = expect_finding (id, 25, &node);
+  JsonArray *list = json_object_get_array_member (f, "channels");
+  guint n = 0;
+
+  if (!strstr (json_object_get_string_member (f, "text"), text))
+    g_error ("%s: %s", id, json_object_get_string_member (f, "text"));
+  while (channels[n] >= 0) {
+    g_assert_cmpint (json_array_get_int_element (list, n), ==, channels[n]);
+    n++;
+  }
+  g_assert_cmpuint (json_array_get_length (list), ==, n);
+  json_node_unref (node);
+  g_free (id);
+}
+
+/* Each layout's problems, from real streams: 7.1 with SR silent; eight
+ * channels without positions, 2 and 7 silent (one problem names both);
+ * 5.1 with FR and C clipping (the problem names them); and silences that
+ * are not problems: the LFE of 2.1 and channel 5 of 5, alone. */
+static void
+test_check_layouts (void)
+{
+#define P(x) GST_AUDIO_CHANNEL_POSITION_##x
+  const GstAudioChannelPosition p71[] = { P (FRONT_LEFT), P (FRONT_RIGHT),
+    P (FRONT_CENTER), P (LFE1), P (REAR_LEFT), P (REAR_RIGHT), P (SIDE_LEFT),
+    P (SIDE_RIGHT)
+  };
+  const GstAudioChannelPosition p51[] = { P (FRONT_LEFT), P (FRONT_RIGHT),
+    P (FRONT_CENTER), P (LFE1), P (REAR_LEFT), P (REAR_RIGHT)
+  };
+  const GstAudioChannelPosition p21[] = { P (FRONT_LEFT), P (FRONT_RIGHT),
+    P (LFE1)
+  };
+#undef P
+  const gchar *names[] = { "lay-71", "lay-8", "lay-51", "lay-21", "lay-5" };
+  GString *desc = g_string_new (NULL);
+  Feed feeds[5] = { 0 };
+  Feeder feeder = { feeds, 5, 0 };
+  GstElement *pipeline;
+  GThread *thread;
+  gchar *findings;
+  guint k;
+
+  for (k = 0; k < G_N_ELEMENTS (names); k++)
+    g_string_append_printf (desc, "appsrc name=%s-src is-live=true "
+        "format=time do-timestamp=true ! queue ! fakesink name=%s "
+        "sync=true ", names[k], names[k]);
+  pipeline = gst_parse_launch (desc->str, NULL);
+  g_string_free (desc, TRUE);
+  feed_setup (&feeds[0], pipeline, "lay-71-src", 8, p71);
+  feeds[0].silent[7] = TRUE;
+  feed_setup (&feeds[1], pipeline, "lay-8-src", 8, NULL);
+  feeds[1].silent[1] = feeds[1].silent[6] = TRUE;
+  feed_setup (&feeds[2], pipeline, "lay-51-src", 6, p51);
+  feeds[2].clip[1] = feeds[2].clip[2] = TRUE;
+  feed_setup (&feeds[3], pipeline, "lay-21-src", 3, p21);
+  feeds[3].silent[2] = TRUE;
+  feed_setup (&feeds[4], pipeline, "lay-5-src", 5, NULL);
+  feeds[4].silent[4] = TRUE;
+  gst_element_set_state (pipeline, GST_STATE_PLAYING);
+  thread = g_thread_new ("feed-layouts", feed_run, &feeder);
+
+  expect_channels ("channel-silent", "lay-71", "Channel SR is silent at ",
+      (const gint[]) { 7, -1 });
+  expect_channels ("channel-silent", "lay-8", "Channels 2, 7 are silent at ",
+      (const gint[]) { 1, 6, -1 });
+  expect_channels ("clipping", "lay-51", " on FR, C: the sound is cut off",
+      (const gint[]) { 1, 2, -1 });
+  /* Alone and silent: not a problem. */
+  get_status ("api/findings", "GET", NULL, &findings, NULL);
+  for (k = 3; k < 5; k++) {
+    gchar *id = element_finding ("channel-silent", names[k]);
+
+    g_assert_null (strstr (findings, id));
+    g_free (id);
+  }
+  g_free (findings);
+  feeder_stop (&feeder, thread);
+  stop_pipeline (pipeline);
+}
+
+/* The most channels, 256: channel 100 silent while 99 has sound is
+ * reported, as channel 100 only. */
+static void
+test_check_many_channels (void)
+{
+  GstElement *pipeline = gst_parse_launch ("appsrc name=many-src "
+      "is-live=true format=time do-timestamp=true ! queue ! "
+      "fakesink name=snd-many sync=true", NULL);
+  Feed feed = { 0 };
+  Feeder feeder = { &feed, 1, 0 };
+  GThread *thread;
+
+  feed_setup (&feed, pipeline, "many-src", 256, NULL);
+  feed.silent[99] = TRUE;
+  gst_element_set_state (pipeline, GST_STATE_PLAYING);
+  thread = g_thread_new ("feed-many", feed_run, &feeder);
+  expect_channels ("channel-silent", "snd-many", "Channel 100 is silent at ",
+      (const gint[]) { 99, -1 });
+  feeder_stop (&feeder, thread);
+  stop_pipeline (pipeline);
+}
+
 /* A sink a few ms late is not behind; 35 ms late it is, and after
  * GStreamer's "no room for the processing deadline" warning the hint says
  * to add a queue. Buffers made late by a negative ts-offset past the
@@ -7595,6 +7791,8 @@ main (int argc, char **argv)
   g_test_add_func ("/server/check-d3d12-frames", test_check_d3d12_frames);
   g_test_add_func ("/server/check-sound", test_check_sound);
   g_test_add_func ("/server/check-surround", test_check_surround);
+  g_test_add_func ("/server/check-many-channels", test_check_many_channels);
+  g_test_add_func ("/server/check-layouts", test_check_layouts);
   g_test_add_func ("/server/check-behind-threshold",
       test_check_behind_threshold);
   g_test_add_func ("/server/sources-not-silent", test_sources_not_silent);

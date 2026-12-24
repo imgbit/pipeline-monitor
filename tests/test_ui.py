@@ -3045,6 +3045,8 @@ def check_viewer(browser, rows, url):
     check_charts_recording(browser, os.path.join(RECORDINGS, name))
     check_chart_gaps(browser, os.path.join(RECORDINGS, name))
     check_slider_marks(browser, os.path.join(RECORDINGS, name))
+    check_many_channels(browser, os.path.join(RECORDINGS, name))
+    check_meter_layouts(browser, os.path.join(RECORDINGS, name))
     check_recorded_view(browser, os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "..", "site", "episodes",
         "srt-never-came-back.jsonl"))
@@ -4981,6 +4983,199 @@ def check_recorded_view(browser, episode):
                             f"{json.dumps(own_json)}"), browser.eval(tabs)
         os.remove(path)
     assert browser.eval(stored) == own_stored, "the browser's charts changed"
+
+
+# Every layout, from a recording: 1 and 2 channels horizontal bars with a
+# row each and no channels tab; 3 to 16 vertical bars in groups (pairs, the
+# rest together), with the channels tab; 17 dots. Folded: two small bars.
+def check_meter_layouts(browser, good):
+    with open(good) as f:
+        header = json.loads(f.readline())
+    started = header["started"]
+    layouts = [  # name, positions, layout, bars or dots, groups
+        ("m1", ["mono"], "h", 1, None),
+        ("m2", ["FL", "FR"], "h", 2, None),
+        ("m3", ["FL", "FR", "LFE"], "v", 3, ["FL FR", "LFE"]),
+        ("m8", ["FL", "FR", "C", "LFE", "RL", "RR", "SL", "SR"], "v", 8,
+         ["FL FR", "C LFE", "RL RR", "SL SR"]),
+        ("m12", ["FL", "FR", "C", "LFE", "RL", "RR", "SL", "SR", "TFL",
+                 "TFR", "TRL", "TRR"], "v", 12,
+         ["FL FR", "C LFE", "RL RR", "SL SR", "TFL TFR", "TRL TRR"]),
+        ("m16", [str(c + 1) for c in range(16)], "v", 16,
+         [f"{c} {c + 1}" for c in range(1, 17, 2)]),
+        ("m17", [str(c + 1) for c in range(17)], "dots", 17, None),
+    ]
+    children = []
+    for k, (name, positions, *_rest) in enumerate(layouts):
+        children.append({
+            "id": 10 + k, "name": name, "path": f"p/{name}",
+            "factory": "fakesink", "type": "GstFakeSink", "bin": False,
+            "state": "PLAYING", "children": [], "pads": [{
+                "id": 100 + k, "name": "sink", "path": f"p/{name}:sink",
+                "direction": "sink", "presence": "always",
+                "caps": "audio/x-raw, format=(string)S16LE, "
+                        f"channels=(int){len(positions)}"}]})
+    graph = {"type": "graph", "protocol": 1, "time": started, "links": [],
+             "threads": [], "pipelines": [{
+                 "id": 1, "name": "p", "path": "p", "factory": "pipeline",
+                 "type": "GstPipeline", "bin": True, "state": "PLAYING",
+                 "pads": [], "children": children}]}
+    messages = [graph]
+    for i in range(3):
+        at = started + (i + 1) * 1000000
+        pads, audio = [], []
+        for k, (name, positions, *_rest) in enumerate(layouts):
+            where = {"pad": 100 + k, "pad_path": f"p/{name}:sink"}
+            pads.append(where)
+            audio.append({**where, "format": "S16LE", "rate": 48000,
+                          "channels": len(positions), "interleaved": True,
+                          "positions": positions, "shown": len(positions),
+                          "levels": [{"peak": [-12.0], "rms": [-15.0],
+                                      "clipped": 0, "clipped_total": 0,
+                                      "silent_for": None,
+                                      "digital_silence": False}
+                                     for _ in positions]})
+        messages += [{"type": "pads", "protocol": 1, "time": at,
+                      "pads": pads},
+                     {"type": "audio", "protocol": 1, "time": at,
+                      "audio": audio}]
+    messages.append({"type": "end", "protocol": 1,
+                     "time": started + 4000000, "reason": "stopped"})
+    path = open_messages(browser, {**header, "view": {"pins": [
+        {"path": f"p/{name}:sink", "detached": True, "x": 40 + 200 * (k % 4),
+         "y": 40 + 260 * (k // 4)}
+        for k, (name, *_rest) in enumerate(layouts)]}}, messages,
+        "layouts.jsonl")
+    assert browser.wait("!document.getElementById('viewing').hidden && "
+                        "!!document.querySelector('[data-port=\"p106\"]')")
+    move_slider(browser, 900)
+
+    def card(name):
+        return ("[...document.querySelectorAll('.pin-card')].find(c => "
+                "c.querySelector('.pin-title').textContent === "
+                f"{json.dumps(name + ':sink')})")
+    for name, positions, layout, count, groups in layouts:
+        c = card(name)
+        assert browser.wait(f"{c}?.querySelector('.meter-bars')?.classList"
+                            f".contains({json.dumps(layout)})"), (name,
+            browser.eval(f"{c}?.querySelector('.meter-bars')?.className"))
+        shown = {"h": "'.meter'", "v": "'.meter-bar.vertical'",
+                 "dots": "'.meter-dot'"}[layout]
+        assert browser.eval(f"{c}.querySelectorAll({shown}).length") == \
+            count, name
+        tab = (f"[...{c}.querySelectorAll('.pin-tabs button')].find(b => "
+               "b.textContent === 'channels')")
+        assert browser.eval(f"{tab}.hidden") == (layout == "h"), name
+        if groups:
+            got = browser.eval(f"[...{c}.querySelectorAll('.meter-group')]"
+                               ".map(g => [...g.querySelectorAll("
+                               "'.meter-label')].map(l => l.textContent)"
+                               ".join(' '))")
+            assert got == groups, (name, got)
+        if layout != "h":
+            assert browser.eval(f"{c}.querySelectorAll('.channel-table tr')"
+                                ".length") == count + 1, name
+    # Folded: two small bars (each of two channels, or the loudest and the
+    # quietest).
+    for name in ("m2", "m8"):
+        c = card(name)
+        browser.eval(f"{c}.querySelector('.pin-fold').click()")
+        assert browser.wait(f"!{c}.querySelector('.meter-mini').hidden && "
+                            f"{c}.querySelectorAll('.meter-mini "
+                            ".meter-bar').length === 2"), name
+    browser.click("#viewing-close")
+    os.remove(path)
+
+
+# 256 channels (the most), from a recording: one dot each, 30 to a row; the
+# silent channel 100 (its problem names it) has a border; clicking its dot
+# opens its row in the channels tab; sorting keeps the order while values
+# change; "problems only" leaves its row.
+def check_many_channels(browser, good):
+    with open(good) as f:
+        header = json.loads(f.readline())
+    started = header["started"]
+    caps = ("audio/x-raw, format=(string)S16LE, rate=(int)48000, "
+            "channels=(int)256, layout=(string)interleaved")
+    graph = {"type": "graph", "protocol": 1, "time": started, "links": [],
+             "threads": [], "pipelines": [{
+                 "id": 1, "name": "p", "path": "p", "factory": "pipeline",
+                 "type": "GstPipeline", "bin": True, "state": "PLAYING",
+                 "pads": [], "children": [{
+                     "id": 2, "name": "big", "path": "p/big",
+                     "factory": "fakesink", "type": "GstFakeSink",
+                     "bin": False, "state": "PLAYING", "children": [],
+                     "pads": [{"id": 9, "name": "sink", "path": "p/big:sink",
+                               "direction": "sink", "presence": "always",
+                               "caps": caps}]}]}]}
+    where = {"pad": 9, "pad_path": "p/big:sink"}
+    messages = [graph]
+    for i in range(6):
+        at = started + (i + 1) * 1000000
+        levels = [{"peak": [None if c == 99 else -12.0 - (c % 10)],
+                   "rms": [None if c == 99 else -15.0 - (c % 10)],
+                   "clipped": 0, "clipped_total": 0,
+                   "silent_for": (i + 1) * 10**9 if c == 99 else None,
+                   "digital_silence": c == 99} for c in range(256)]
+        messages += [
+            {"type": "pads", "protocol": 1, "time": at, "pads": [where]},
+            {"type": "audio", "protocol": 1, "time": at, "audio": [{
+                **where, "format": "S16LE", "rate": 48000, "channels": 256,
+                "interleaved": True,
+                "positions": [str(c + 1) for c in range(256)], "shown": 256,
+                "levels": levels}]},
+            {"type": "findings", "protocol": 1, "time": at, "findings": [{
+                "id": "channel-silent:p/big", "severity": "warning",
+                "element": 2, "path": "p/big", "channels": [99],
+                "text": "Channel 100 is silent at p/big for 30 s while its "
+                        "pair has sound (every sample is 0)",
+                "hint": "One side of a channel pair has no sound."}]}]
+    messages.append({"type": "end", "protocol": 1,
+                     "time": started + 7000000, "reason": "stopped"})
+    path = open_messages(browser, {**header, "view": {
+        "pins": [{"path": "p/big:sink"}]}}, messages, "many.jsonl")
+    # Once it is shown: a move before that is lost.
+    assert browser.wait("!document.getElementById('viewing').hidden && "
+                        "!!document.querySelector('[data-port=\"p9\"]')")
+    move_slider(browser, 800)
+    card = ("[...document.querySelectorAll('.pin-card')].find(c => "
+            "c.querySelector('.pin-title').textContent === 'big:sink')")
+    assert browser.wait(f"{card}?.querySelectorAll('.meter-dot').length "
+                        "=== 256"), "no 256 dots"
+    assert browser.eval(f"[...{card}.querySelectorAll('.meter-dots-label')]"
+                        ".map(l => l.textContent).join()") == \
+        "1,31,61,91,121,151,181,211,241"
+    marked = (f"[...{card}.querySelectorAll('.meter-dot')].map((d, i) => "
+              "d.classList.contains('problem-silent') ? i + 1 : 0)"
+              ".filter(Boolean).join()")
+    assert browser.wait(f"{marked} === '100'"), browser.eval(marked)
+    # Its dot clicked: its row, in the channels tab.
+    browser.eval(f"{card}.querySelectorAll('.meter-dot')[99].click()")
+    picked = f"{card}.querySelector('.channel-table tr.picked')"
+    assert browser.wait(f"{picked}?.querySelector('.col-ch').textContent "
+                        f"=== '100' && !{card}.querySelector('.pin-channels')"
+                        ".hidden"), browser.eval(f"{picked}?.textContent")
+    assert browser.eval(f"{picked}.classList.contains('bad')")
+    assert browser.eval(f"{card}.querySelectorAll('.channel-table tr')"
+                        ".length") == 257
+    # Sorted by peak: the silent one first, and kept as the values change.
+    first = (f"[...{card}.querySelectorAll('.channel-table td.col-ch')]"
+             ".slice(0, 3).map(t => t.textContent).join()")
+    browser.eval(f"{card}.querySelector('.channel-table th[data-col=peak]')"
+                 ".click()")
+    order = browser.eval(first)
+    assert order.startswith("100,"), order
+    move_slider(browser, 950)
+    time.sleep(0.5)
+    assert browser.eval(first) == order, (order, browser.eval(first))
+    # Problems only: its row alone.
+    browser.eval(f"{card}.querySelector('.pin-channels-only input').click()")
+    shown = (f"[...{card}.querySelectorAll('.channel-table tr')].slice(1)"
+             ".filter(r => !r.hidden).map(r => r.querySelector('.col-ch')"
+             ".textContent).join()")
+    assert browser.eval(shown) == "100", browser.eval(shown)
+    browser.click("#viewing-close")
+    os.remove(path)
 
 
 def element_path_id(graph, name):

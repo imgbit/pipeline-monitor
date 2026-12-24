@@ -458,8 +458,9 @@ feed_channels (const gchar * caps_text, guint channels, Wave wave,
   return check;
 }
 
-/* 5.1: RR silent, FR clipping (flat tops at full scale), the rest a
- * sine. */
+/* 5.1: RR silent, FR clipping (a square from full scale on one side to
+ * full scale on the other, with no sample between: each top counts), the
+ * rest a sine. */
 static gdouble
 surround_wave (guint c, guint64 sample)
 {
@@ -468,8 +469,15 @@ surround_wave (guint c, guint64 sample)
   if (c == 5)
     return 0.0;
   if (c == 1)
-    return sine > 0 ? 1.0 : -1.0;
+    return sine > 0 ? 2.0 : -2.0;
   return 0.3 * sine;
+}
+
+/* 256 unpositioned channels (the most): channel 100 silent. */
+static gdouble
+many_wave (guint c, guint64 sample)
+{
+  return c == 99 ? 0.0 : 0.3 * sin (2 * G_PI * 440.0 * sample / RATE);
 }
 
 /* 16 unpositioned channels: channel 8 silent. */
@@ -515,6 +523,19 @@ test_channels (void)
   g_assert_cmpstr (s.channel_label[7], ==, "8");
   g_assert_cmpint (s.channel_silent_since[7], !=, 0);
   g_assert_cmpint (s.channel_silent_since[6], ==, 0);
+  pm_sink_check_free (check);
+
+  /* The most channels: every one looked at, paired 99-100. */
+  check = feed_channels ("audio/x-raw,format=S16LE,rate=48000,channels=256,"
+      "layout=interleaved,channel-mask=(bitmask)0x0", 256, many_wave, 0.5,
+      &s);
+  g_assert_cmpuint (s.channels, ==, 256);
+  g_assert_cmpint (s.channel_partner[99], ==, 98);
+  g_assert_cmpint (s.channel_partner[255], ==, 254);
+  g_assert_cmpstr (s.channel_label[99], ==, "100");
+  g_assert_cmpstr (s.channel_label[255], ==, "256");
+  for (guint c = 0; c < 256; c++)
+    g_assert_cmpint (s.channel_silent_since[c] != 0, ==, c == 99);
   pm_sink_check_free (check);
 }
 

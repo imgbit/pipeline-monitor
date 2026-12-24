@@ -306,6 +306,80 @@ test_channels (void)
   pm_audio_meter_free (meter);
 }
 
+/* Every layout: each channel's short name and the other channel of its
+ * pair (-1: none), as the silent-channel check pairs them. */
+static void
+test_layouts (void)
+{
+#define P(x) GST_AUDIO_CHANNEL_POSITION_##x
+  static const struct
+  {
+    const gchar *name;
+    guint channels;
+    GstAudioChannelPosition positions[12];
+    const gchar *labels;
+    gint partners[12];
+  } layouts[] = {
+    {"mono", 1, {P (MONO)}, "mono", {-1}},
+    {"stereo", 2, {P (FRONT_LEFT), P (FRONT_RIGHT)}, "FL FR", {1, 0}},
+    {"2.1", 3, {P (FRONT_LEFT), P (FRONT_RIGHT), P (LFE1)}, "FL FR LFE",
+        {1, 0, -1}},
+    {"quad", 4, {P (FRONT_LEFT), P (FRONT_RIGHT), P (REAR_LEFT),
+            P (REAR_RIGHT)}, "FL FR RL RR", {1, 0, 3, 2}},
+    {"5.0", 5, {P (FRONT_LEFT), P (FRONT_RIGHT), P (FRONT_CENTER),
+            P (REAR_LEFT), P (REAR_RIGHT)}, "FL FR C RL RR",
+        {1, 0, -1, 4, 3}},
+    {"5.1", 6, {P (FRONT_LEFT), P (FRONT_RIGHT), P (FRONT_CENTER), P (LFE1),
+            P (REAR_LEFT), P (REAR_RIGHT)}, "FL FR C LFE RL RR",
+        {1, 0, -1, -1, 5, 4}},
+    {"7.1", 8, {P (FRONT_LEFT), P (FRONT_RIGHT), P (FRONT_CENTER), P (LFE1),
+            P (REAR_LEFT), P (REAR_RIGHT), P (SIDE_LEFT), P (SIDE_RIGHT)},
+        "FL FR C LFE RL RR SL SR", {1, 0, -1, -1, 5, 4, 7, 6}},
+    {"7.1.4", 12, {P (FRONT_LEFT), P (FRONT_RIGHT), P (FRONT_CENTER),
+            P (LFE1), P (REAR_LEFT), P (REAR_RIGHT), P (SIDE_LEFT),
+            P (SIDE_RIGHT), P (TOP_FRONT_LEFT), P (TOP_FRONT_RIGHT),
+            P (TOP_REAR_LEFT), P (TOP_REAR_RIGHT)},
+        "FL FR C LFE RL RR SL SR TFL TFR TRL TRR",
+        {1, 0, -1, -1, 5, 4, 7, 6, 9, 8, 11, 10}},
+  };
+#undef P
+  guint k, c;
+
+  for (k = 0; k < G_N_ELEMENTS (layouts); k++) {
+    GstAudioInfo info;
+    GString *labels = g_string_new (NULL);
+    gchar buf[16];
+
+    gst_audio_info_set_format (&info, GST_AUDIO_FORMAT_S16, RATE,
+        layouts[k].channels, layouts[k].positions);
+    for (c = 0; c < layouts[k].channels; c++) {
+      g_string_append_printf (labels, "%s%s", c ? " " : "",
+          pm_audio_channel_label (info.position[c], c, buf));
+      if (pm_audio_channel_partner (&info, c) != layouts[k].partners[c])
+        g_error ("%s: channel %u pairs with %d, not %d", layouts[k].name, c,
+            pm_audio_channel_partner (&info, c), layouts[k].partners[c]);
+    }
+    g_assert_cmpstr (labels->str, ==, layouts[k].labels);
+    g_string_free (labels, TRUE);
+  }
+
+  /* Without positions: 1-2, 3-4...; an odd one out has none. */
+  {
+    const guint counts[] = { 5, 16, 256 };
+
+    for (k = 0; k < G_N_ELEMENTS (counts); k++) {
+      GstAudioInfo info;
+
+      gst_audio_info_set_format (&info, GST_AUDIO_FORMAT_S16, RATE,
+          counts[k], NULL);
+      g_assert_true (GST_AUDIO_INFO_IS_UNPOSITIONED (&info));
+      for (c = 0; c < counts[k]; c++)
+        g_assert_cmpint (pm_audio_channel_partner (&info, c), ==,
+            (c ^ 1) < counts[k] ? (gint) (c ^ 1) : -1);
+    }
+  }
+}
+
 static void
 check_reason (const gchar * caps_text, const gchar * expected)
 {
@@ -471,6 +545,7 @@ main (int argc, char **argv)
   g_test_add_func ("/audio/silence", test_silence);
   g_test_add_func ("/audio/clipped-total", test_clipped_total);
   g_test_add_func ("/audio/channels", test_channels);
+  g_test_add_func ("/audio/layouts", test_layouts);
   g_test_add_func ("/audio/reasons", test_reasons);
   g_test_add_func ("/audio/messages", test_messages);
   return g_test_run ();
