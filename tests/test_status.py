@@ -177,8 +177,10 @@ def pads(serve, tool):
 
         code, out, _ = status(tool, "--url", url, "--pad",
                               "pipeline0/six:src", "--for", "2.5")
-        for text in ("Audio: F32LE, 44.1 kHz, 6 channels (FL FR measured)",
+        # Every channel is measured (since 0.22): no "(FL FR measured)".
+        for text in ("Audio: F32LE, 44.1 kHz, 6 channels\n",
                      "  FL   no signal, clipped 0, silent for ",
+                     "  RR   no signal, clipped 0, silent for ",
                      "(digital silence: every sample 0)"):
             check(text in out, f"--pad of 5.1 has {text!r}", out)
 

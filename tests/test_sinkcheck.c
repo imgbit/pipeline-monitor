@@ -424,6 +424,100 @@ static gdouble t_pauses (guint c, guint64 n) {
   return n % RATE < RATE * 3 / 10 ? 0 : tone (c, n);
 }
 
+/* Every channel of multichannel audio, interleaved S16: its pair, its
+ * name, quiet and clipping per channel. wave gives a channel's sample. */
+static PmSinkCheck *
+feed_channels (const gchar * caps_text, guint channels, Wave wave,
+    gdouble seconds, PmSinkCheckState * state)
+{
+  PmSinkCheck *check = pm_sink_check_new ();
+  GstCaps *caps = gst_caps_from_string (caps_text);
+  guint blocks = (guint) (seconds * RATE / BLOCK), i, j, c;
+  gint64 now = 0;
+
+  pm_sink_check_caps (check, caps);
+  gst_caps_unref (caps);
+  for (i = 0; i < blocks; i++) {
+    GstBuffer *b = gst_buffer_new_allocate (NULL, BLOCK * channels * 2, NULL);
+    GstMapInfo m;
+
+    gst_buffer_map (b, &m, GST_MAP_WRITE);
+    for (j = 0; j < BLOCK; j++)
+      for (c = 0; c < channels; c++)
+        ((gint16 *) m.data)[j * channels + c] = (gint16) CLAMP (wave (c,
+                (guint64) i * BLOCK + j) * 32767, -32768, 32767);
+    gst_buffer_unmap (b, &m);
+    GST_BUFFER_PTS (b) = gst_util_uint64_scale (i * BLOCK, GST_SECOND, RATE);
+    GST_BUFFER_DURATION (b) = gst_util_uint64_scale (BLOCK, GST_SECOND,
+        RATE);
+    now = US (1.0) + (gint64) i * BLOCK * G_USEC_PER_SEC / RATE;
+    pm_sink_check_buffer (check, b, now);
+    gst_buffer_unref (b);
+  }
+  pm_sink_check_state (check, now, state);
+  return check;
+}
+
+/* 5.1: RR silent, FR clipping (flat tops at full scale), the rest a
+ * sine. */
+static gdouble
+surround_wave (guint c, guint64 sample)
+{
+  gdouble sine = sin (2 * G_PI * 440.0 * sample / RATE);
+
+  if (c == 5)
+    return 0.0;
+  if (c == 1)
+    return sine > 0 ? 1.0 : -1.0;
+  return 0.3 * sine;
+}
+
+/* 16 unpositioned channels: channel 8 silent. */
+static gdouble
+sixteen_wave (guint c, guint64 sample)
+{
+  return c == 7 ? 0.0 : 0.3 * sin (2 * G_PI * 440.0 * sample / RATE);
+}
+
+static void
+test_channels (void)
+{
+  PmSinkCheckState s;
+  PmSinkCheck *check;
+
+  /* FL FR C LFE RL RR. */
+  check = feed_channels ("audio/x-raw,format=S16LE,rate=48000,channels=6,"
+      "layout=interleaved,channel-mask=(bitmask)0x3f", 6, surround_wave, 3.0,
+      &s);
+  g_assert_cmpuint (s.channels, ==, 6);
+  g_assert_cmpint (s.channel_partner[0], ==, 1);
+  g_assert_cmpint (s.channel_partner[1], ==, 0);
+  g_assert_cmpint (s.channel_partner[2], ==, -1);
+  g_assert_cmpint (s.channel_partner[3], ==, -1);
+  g_assert_cmpint (s.channel_partner[5], ==, 4);
+  g_assert_cmpstr (s.channel_label[2], ==, "C");
+  g_assert_cmpstr (s.channel_label[5], ==, "RR");
+  g_assert_cmpint (s.channel_silent_since[5], !=, 0);
+  g_assert_true (s.channel_zero[5]);
+  g_assert_cmpint (s.channel_silent_since[4], ==, 0);
+  g_assert_true (s.channel_clipping[1]);
+  g_assert_false (s.channel_clipping[0]);
+  g_assert_cmpuint (s.clipping_seconds, >=, 2);
+  pm_sink_check_free (check);
+
+  /* Without positions: pairs in order, names are numbers. */
+  check = feed_channels ("audio/x-raw,format=S16LE,rate=48000,channels=16,"
+      "layout=interleaved,channel-mask=(bitmask)0x0", 16, sixteen_wave, 1.0,
+      &s);
+  g_assert_cmpuint (s.channels, ==, 16);
+  g_assert_cmpint (s.channel_partner[7], ==, 6);
+  g_assert_cmpint (s.channel_partner[14], ==, 15);
+  g_assert_cmpstr (s.channel_label[7], ==, "8");
+  g_assert_cmpint (s.channel_silent_since[7], !=, 0);
+  g_assert_cmpint (s.channel_silent_since[6], ==, 0);
+  pm_sink_check_free (check);
+}
+
 static void
 test_audio (void)
 {
@@ -547,5 +641,6 @@ main (int argc, char **argv)
   g_test_add_func ("/sinkcheck/dmabuf", test_dmabuf);
 #endif
   g_test_add_func ("/sinkcheck/audio", test_audio);
+  g_test_add_func ("/sinkcheck/channels", test_channels);
   return g_test_run ();
 }

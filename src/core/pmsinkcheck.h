@@ -14,8 +14,8 @@ G_BEGIN_DECLS
  * Times are monotonic µs, passed in (tests give their own). */
 typedef struct _PmSinkCheck PmSinkCheck;
 
-/* The channels looked at for a silent channel (the first two: 0.18). */
-#define PM_SINK_CHECK_CHANNELS 2
+/* Channels looked at: every one, up to this many (as PM_AUDIO_MAX_CHANNELS). */
+#define PM_SINK_CHECK_CHANNELS 256
 
 typedef enum
 {
@@ -40,11 +40,15 @@ typedef struct
   gboolean had_sound;
   gint64 silent_since;
   gboolean silent_zero;
-  /* The first channels: quiet since (0: not), only zeros since, had
-   * sound. */
+  /* Per channel: quiet since (0: not), only zeros since; its pair's
+   * other channel (-1: none), its name ("FL", "7"), and whether it clips
+   * (flat tops in 2 of the last 3 s). */
   guint channels;
   gint64 channel_silent_since[PM_SINK_CHECK_CHANNELS];
   gboolean channel_zero[PM_SINK_CHECK_CHANNELS];
+  gint16 channel_partner[PM_SINK_CHECK_CHANNELS];
+  gchar channel_label[PM_SINK_CHECK_CHANNELS][8];
+  gboolean channel_clipping[PM_SINK_CHECK_CHANNELS];
   /* The seconds, of the last three whole ones, with clipped samples. */
   guint clipping_seconds;
   /* Dropouts in the last 10 s: missing (or doubled) samples between

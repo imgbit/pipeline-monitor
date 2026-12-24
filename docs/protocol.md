@@ -279,6 +279,11 @@ the task has ended.
 - `text` says what was found, `hint` what it means; both state only what
   was observed.
 - `count`, `first`, `last` when the problem repeats.
+- Since 0.22, `channel-silent` and `clipping` have `channels`: the audio
+  channels it is about, numbers from 0 (`"channels":[5]`). A silent
+  channel is one side of a pair (FL/FR, RL/RR, SL/SR…, or 1-2, 3-4… without
+  positions) quiet while the other has sound; channels without a pair
+  (C, LFE) are not reported alone.
 - For format problems: `"caps":{"upstream":"…","downstream":"…",
   "common":false}`, what each side can handle and whether they share a
   format.

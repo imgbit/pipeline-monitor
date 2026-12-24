@@ -50,6 +50,14 @@ gboolean pm_audio_meter_take (PmAudioMeter * meter, GstClockTime now,
 
 gdouble pm_audio_db (gdouble value);
 
+/* A channel's short name ("FL", "LFE"; else its number, written in buf of
+ * 16 bytes). */
+const gchar *pm_audio_channel_label (GstAudioChannelPosition position,
+    guint index, gchar * buf);
+/* The other channel of its pair (FL-FR, RL-RR...; without positions 1-2,
+ * 3-4...), or -1 (C, LFE, mono, an odd one out). */
+gint pm_audio_channel_partner (const GstAudioInfo * info, guint c);
+
 /* Fills the audio levels domain: every channel (up to
  * PM_AUDIO_MAX_CHANNELS). Named "levels-stereo" from when it measured two:
  * the name is how add-ons and addons= refer to it. */

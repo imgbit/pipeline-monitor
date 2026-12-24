@@ -1784,7 +1784,7 @@ def check_audio_meters(browser, serve):
                             ".every(d => d.dataset.tip)"), "rows without tips"
 
         pin("au-surround")
-        assert browser.wait(f"{json.dumps('F32LE · 44.1 kHz · 6 ch, 2 shown')}"
+        assert browser.wait(f"{json.dumps('F32LE · 44.1 kHz · 6 ch')}"
                             f" === {audio_row('au-surround:src', 'audio')}"), \
             browser.eval(audio_row("au-surround:src", "audio"))
         for channel in ("FL", "FR"):

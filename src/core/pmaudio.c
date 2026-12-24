@@ -339,8 +339,9 @@ levels_take (gpointer state, GstClockTime now)
   return t;
 }
 
-static const gchar *
-channel_label (GstAudioChannelPosition position, guint index, gchar * buf)
+const gchar *
+pm_audio_channel_label (GstAudioChannelPosition position, guint index,
+    gchar * buf)
 {
   static const struct
   {
@@ -382,6 +383,52 @@ channel_label (GstAudioChannelPosition position, guint index, gchar * buf)
   return buf;
 }
 
+/* Left and right of a pair, as positions; without positions channels
+ * pair up in order (1-2, 3-4...). */
+gint
+pm_audio_channel_partner (const GstAudioInfo * info, guint c)
+{
+  static const GstAudioChannelPosition pairs[][2] = {
+    {GST_AUDIO_CHANNEL_POSITION_FRONT_LEFT,
+        GST_AUDIO_CHANNEL_POSITION_FRONT_RIGHT},
+    {GST_AUDIO_CHANNEL_POSITION_REAR_LEFT,
+        GST_AUDIO_CHANNEL_POSITION_REAR_RIGHT},
+    {GST_AUDIO_CHANNEL_POSITION_SIDE_LEFT,
+        GST_AUDIO_CHANNEL_POSITION_SIDE_RIGHT},
+    {GST_AUDIO_CHANNEL_POSITION_FRONT_LEFT_OF_CENTER,
+        GST_AUDIO_CHANNEL_POSITION_FRONT_RIGHT_OF_CENTER},
+    {GST_AUDIO_CHANNEL_POSITION_TOP_FRONT_LEFT,
+        GST_AUDIO_CHANNEL_POSITION_TOP_FRONT_RIGHT},
+    {GST_AUDIO_CHANNEL_POSITION_TOP_REAR_LEFT,
+        GST_AUDIO_CHANNEL_POSITION_TOP_REAR_RIGHT},
+    {GST_AUDIO_CHANNEL_POSITION_TOP_SIDE_LEFT,
+        GST_AUDIO_CHANNEL_POSITION_TOP_SIDE_RIGHT},
+    {GST_AUDIO_CHANNEL_POSITION_WIDE_LEFT,
+        GST_AUDIO_CHANNEL_POSITION_WIDE_RIGHT},
+    {GST_AUDIO_CHANNEL_POSITION_SURROUND_LEFT,
+        GST_AUDIO_CHANNEL_POSITION_SURROUND_RIGHT},
+  };
+  guint channels = GST_AUDIO_INFO_CHANNELS (info), k, j;
+
+  if (c >= channels || channels < 2)
+    return -1;
+  if (GST_AUDIO_INFO_IS_UNPOSITIONED (info)) {
+    guint other = c ^ 1;
+
+    return other < channels ? (gint) other : -1;
+  }
+  for (k = 0; k < G_N_ELEMENTS (pairs); k++)
+    for (j = 0; j < 2; j++)
+      if (info->position[c] == pairs[k][j]) {
+        guint o;
+
+        for (o = 0; o < channels; o++)
+          if (info->position[o] == pairs[k][1 - j])
+            return (gint) o;
+      }
+  return -1;
+}
+
 static gpointer
 levels_describe (gpointer state)
 {
@@ -401,7 +448,7 @@ levels_describe (gpointer state)
   for (c = 0; c < f->channels; c++)
     f->positions[c] = g_strdup (GST_AUDIO_INFO_IS_UNPOSITIONED (info) ?
         (g_snprintf (buf, sizeof (buf), "%u", c + 1), buf) :
-        channel_label (info->position[c], c, buf));
+        pm_audio_channel_label (info->position[c], c, buf));
   f->shown = meter->shown;
   return f;
 }

@@ -33,7 +33,6 @@
 #define MOVED_AREA 0.25
 /* Sound: RMS above -60 dBFS (as the meters). */
 #define SOUND_RMS 0.001
-#define MAX_CHANNELS 8
 /* A dropout: samples missing (or doubled) between buffers, more than
  * 2 ms; or exact zeros inside sound, 2 to 60 ms. */
 #define GAP_US 2000
@@ -58,8 +57,10 @@ typedef struct
    * whether the channel had sound before them. */
   guint64 zero_run;
   gboolean sound_before;
-  /* Samples at full scale in a row so far. */
+  /* Samples at full scale in a row so far; flat tops per second of
+   * arrival (as the pad's clipped[]). */
   guint full_run;
+  guint clipped[4];
 } Channel;
 
 struct _PmSinkCheck
@@ -93,7 +94,7 @@ struct _PmSinkCheck
   /* Audio. */
   GstAudioInfo ainfo;
   guint shown;
-  Channel channels[MAX_CHANNELS];
+  Channel channels[PM_SINK_CHECK_CHANNELS];
   gboolean had_sound;
   gint64 silent_since;
   gboolean silent_zero;
@@ -191,7 +192,7 @@ pm_sink_check_caps (PmSinkCheck * check, GstCaps * caps)
       GST_AUDIO_INFO_CHANNELS (&check->ainfo) > 0) {
     kind = PM_SINK_CHECK_AUDIO;
     check->shown = MIN (GST_AUDIO_INFO_CHANNELS (&check->ainfo),
-        MAX_CHANNELS);
+        PM_SINK_CHECK_CHANNELS);
   }
   /* Another stream: what came before says nothing about it. */
   if (kind != check->kind) {
@@ -417,7 +418,7 @@ zero_runs (PmSinkCheck * check, const GstAudioBuffer * ab,
   if ((format != GST_AUDIO_FORMAT_S16 && format != GST_AUDIO_FORMAT_F32) ||
       GST_AUDIO_INFO_LAYOUT (&check->ainfo) != GST_AUDIO_LAYOUT_INTERLEAVED)
     return 0;
-  for (c = 0; c < MIN (check->shown, PM_SINK_CHECK_CHANNELS); c++) {
+  for (c = 0; c < check->shown; c++) {
     Channel *ch = &check->channels[c];
 
     for (i = 0; i < ab->n_samples; i++) {
@@ -436,8 +437,10 @@ zero_runs (PmSinkCheck * check, const GstAudioBuffer * ab,
       }
       if (!full)
         ch->full_run = 0;
-      else if (++ch->full_run == FLAT_TOP)
+      else if (++ch->full_run == FLAT_TOP) {
         check->clipped[check->clip_second % 4]++;
+        ch->clipped[check->clip_second % 4]++;
+      }
       if (zero) {
         ch->zero_run++;
         continue;
@@ -456,8 +459,8 @@ zero_runs (PmSinkCheck * check, const GstAudioBuffer * ab,
 static void
 audio_buffer (PmSinkCheck * check, GstBuffer * buffer, gint64 now)
 {
-  PmAudioSum sums[MAX_CHANNELS];
-  gboolean sound[MAX_CHANNELS];
+  PmAudioSum *sums = g_newa (PmAudioSum, MAX (check->shown, 1));
+  gboolean *sound = g_newa (gboolean, MAX (check->shown, 1));
   gboolean any = FALSE, zero = TRUE;
   GstClockTime pts = GST_BUFFER_PTS (buffer), duration;
   gboolean gap;
@@ -501,8 +504,13 @@ audio_buffer (PmSinkCheck * check, GstBuffer * buffer, gint64 now)
     gint64 second = now / G_USEC_PER_SEC, s;
 
     for (s = check->clip_second + 1; s <= second &&
-        s <= check->clip_second + 4; s++)
+        s <= check->clip_second + 4; s++) {
+      guint c2;
+
       check->clipped[s % 4] = 0;
+      for (c2 = 0; c2 < check->shown; c2++)
+        check->channels[c2].clipped[s % 4] = 0;
+    }
     check->clip_second = second;
   }
 
@@ -595,18 +603,33 @@ pm_sink_check_state (PmSinkCheck * check, gint64 now_us,
   state->had_sound = check->had_sound;
   state->silent_since = check->had_sound ? check->silent_since : 0;
   state->silent_zero = check->silent_zero;
-  state->channels = MIN (check->shown, PM_SINK_CHECK_CHANNELS);
+  state->channels = check->kind == PM_SINK_CHECK_AUDIO ? check->shown : 0;
   for (c = 0; c < state->channels; c++) {
+    gchar buf[16];
+
     state->channel_silent_since[c] = check->channels[c].quiet_since;
     state->channel_zero[c] = check->channels[c].quiet_zero;
+    state->channel_partner[c] = pm_audio_channel_partner (&check->ainfo, c);
+    g_strlcpy (state->channel_label[c], GST_AUDIO_INFO_IS_UNPOSITIONED
+        (&check->ainfo) ? (g_snprintf (buf, sizeof (buf), "%u", c + 1),
+            buf) : pm_audio_channel_label (check->ainfo.position[c], c, buf),
+        sizeof (state->channel_label[c]));
   }
   if (check->kind == PM_SINK_CHECK_AUDIO) {
     gint64 second = now_us / G_USEC_PER_SEC, s;
 
-    for (s = second - 3; s < second; s++)
-      if (s > check->clip_second - 4 && s <= check->clip_second &&
-          check->clipped[s % 4] >= FLAT_TOPS_PER_SECOND)
+    for (s = second - 3; s < second; s++) {
+      if (s <= check->clip_second - 4 || s > check->clip_second)
+        continue;
+      if (check->clipped[s % 4] >= FLAT_TOPS_PER_SECOND)
         state->clipping_seconds++;
+      for (c = 0; c < state->channels; c++)
+        if (check->channels[c].clipped[s % 4] >= FLAT_TOPS_PER_SECOND)
+          state->channel_clipping[c]++;
+    }
+    /* Clipping: in 2 of the last 3 s, as the pad's. */
+    for (c = 0; c < state->channels; c++)
+      state->channel_clipping[c] = state->channel_clipping[c] >= 2;
   }
   for (i = 0; i < DROPOUT_SLOTS; i++)
     if (check->dropout_at[i] != 0 &&

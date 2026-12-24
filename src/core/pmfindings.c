@@ -38,6 +38,9 @@ typedef struct
   /* For format problems: what each side can handle. */
   gchar *upstream, *downstream;
   gboolean common;
+  /* Audio: the channels it is about (numbers from 0), a JSON list, or
+   * NULL. */
+  gchar *channels;
 } PmFinding;
 
 static void
@@ -50,6 +53,7 @@ finding_free (PmFinding * f)
   g_free (f->hint);
   g_free (f->upstream);
   g_free (f->downstream);
+  g_free (f->channels);
   g_free (f);
 }
 
@@ -1097,29 +1101,91 @@ add_sink_checks (PmFindings * self, GPtrArray * findings)
               "source, a mixer input switched off, nothing connected." :
               "Something is there but far too quiet: a muted or "
               "disconnected input, a very low gain, the wrong input."));
-    for (c = 0; self->silence_ms > 0 && s.channels == 2 && c < 2; c++) {
-      gint64 since = s.channel_silent_since[c];
+    /* A silent channel: one side of a pair quiet that long while the
+     * other has sound (C, LFE and other single channels are often quiet
+     * on purpose). Stereo says left or right, as before. */
+    if (self->silence_ms > 0 && s.silent_since == 0) {
+      GString *names = g_string_new (NULL), *list = g_string_new ("[");
+      gint64 longest = 0;
+      gboolean zero = TRUE;
+      guint silent = 0, last = 0;
 
-      if (since == 0 || s.channel_silent_since[1 - c] != 0 ||
-          now - since < self->silence_ms * (gint64) 1000)
-        continue;
-      g_ptr_array_add (findings, sink_finding ("channel-silent", ref,
+      for (c = 0; c < s.channels; c++) {
+        gint p = s.channel_partner[c];
+        gint64 since = s.channel_silent_since[c];
+
+        if (p < 0 || since == 0 || s.channel_silent_since[p] != 0 ||
+            now - since < self->silence_ms * (gint64) 1000)
+          continue;
+        g_string_append_printf (names, "%s%s", silent ? ", " : "",
+            s.channel_label[c]);
+        g_string_append_printf (list, "%s%u", silent ? "," : "", c);
+        longest = MAX (longest, now - since);
+        zero &= s.channel_zero[c];
+        last = c;
+        silent++;
+      }
+      g_string_append_c (list, ']');
+      if (silent > 0) {
+        PmFinding *f;
+
+        if (s.channels == 2)
+          f = sink_finding ("channel-silent", ref,
               g_strdup_printf ("The %s channel is silent at %s for %d s "
-                  "while the %s has sound%s", c ? "right" : "left",
-                  ref->path, (gint) ((now - since) / G_USEC_PER_SEC),
-                  c ? "left" : "right",
-                  s.channel_zero[c] ? " (every sample is 0)" : ""),
+                  "while the %s has sound%s", last ? "right" : "left",
+                  ref->path, (gint) (longest / G_USEC_PER_SEC),
+                  last ? "left" : "right",
+                  zero ? " (every sample is 0)" : ""),
               "One side of a stereo pair has no sound: a cable or input "
               "not connected, a mono source on one channel only, a "
-              "channel mix that drops it."));
+              "channel mix that drops it.");
+        else
+          f = sink_finding ("channel-silent", ref,
+              g_strdup_printf ("%s %s %s silent at %s for %d s while %s "
+                  "pair%s %s sound%s", silent > 1 ? "Channels" : "Channel",
+                  names->str, silent > 1 ? "are" : "is", ref->path,
+                  (gint) (longest / G_USEC_PER_SEC),
+                  silent > 1 ? "their" : "its", silent > 1 ? "s" : "",
+                  silent > 1 ? "have" : "has",
+                  zero ? " (every sample is 0)" : ""),
+              "One side of a channel pair has no sound: an input not "
+              "connected, a channel map that drops or moves it, a source "
+              "with fewer channels than the stream.");
+        f->channels = g_strdup (list->str);
+        g_ptr_array_add (findings, f);
+      }
+      g_string_free (names, TRUE);
+      g_string_free (list, TRUE);
     }
-    if (s.clipping_seconds >= 2)
-      g_ptr_array_add (findings, sink_finding ("clipping", ref,
-              g_strdup_printf ("Clipping at %s: the sound is cut off at full "
-                  "scale in %u of the last 3 s", ref->path,
-                  s.clipping_seconds),
-              "The level is too high before it: you hear distortion. "
-              "Lower a gain or volume earlier in the pipeline."));
+    if (s.clipping_seconds >= 2) {
+      GString *names = g_string_new (NULL), *list = g_string_new ("[");
+      guint n = 0;
+      PmFinding *f;
+
+      for (c = 0; c < s.channels; c++)
+        if (s.channel_clipping[c]) {
+          g_string_append_printf (names, "%s%s", n ? ", " : "",
+              s.channel_label[c]);
+          g_string_append_printf (list, "%s%u", n ? "," : "", c);
+          n++;
+        }
+      g_string_append_c (list, ']');
+      /* More than two channels: which ones. */
+      f = sink_finding ("clipping", ref, s.channels > 2 && n > 0 ?
+          g_strdup_printf ("Clipping at %s on %s: the sound is cut off at "
+              "full scale in %u of the last 3 s", ref->path, names->str,
+              s.clipping_seconds) :
+          g_strdup_printf ("Clipping at %s: the sound is cut off at full "
+              "scale in %u of the last 3 s", ref->path,
+              s.clipping_seconds),
+          "The level is too high before it: you hear distortion. "
+          "Lower a gain or volume earlier in the pipeline.");
+      if (n > 0)
+        f->channels = g_strdup (list->str);
+      g_ptr_array_add (findings, f);
+      g_string_free (names, TRUE);
+      g_string_free (list, TRUE);
+    }
     if (fabs (s.drift) >= DRIFT_SHARE)
       g_ptr_array_add (findings, sink_finding ("drift", ref,
               g_strdup_printf ("Audio timestamps at %s run %.1f %% %s than "
@@ -1896,6 +1962,8 @@ pm_findings_tick (PmFindings * self, gint64 stuck_after_us)
         G_GUINT64_FORMAT, severity_names[f->severity], f->element);
     g_string_append (json, ",\"path\":");
     pm_json_append_string (json, f->path);
+    if (f->channels != NULL)
+      g_string_append_printf (json, ",\"channels\":%s", f->channels);
     if (f->pad != 0) {
       g_string_append_printf (json, ",\"pad\":%" G_GUINT64_FORMAT, f->pad);
       g_string_append (json, ",\"pad_path\":");
