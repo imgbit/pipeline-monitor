@@ -57,9 +57,10 @@ typedef struct
    * whether the channel had sound before them. */
   guint64 zero_run;
   gboolean sound_before;
-  /* Samples at full scale in a row so far; flat tops per second of
-   * arrival (as the pad's clipped[]). */
+  /* Samples at full scale in a row so far, and on which side (1, -1); flat
+   * tops per second of arrival (as the pad's clipped[]). */
   guint full_run;
+  gint full_side;
   guint clipped[4];
 } Channel;
 
@@ -423,21 +424,27 @@ zero_runs (PmSinkCheck * check, const GstAudioBuffer * ab,
 
     for (i = 0; i < ab->n_samples; i++) {
       gboolean zero, full;
+      gint side;
 
       if (format == GST_AUDIO_FORMAT_S16) {
         gint16 v = ((const gint16 *) ab->planes[0])[i * channels + c];
 
         zero = v == 0;
         full = v == G_MAXINT16 || v == G_MININT16;
+        side = v > 0 ? 1 : -1;
       } else {
         gfloat v = ((const gfloat *) ab->planes[0])[i * channels + c];
 
         zero = v == 0.0f;
         full = fabsf (v) >= 1.0f;
+        side = v > 0 ? 1 : -1;
       }
-      if (!full)
+      /* A top on the other side (a square at full scale goes from one to
+       * the other at once) is another flat top. */
+      if (!full || side != ch->full_side)
         ch->full_run = 0;
-      else if (++ch->full_run == FLAT_TOP) {
+      ch->full_side = full ? side : 0;
+      if (full && ++ch->full_run == FLAT_TOP) {
         check->clipped[check->clip_second % 4]++;
         ch->clipped[check->clip_second % 4]++;
       }

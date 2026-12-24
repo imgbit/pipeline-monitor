@@ -129,6 +129,11 @@ export class AudioMeter {
     after.after(this.mini);
   }
 
+  setFolded(folded) {
+    if (this.mini)
+      this.mini.hidden = !folded || !this.info;
+  }
+
   showReason(text) {
     this.box.hidden = false;
     this.note.hidden = false;
@@ -198,6 +203,8 @@ export class AudioMeter {
         this.minis[i] = add(mini, "span", "meter-off");
       }
     this.handlers.layout?.(this.mode !== "h");
+    // Problems known before these rows: marked on them too.
+    this.setProblems(this.problems);
     return true;
   }
 

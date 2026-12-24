@@ -497,6 +497,9 @@ export class Pins {
 
     fold.addEventListener("click", () => {
       pin.folded = !pin.folded;
+      // The small bars at once, also when no levels come (a paused
+      // recording).
+      pin.audio?.setFolded(pin.folded);
       this.save();
       this.fill(pin);
       this.place();
