@@ -7359,6 +7359,40 @@ test_check_sound (void)
   g_free (desc);
 }
 
+/* 5.1 with LFE and RR empty: RR is reported (its pair RL has sound), the
+ * LFE is not (a single channel, often quiet on purpose); the problem names
+ * the channel and lists it in "channels". */
+static void
+test_check_surround (void)
+{
+  GstElement *pipeline;
+  JsonNode *node;
+  JsonObject *f;
+  JsonArray *channels;
+  gchar *id;
+
+  if (!has_elements ("audiomixmatrix", NULL)) {
+    g_test_skip ("no audiomixmatrix");
+    return;
+  }
+  pipeline = run_pipeline ("audiotestsrc is-live=true volume=0.3 ! "
+      "audio/x-raw,format=S16LE,rate=48000,channels=2 ! audiomixmatrix "
+      "in-channels=2 out-channels=6 channel-mask=0x3f matrix=\"<<(double)1,"
+      "(double)0>,<(double)0,(double)1>,<(double)0.5,(double)0.5>,"
+      "<(double)0,(double)0>,<(double)1,(double)0>,<(double)0,(double)0>>"
+      "\" ! fakesink name=snd-surround sync=true");
+  id = element_finding ("channel-silent", "snd-surround");
+  f = expect_finding (id, 25, &node);
+  g_assert_nonnull (strstr (json_object_get_string_member (f, "text"),
+          "Channel RR is silent at "));
+  channels = json_object_get_array_member (f, "channels");
+  g_assert_cmpuint (json_array_get_length (channels), ==, 1);
+  g_assert_cmpint (json_array_get_int_element (channels, 0), ==, 5);
+  json_node_unref (node);
+  g_free (id);
+  stop_pipeline (pipeline);
+}
+
 /* A sink a few ms late is not behind; 35 ms late it is, and after
  * GStreamer's "no room for the processing deadline" warning the hint says
  * to add a queue. Buffers made late by a negative ts-offset past the
@@ -7560,6 +7594,7 @@ main (int argc, char **argv)
   g_test_add_func ("/server/check-d3d11-frames", test_check_d3d11_frames);
   g_test_add_func ("/server/check-d3d12-frames", test_check_d3d12_frames);
   g_test_add_func ("/server/check-sound", test_check_sound);
+  g_test_add_func ("/server/check-surround", test_check_surround);
   g_test_add_func ("/server/check-behind-threshold",
       test_check_behind_threshold);
   g_test_add_func ("/server/sources-not-silent", test_sources_not_silent);

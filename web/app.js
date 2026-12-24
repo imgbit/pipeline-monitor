@@ -436,6 +436,7 @@ function showProblems() {
   const sev = (map) => new Map([...map].map(([id, list]) => [id,
     worst(list)]).filter(([, s]) => s !== "info"));
   view.setProblems(sev(pads), sev(elements));
+  pins.setChannelProblems(findings.list);
 }
 
 // Current error and warning counters of every element, by id.

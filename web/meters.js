@@ -20,10 +20,14 @@ const BAR_FALL_DB_PER_S = 20 / 1.7;
 const ROWS_MS = 250;
 // No new levels for this long: the bars go empty.
 const STALE_MS = 400;
+// Up to this many channels: horizontal bars with a row each (as stereo
+// always was); up to VERTICAL vertical bars; more: one dot each.
+const HORIZONTAL = 2;
+const VERTICAL = 16;
+const DOTS_PER_ROW = 30;
 
 const TIPS = {
-  audio: "The format of the pad's caps: sample format, rate, channels, and " +
-    "how many of them are measured here.",
+  audio: "The format of the pad's caps: sample format, rate and channels.",
   channel: "Peak / RMS, in dBFS. " +
     "Peak: the highest sample over the last quarter second, in dBFS " +
     "(0 = full scale); the real peak between samples can be a little " +
@@ -65,8 +69,19 @@ function seconds(ns) {
     : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+// The pairs a meter groups: "FL" with "FR", "SuL" with "SuR"; without
+// positions, 1-2, 3-4...
+function pairs(a, b) {
+  if (/^\d+$/.test(a) && /^\d+$/.test(b))
+    return Number(a) % 2 === 1 && Number(b) === Number(a) + 1;
+  return a.endsWith("L") && b === a.slice(0, -1) + "R";
+}
+
 export class AudioMeter {
-  constructor(card, after) {
+  // handlers.channel(i): a bar or dot clicked (its row in the channels
+  // tab).
+  constructor(card, after, handlers = {}) {
+    this.handlers = handlers;
     this.box = document.createElement("div");
     this.box.className = "pin-audio";
     after.after(this.box);
@@ -80,6 +95,18 @@ export class AudioMeter {
     this.rows = add(this.box, "dl", "pin-rows");
     tip(add(this.rows, "dt", undefined, "audio"), TIPS.audio);
     this.format = add(this.rows, "dd");
+    // The channels tab (3 channels or more): every channel's values.
+    this.tableView = add(card, "div", "pin-channels");
+    this.tableView.hidden = true;
+    const controls = add(this.tableView, "label", "pin-channels-only");
+    this.onlyProblems = add(controls, "input");
+    this.onlyProblems.type = "checkbox";
+    controls.append(" problems only");
+    this.onlyProblems.addEventListener("change", () => this.filterTable());
+    this.tableList = add(this.tableView, "div", "pin-list");
+    this.table = add(this.tableList, "table", "channel-table");
+    this.sort = { col: "ch", dir: 1 };
+    this.problems = { silent: new Set(), clip: new Set() };
     this.mini = null;
     this.channels = [];
     this.rowsAt = 0;
@@ -138,22 +165,44 @@ export class AudioMeter {
       entry.positions.join() && this.info.shown === entry.shown;
     this.info = entry;
     this.note.hidden = true;
-    this.bars.hidden = this.scale.hidden = this.rows.hidden = false;
-    const more = entry.channels > entry.shown ? `, ${entry.shown} shown` : "";
+    this.bars.hidden = this.rows.hidden = false;
     const layout = entry.interleaved || entry.channels === 1 ? ""
       : " · planar";
     this.format.textContent = `${entry.format} · ${entry.rate / 1000} kHz` +
-      ` · ${entry.channels} ch${more}${layout}`;
+      ` · ${entry.channels} ch${layout}`;
     if (same)
       return false;
+    this.mode = entry.shown <= HORIZONTAL ? "h"
+      : entry.shown <= VERTICAL ? "v" : "dots";
+    this.scale.hidden = this.mode !== "h";
+    this.bars.className = `meter-bars ${this.mode}`;
     this.bars.replaceChildren();
     for (const ch of this.channels) {
-      ch.dt.remove();
-      ch.dd.remove();
+      ch.dt?.remove();
+      ch.dd?.remove();
     }
     this.channels = [];
+    this.table.replaceChildren();
     if (this.mini)
       this.mini.replaceChildren();
+    this.minis = this.mini ? [] : null;
+    if (this.mode === "h")
+      this.buildRows(entry);
+    else
+      this.buildMany(entry);
+    // Small bars when folded: each channel, or with more the loudest and
+    // the quietest.
+    if (this.mini)
+      for (let i = 0; i < Math.min(entry.shown, 2); i++) {
+        const mini = add(this.mini, "span", "meter-bar");
+        this.minis[i] = add(mini, "span", "meter-off");
+      }
+    this.handlers.layout?.(this.mode !== "h");
+    return true;
+  }
+
+  // One or two channels: a horizontal bar and a row each.
+  buildRows(entry) {
     for (let i = 0; i < entry.shown; i++) {
       const row = add(this.bars, "div", "meter");
       add(row, "span", "meter-label", entry.positions[i]);
@@ -161,16 +210,74 @@ export class AudioMeter {
       const off = add(bar, "span", "meter-off");
       const peak = add(bar, "span", "meter-peak");
       const hold = add(bar, "span", "meter-hold");
-      const mini = this.mini ? add(this.mini, "span", "meter-bar") : null;
-      const miniOff = mini ? add(mini, "span", "meter-off") : null;
       const dt = tip(add(this.rows, "dt", undefined, entry.positions[i]),
         TIPS.channel);
       const dd = add(this.rows, "dd");
-      this.channels.push({ row, bar, off, peak, hold, miniOff, dt, dd,
-        label: entry.positions[i], held: null, heldAt: 0, clipAt: 0,
-        rowPeak: null, rowPower: 0, rowWindows: 0 });
+      this.channels.push(this.channel(entry, i, { bar, off, peak, hold, dt,
+        dd }));
     }
-    return true;
+  }
+
+  // Three or more: vertical bars in pairs (up to 16), or one dot each;
+  // the values in the channels tab, a row each.
+  buildMany(entry) {
+    let group = null;
+    let dots = null;
+    if (this.mode === "v") {
+      const scale = add(this.bars, "span", "meter-vscale");
+      for (const d of [0, -20, -40, -60])
+        add(scale, "span", undefined, String(d).replace("-", "−"))
+          .style.bottom = `${percent(d)}%`;
+    }
+    const head = add(this.table, "tr");
+    for (const [col, label] of [["ch", "ch"], ["peak", "peak"],
+      ["rms", "RMS"], ["state", "state"]]) {
+      const th = add(head, "th", undefined, label);
+      th.dataset.col = col;
+      th.addEventListener("click", () => this.sortBy(col));
+    }
+    for (let i = 0; i < entry.shown; i++) {
+      const label = entry.positions[i];
+      let bar, off, peak, hold, dot;
+      if (this.mode === "v") {
+        const pair = i > 0 && pairs(entry.positions[i - 1], label);
+        const starts = !group || (!pair && (i + 1 < entry.shown &&
+          pairs(label, entry.positions[i + 1]))) ||
+          (group.dataset.pair === "1" && !pair);
+        if (starts) {
+          group = add(this.bars, "span", "meter-group");
+          group.dataset.pair = i + 1 < entry.shown &&
+            pairs(label, entry.positions[i + 1]) ? "1" : "";
+        }
+        const cell = add(group, "span", "meter-vcell");
+        bar = add(cell, "span", "meter-bar vertical");
+        off = add(bar, "span", "meter-off");
+        peak = add(bar, "span", "meter-peak");
+        hold = add(bar, "span", "meter-hold");
+        add(cell, "span", "meter-label", label);
+      } else {
+        if (i % DOTS_PER_ROW === 0) {
+          add(this.bars, "span", "meter-dots-label", String(i + 1));
+          dots = add(this.bars, "span", "meter-dots");
+        }
+        dot = add(dots, "span", "meter-dot");
+      }
+      const target = bar ?? dot;
+      target.addEventListener("click", () => this.handlers.channel?.(i));
+      const tr = add(this.table, "tr");
+      const cells = {};
+      for (const col of ["ch", "peak", "rms", "state"])
+        cells[col] = add(tr, "td", `col-${col}`);
+      cells.ch.textContent = /^\d+$/.test(label) ? label : `${i + 1} ${label}`;
+      tip(tr, TIPS.channel);
+      this.channels.push(this.channel(entry, i, { bar, off, peak, hold, dot,
+        target, tr, cells, dd: tr }));
+    }
+  }
+
+  channel(entry, i, nodes) {
+    return { ...nodes, label: entry.positions[i], held: null, heldAt: 0,
+      clipAt: 0, rowPeak: null, rowPower: 0, rowWindows: 0 };
   }
 
   showLevels(levels) {
@@ -206,15 +313,7 @@ export class AudioMeter {
       ch.barPeak = barPeak;
       ch.barRms = barRms;
       ch.shownAt = now;
-      // Solid to the RMS, paler from there to the peak.
-      ch.off.style.left = `${percent(barPeak)}%`;
-      ch.peak.style.left = `${percent(barRms)}%`;
-      ch.peak.style.width = `${percent(barPeak) - percent(barRms)}%`;
-      ch.hold.hidden = ch.held === null;
-      ch.hold.style.left = `calc(${percent(ch.held)}% - 1px)`;
-      ch.bar.classList.toggle("clipping", now - ch.clipAt < 1000);
-      if (ch.miniOff)
-        ch.miniOff.style.left = `${percent(barPeak)}%`;
+      this.draw(ch, barPeak, barRms, now);
       ch.level = l;
       // For the rows: the highest peak and the mean power since they were
       // last filled.
@@ -228,6 +327,17 @@ export class AudioMeter {
         }
       }
     });
+    // Folded: the loudest and the quietest (with one or two: each).
+    if (this.minis) {
+      const peaks = this.channels.map((ch) => ch.barPeak ?? null);
+      const shown = peaks.length <= 2 ? peaks
+        : [Math.max(...peaks.map((p) => p ?? FLOOR)),
+          Math.min(...peaks.map((p) => p ?? FLOOR))];
+      shown.forEach((p, i) => {
+        if (this.minis[i])
+          this.minis[i].style.left = `${percent(p)}%`;
+      });
+    }
     if (now - this.rowsAt >= ROWS_MS || !levels) {
       this.rowsAt = now;
       this.fillRows(levels);
@@ -237,6 +347,86 @@ export class AudioMeter {
         ch.rowWindows = 0;
       }
     }
+  }
+
+  // A channel's bar (solid to the RMS, paler to the peak, a line at the
+  // held peak) or dot (its level band; pale while quiet).
+  draw(ch, barPeak, barRms, now) {
+    const clipping = now - ch.clipAt < 1000;
+    if (ch.dot) {
+      const quiet = barPeak === null || barPeak <= FLOOR;
+      ch.dot.className = "meter-dot" + (quiet ? " quiet"
+        : barPeak >= YELLOW ? " high" : "") + this.problemClass(ch);
+      return;
+    }
+    if (ch.bar.classList.contains("vertical")) {
+      ch.off.style.height = `${100 - percent(barPeak)}%`;
+      ch.peak.style.bottom = `${percent(barRms)}%`;
+      ch.peak.style.height = `${percent(barPeak) - percent(barRms)}%`;
+      ch.hold.hidden = ch.held === null;
+      ch.hold.style.bottom = `calc(${percent(ch.held)}% - 1px)`;
+      ch.bar.className = "meter-bar vertical" + (clipping ? " clipping" : "") +
+        this.problemClass(ch);
+      return;
+    }
+    ch.off.style.left = `${percent(barPeak)}%`;
+    ch.peak.style.left = `${percent(barRms)}%`;
+    ch.peak.style.width = `${percent(barPeak) - percent(barRms)}%`;
+    ch.hold.hidden = ch.held === null;
+    ch.hold.style.left = `calc(${percent(ch.held)}% - 1px)`;
+    ch.bar.classList.toggle("clipping", clipping);
+  }
+
+  problemClass(ch) {
+    const i = this.channels.indexOf(ch);
+    return (this.problems.clip.has(i) ? " problem-clip" : "") +
+      (this.problems.silent.has(i) ? " problem-silent" : "");
+  }
+
+  // The problems about this pad's channels: {silent, clip}, Sets of
+  // channel numbers (from 0).
+  setProblems(problems) {
+    this.problems = problems;
+    this.channels.forEach((ch) => {
+      ch.tr?.classList.toggle("bad", this.problemClass(ch) !== "");
+    });
+    this.filterTable();
+  }
+
+  // The channels tab: rows in the order chosen (sorted when a column is
+  // clicked, then kept while the values change).
+  sortBy(col) {
+    this.sort = { col, dir: this.sort.col === col ? -this.sort.dir : 1 };
+    const value = (ch) => col === "ch" ? this.channels.indexOf(ch)
+      : col === "state" ? (ch.tr.classList.contains("bad") ? 0 : 1)
+      : (col === "peak" ? ch.shownPeak : ch.shownRms) ?? -Infinity;
+    const sorted = [...this.channels].sort((a, b) =>
+      (value(a) - value(b)) * this.sort.dir);
+    for (const ch of sorted)
+      this.table.append(ch.tr);
+    for (const th of this.table.querySelectorAll("th"))
+      th.classList.toggle("sorted", th.dataset.col === col);
+  }
+
+  filterTable() {
+    const only = this.onlyProblems.checked;
+    for (const ch of this.channels)
+      if (ch.tr)
+        ch.tr.hidden = only && !ch.tr.classList.contains("bad");
+  }
+
+  // Its row in the channels tab, scrolled to and marked.
+  showChannel(i) {
+    const ch = this.channels[i];
+    if (!ch?.tr)
+      return;
+    if (ch.tr.hidden) {
+      this.onlyProblems.checked = false;
+      this.filterTable();
+    }
+    for (const c of this.channels)
+      c.tr?.classList.toggle("picked", c === ch);
+    ch.tr.scrollIntoView({ block: "center" });
   }
 
   // One row per channel: its level, or how long it has been silent, and
@@ -256,6 +446,21 @@ export class AudioMeter {
         text = `${db(ch.rowPeak)} / ${db(ch.rowWindows && ch.rowPower > 0
           ? 10 * Math.log10(ch.rowPower / ch.rowWindows) : null)} dBFS`;
       const clipped = l ? l.clipped_total : 0;
+      if (ch.cells) {
+        const rms = ch.rowWindows && ch.rowPower > 0
+          ? 10 * Math.log10(ch.rowPower / ch.rowWindows) : null;
+        ch.shownPeak = l ? ch.rowPeak : null;
+        ch.shownRms = l ? rms : null;
+        ch.cells.peak.textContent = l ? db(ch.rowPeak) : "";
+        ch.cells.rms.textContent = l ? db(rms) : "";
+        ch.cells.state.textContent = !l ? "no samples"
+          : l.silent_for !== null ? `silent ${seconds(l.silent_for)}` +
+            (l.digital_silence ? ", all 0" : "")
+          : clipped > 0 ? `${clipped} clipped` : "";
+        tip(ch.target, `${ch.label}: ${text}` +
+          (clipped > 0 ? ` · ${clipped} clipped` : ""));
+        return;
+      }
       ch.dd.textContent = text;
       if (clipped > 0)
         add(ch.dd, "span", "bad", ` · ${clipped} clipped`);

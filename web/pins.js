@@ -246,7 +246,15 @@ export class Pins {
   }
 
   buildMedia(pin, head) {
-    pin.audio = new AudioMeter(pin.card, head);
+    pin.audio = new AudioMeter(pin.card, head, {
+      // A bar or dot clicked: its row in the channels tab.
+      channel: (i) => {
+        pin.events.show("channels");
+        pin.audio.showChannel(i);
+      },
+      // Three channels or more: the channels tab.
+      layout: (many) => pin.events?.setAvailable("channels", many),
+    });
     pin.audio.attachMini(pin.summary);
     pin.picture = new PictureView(pin.card, head);
     pin.events = new PadEvents(pin, head, () => {
@@ -254,7 +262,31 @@ export class Pins {
       this.fill(pin);
       this.place();
     });
+    pin.events.addTab("channels", pin.audio.tableView,
+      () => pin.events.size(pin.audio.tableList));
+    // Right after "live".
+    pin.events.bar.insertBefore(pin.events.tabs.channels,
+      pin.events.tabs.events);
     pin.meta = new PadMeta(pin, pin.events);
+  }
+
+  // The problems (unmuted findings) about channels of pinned audio pads:
+  // their bars, dots and rows get a border.
+  setChannelProblems(list) {
+    for (const pin of this.pins.values()) {
+      if (!pin.audio)
+        continue;
+      const element = pin.path.split(":")[0];
+      const silent = new Set();
+      const clip = new Set();
+      for (const f of list)
+        if (f.path === element && Array.isArray(f.channels)) {
+          const kind = f.id.split(":")[0];
+          for (const c of f.channels)
+            (kind === "clipping" ? clip : silent).add(c);
+        }
+      pin.audio.setProblems({ silent, clip });
+    }
   }
 
   // A "metadata" message.

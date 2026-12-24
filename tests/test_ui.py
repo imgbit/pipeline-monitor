@@ -1732,6 +1732,9 @@ AUDIO_PIPELINE = (
     "channels=6,channel-mask=(bitmask)0x3f ! identity name=au-surround ! "
     "fakesink sync=true "
     "audiotestsrc is-live=true ! opusenc ! identity name=au-opus ! "
+    "fakesink sync=true "
+    "audiotestsrc is-live=true volume=0.2 ! audio/x-raw,format=S16LE,"
+    "channels=32,channel-mask=(bitmask)0x0 ! identity name=au-many ! "
     "fakesink sync=true")
 
 
@@ -1787,10 +1790,36 @@ def check_audio_meters(browser, serve):
         assert browser.wait(f"{json.dumps('F32LE · 44.1 kHz · 6 ch')}"
                             f" === {audio_row('au-surround:src', 'audio')}"), \
             browser.eval(audio_row("au-surround:src", "audio"))
-        for channel in ("FL", "FR"):
-            row = audio_row("au-surround:src", channel)
-            assert browser.wait(f"/^silent [2-9] s, all 0$/.test({row})",
-                                timeout=6), browser.eval(row)
+        # 3-16 channels: vertical bars; the values in the channels tab.
+        surround = card("au-surround:src")
+        assert browser.wait(f"{surround}.querySelectorAll("
+                            "'.meter-bar.vertical').length === 6"), \
+            browser.eval(f"{surround}.querySelector('.meter-bars').className")
+        assert browser.eval(f"![...{surround}.querySelectorAll('.pin-tabs "
+                            "button')].find(b => b.textContent === "
+                            "'channels').hidden"), "no channels tab"
+        # A bar clicked: its row in the channels tab.
+        browser.eval(f"{surround}.querySelectorAll('.meter-bar.vertical')[1]"
+                     ".click()")
+        picked = f"{surround}.querySelector('.channel-table tr.picked')"
+        assert browser.wait(f"{picked}?.querySelector('.col-ch')"
+                            ".textContent === '2 FR' && "
+                            f"!{surround}.querySelector('.pin-channels')"
+                            ".hidden"), browser.eval(f"{picked}?.textContent")
+        assert browser.wait(f"/^silent [2-9] s, all 0$/.test({picked}"
+                            ".querySelector('.col-state').textContent)",
+                            timeout=6), browser.eval(f"{picked}.textContent")
+        browser.eval(f"[...{surround}.querySelectorAll('.pin-tabs button')]"
+                     ".find(b => b.textContent === 'live').click()")
+
+        # More than 16: one dot each, 30 to a row.
+        pin("au-many")
+        many = card("au-many:src")
+        assert browser.wait(f"{many}.querySelectorAll('.meter-dot').length "
+                            "=== 32"), "no dots for 32 channels"
+        assert browser.eval(f"[...{many}.querySelectorAll("
+                            "'.meter-dots-label')].map(l => l.textContent)"
+                            ".join()") == "1,31"
 
         pin("au-opus")
         opus = card("au-opus:src")

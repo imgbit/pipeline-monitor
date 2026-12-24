@@ -602,7 +602,7 @@ main {
 }
 .pin-tabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .pin-card.folded .pin-tabs, .pin-card.folded .pin-events, .pin-card.folded .pin-meta { display: none; }
-.pin-card.events-on > :not(.pin-head):not(.pin-tabs):not(.pin-events):not(.pin-meta) { display: none !important; }
+.pin-card.events-on > :not(.pin-head):not(.pin-tabs):not(.pin-events):not(.pin-meta):not(.pin-channels) { display: none !important; }
 .pin-meta-fields { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; margin: 1px 0 0; padding-left: 16px; user-select: text; }
 .pin-meta-fields dt { color: var(--muted); white-space: nowrap; }
 .pin-meta-fields dd { margin: 0; overflow-wrap: anywhere; min-width: 0; }
@@ -1146,6 +1146,41 @@ body.viewing-dot #process-perf { display: none; }
 .meter-peak { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--panel) 45%, transparent); }
 .meter-hold { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--fg); }
 .meter-bar.clipping { box-shadow: inset -4px 0 0 var(--error); }
+/* Three to 16 channels: vertical bars in pairs; more: one dot each. */
+.meter-bars.v { display: flex; align-items: flex-end; gap: 4px; padding: 4px 0 2px; }
+.meter-vscale { position: relative; width: 20px; height: 70px; margin-bottom: 14px; font-size: 9px; color: var(--muted); flex: none; }
+.meter-vscale span { position: absolute; right: 2px; transform: translateY(50%); font-variant-numeric: tabular-nums; }
+.meter-group { display: flex; gap: 2px; }
+.meter-group + .meter-group { border-left: 1px dashed var(--border); padding-left: 3px; }
+.meter-vcell { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 9px; }
+.meter-vcell .meter-label { font-size: 8px; white-space: nowrap; letter-spacing: -0.3px; }
+.meter-bar.vertical { width: 7px; height: 70px; cursor: pointer;
+  background: linear-gradient(0deg, var(--playing) 0 70%, var(--paused) 70% 90%, var(--error) 90% 100%); }
+.meter-bar.vertical .meter-off { top: 0; bottom: auto; left: 0; right: 0; }
+.meter-bar.vertical .meter-peak { top: auto; left: 0; right: 0; }
+.meter-bar.vertical .meter-hold { top: auto; left: 0; right: 0; width: auto; height: 2px; }
+.meter-bar.vertical.clipping { box-shadow: inset 0 4px 0 var(--error); }
+.meter-bars.dots { display: grid; grid-template-columns: 22px 1fr; gap: 3px 4px; align-items: center; padding: 4px 0 2px; }
+.meter-dots-label { font-size: 9px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.meter-dots { display: grid; grid-template-columns: repeat(30, 1fr); gap: 2px; }
+.meter-dot { aspect-ratio: 1; border-radius: 2px; background: var(--playing); cursor: pointer; }
+.meter-dot.high { background: var(--paused); }
+.meter-dot.quiet { background: color-mix(in srgb, var(--muted) 18%, var(--panel)); }
+/* Problems: red ring clipping; hatched with a grey ring a silent channel. */
+.problem-clip { outline: 2px solid var(--error); outline-offset: 1px; }
+.problem-silent { outline: 2px solid var(--muted); outline-offset: 1px;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--muted) 22%, var(--panel)) 0 3px, color-mix(in srgb, var(--muted) 42%, var(--panel)) 3px 5px) !important; }
+.problem-silent .meter-off, .problem-silent .meter-peak, .problem-silent .meter-hold { display: none; }
+/* The channels tab. */
+.pin-channels { padding: 2px 8px 6px; }
+.pin-channels-only { display: flex; justify-content: flex-end; align-items: center; gap: 4px; color: var(--muted); margin-bottom: 4px; }
+.channel-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; user-select: text; }
+.channel-table th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: normal; text-align: left; font-size: 11px; cursor: pointer; white-space: nowrap; }
+.channel-table th.sorted { color: var(--fg); font-weight: 600; }
+.channel-table td, .channel-table th { padding: 1px 4px; }
+.channel-table td.col-ch { white-space: nowrap; }
+.channel-table tr.bad td { color: var(--error); }
+.channel-table tr.picked td { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
 .meter-scale { display: grid; grid-template-columns: 30px 1fr; gap: 6px; font-size: 10px; color: var(--muted); }
 .meter-scale::before { content: ""; }
 .meter-ticks { position: relative; height: 12px; margin: 0 6px 0 4px; }
