@@ -269,8 +269,10 @@ the task has ended.
   changing as it did before, for `frozen-after`: 10 s), `black` (only with
   `black-after`), `silence` (it had sound, then nothing above -60 dBFS for
   `silence-after`: 30 s; the text says whether every sample is 0),
-  `channel-silent` (the left or right channel silent that long while the
-  other has sound), `clipping` (flat tops: 3 or more samples in a row at full
+  `channel-silent` (one side of a channel pair silent that long while the
+  other has sound: left or right in stereo; with more channels FL/FR,
+  RL/RR, SL/SR…, or 1-2, 3-4… without positions; single channels such as C
+  and LFE are not reported), `clipping` (flat tops: 3 or more samples in a row at full
   scale, 20 or more a second, in at least 2 of the last 3 s; S16 and F32), `dropouts` (3 or more in the last 10 s: samples missing or
   doubled between buffers, or 2 to 60 ms of exact zeros inside sound),
   `drift` (an audio sink's timestamps run 0.2 % or more faster or slower
@@ -458,7 +460,8 @@ clipped samples added up.
      "silent_for":null,"digital_silence":false}]}]}
 ```
 
-- `levels`: one entry for each of the first `shown` channels; `peak` and
+- `levels`: one entry for each of the first `shown` channels (since 0.22
+  every channel, up to 256: `shown` is `channels`; before, 2); `peak` and
   `rms` in dBFS (a full-scale sine: peak 0, RMS -3.01), `null` for no
   signal at all. They are lists, one value per 50 ms window: one in
   messages sent live.

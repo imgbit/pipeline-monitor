@@ -49,9 +49,13 @@
 - **Pictures and levels:** pin a pad of raw video for a small picture of
   it once a second, with its brightness, black frames, and how long the
   picture has stayed exactly the same (a frozen source or a stuck
-  decoder). Pin a pad of raw audio for a level meter of its first two
-  channels: peak and RMS in dBFS, clipped samples and silence. Both are
-  live only: recordings do not keep them.
+  decoder). Pin a pad of raw audio for its level meters: peak and RMS in
+  dBFS, clipped samples and silence, for every channel. Stereo shows a
+  bar and a row per channel; 3 to 16 channels vertical bars, in pairs; more
+  one dot per channel. With 3 or more, the **channels** tab lists every
+  channel's values (click a column to sort); a channel with a problem
+  (silent while its pair plays, clipping) has a border, and clicking its
+  bar or dot opens its row.
 - **Pinned properties:** in the details, pin a property: a card with its
   value, live; counters show their rate.
 - **Sinks:** a sink's details have **Timing**: how early or late its

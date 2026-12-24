@@ -20,7 +20,7 @@ GST_TRACERS="pipeline-monitor(port=9000,record=on)" ./my-program
 | `stalled-after=5s` | `5s` | a stream that was flowing and gets no data this long is a problem ("stalled"); `off` for none (`1s` to `10m`) |
 | `frozen-after=10s` | `10s` | frames keep coming but the picture stopped changing this long at a sink; `off` for none |
 | `black-after=5s` | off | a black picture this long at a sink is a problem (off by default: dark scenes and fades are black too); `black-after=0` for every black frame |
-| `silence-after=30s` | `30s` | sound gone this long at a sink, or one of two channels silent while the other plays; `off` for none |
+| `silence-after=30s` | `30s` | sound gone this long at a sink, or one side of a channel pair (left/right, the surround pair…) silent while the other plays; `off` for none |
 | `clipping=off`, `dropouts=off` | on | no clipping or audio dropout problems |
 | `ignore=frozen:display+clipping` | – | problems not to report: a kind everywhere (`clipping`), or at one element (`frozen:display`: its name, or its path such as `pipeline0/display`), joined by `+`. They are not shown, counted, or recorded; a kind it does not know (a typo) is reported when the program starts |
 | `frame-readers=system+gl` | all | where video frames are read for frozen and black pictures and the pictures of pinned pads: `system` (normal memory), `gl`, `d3d11`, `d3d12`, `dmabuf`, joined by `+` |
