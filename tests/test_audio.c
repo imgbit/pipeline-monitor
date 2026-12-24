@@ -212,7 +212,7 @@ feed (PmAudioMeter * meter, gdouble (*value) (guint, guint),
     GstBuffer *buffer = make_buffer (&info,
         GST_AUDIO_INFO_FORMAT (pm_audio_meter_info (meter)), channels, FALSE,
         value);
-    PmAudioSum sums[PM_AUDIO_SHOWN];
+    PmAudioSum *sums = g_newa (PmAudioSum, pm_audio_meter_shown (meter));
 
     g_assert_true (pm_audio_measure (pm_audio_meter_info (meter),
             pm_audio_meter_shown (meter), buffer, sums));
@@ -278,21 +278,31 @@ static void
 test_channels (void)
 {
   PmAudioMeter *meter = meter_for (GST_AUDIO_FORMAT_F32, 6);
-  PmAudioLevel levels[PM_AUDIO_SHOWN];
+  PmAudioLevel levels[6];
   GstClockTime now = 0;
   const GstAudioInfo *info = pm_audio_meter_info (meter);
 
-  g_assert_cmpuint (pm_audio_meter_shown (meter), ==, 2);
+  /* Every channel is measured (5.1: six). */
+  g_assert_cmpuint (pm_audio_meter_shown (meter), ==, 6);
   g_assert_cmpint (GST_AUDIO_INFO_CHANNELS (info), ==, 6);
   g_assert_cmpint (info->position[2], ==,
       GST_AUDIO_CHANNEL_POSITION_FRONT_CENTER);
   feed (meter, sines, &now, 100 * GST_MSECOND, levels);
   g_assert_cmpfloat_with_epsilon (levels[0].peak_db, -6.02, 0.02);
   g_assert_cmpfloat_with_epsilon (levels[1].peak_db, -12.04, 0.02);
+  g_assert_true (isinf (levels[5].peak_db) && levels[5].peak_db < 0);
   pm_audio_meter_free (meter);
 
   meter = meter_for (GST_AUDIO_FORMAT_S16, 1);
   g_assert_cmpuint (pm_audio_meter_shown (meter), ==, 1);
+  pm_audio_meter_free (meter);
+
+  /* Unpositioned, as many as a MADI stream; more than the most: capped. */
+  meter = meter_for (GST_AUDIO_FORMAT_S32, 64);
+  g_assert_cmpuint (pm_audio_meter_shown (meter), ==, 64);
+  pm_audio_meter_free (meter);
+  meter = meter_for (GST_AUDIO_FORMAT_S16, 300);
+  g_assert_cmpuint (pm_audio_meter_shown (meter), ==, PM_AUDIO_MAX_CHANNELS);
   pm_audio_meter_free (meter);
 }
 
@@ -386,6 +396,8 @@ full_left (guint channel, guint frame)
 
 /* Golden: what 0.16 sends. The conversion to domains and providers must
  * not change a character. */
+#define SILENT_LEVEL "{\"peak\":[null],\"rms\":[null],\"clipped\":0,\"clipped_total\":0,\"silent_for\":null,\"digital_silence\":false}"
+
 static void
 test_messages (void)
 {
@@ -418,11 +430,13 @@ test_messages (void)
       "null],\"clipped\":0,\"clipped_total\":0,\"silent_for\":null,\"digita"
       "l_silence\":false}],",
       "\"format\":\"F32LE\",\"rate\":48000,\"channels\":6,\"interleaved\":t"
-      "rue,\"positions\":[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"],\"shown\":2,"
+      "rue,\"positions\":[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"],\"shown\":6,"
       "\"levels\":[{\"peak\":[-6.02],\"rms\":[-9.03],\"clipped\":0,\"clippe"
       "d_total\":0,\"silent_for\":null,\"digital_silence\":false},{\"peak\""
       ":[-12.04],\"rms\":[-15.05],\"clipped\":0,\"clipped_total\":0,\"silen"
-      "t_for\":null,\"digital_silence\":false}],",
+      "t_for\":null,\"digital_silence\":false},"
+      /* Channels 3-6: no signal. */
+      SILENT_LEVEL "," SILENT_LEVEL "," SILENT_LEVEL "," SILENT_LEVEL "],",
       "\"format\":\"S32LE\",\"rate\":48000,\"channels\":1,\"interleaved\":t"
       "rue,\"positions\":[\"mono\"],\"shown\":1,\"levels\":[{\"peak\":[-6.0"
       "2],\"rms\":[-9.03],\"clipped\":0,\"clipped_total\":0,\"silent_for\":"

@@ -64,7 +64,8 @@ pm_audio_meter_new (GstCaps * caps, gchar ** reason)
     *reason = g_strdup ("audio caps not complete yet");
     return NULL;
   }
-  meter->shown = MIN (GST_AUDIO_INFO_CHANNELS (&meter->info), PM_AUDIO_SHOWN);
+  meter->shown = MIN (GST_AUDIO_INFO_CHANNELS (&meter->info),
+      PM_AUDIO_MAX_CHANNELS);
   meter->channels = g_new0 (PmChannel, meter->shown);
   for (guint c = 0; c < meter->shown; c++)
     meter->channels[c].quiet_since = GST_CLOCK_TIME_NONE;
@@ -319,7 +320,7 @@ levels_buffer (gpointer state, GstBuffer * buffer, GstClockTime arrival,
     gboolean last_of_list)
 {
   PmAudioMeter *meter = state;
-  PmAudioSum sums[PM_AUDIO_SHOWN];
+  PmAudioSum *sums = g_newa (PmAudioSum, meter->shown);
 
   if (pm_audio_measure (&meter->info, meter->shown, buffer, sums))
     pm_audio_meter_add (meter, sums);
@@ -413,7 +414,7 @@ pm_levels_stereo_provider (void)
   static const PmPadProvider provider = {
     .size = sizeof (PmPadProvider),
     .name = "levels-stereo",
-    .version = PM_VERSION (1, 0, 0),
+    .version = PM_VERSION (1, 1, 0),
     .domain = "audio",
     .start = levels_start,
     .stop = levels_stop,

@@ -10,8 +10,8 @@
 
 G_BEGIN_DECLS
 
-/* Channels measured in the free version. */
-#define PM_AUDIO_SHOWN 2
+/* Channels measured: every one, up to this many. */
+#define PM_AUDIO_MAX_CHANNELS 256
 /* Below this RMS for PM_AUDIO_SILENT_AFTER, a channel is silent. */
 #define PM_AUDIO_SILENT_DB (-60.0)
 #define PM_AUDIO_SILENT_AFTER (2 * GST_SECOND)
@@ -50,7 +50,9 @@ gboolean pm_audio_meter_take (PmAudioMeter * meter, GstClockTime now,
 
 gdouble pm_audio_db (gdouble value);
 
-/* Fills the audio levels domain: the first PM_AUDIO_SHOWN channels. */
+/* Fills the audio levels domain: every channel (up to
+ * PM_AUDIO_MAX_CHANNELS). Named "levels-stereo" from when it measured two:
+ * the name is how add-ons and addons= refer to it. */
 const PmPadProvider *pm_levels_stereo_provider (void);
 
 G_END_DECLS

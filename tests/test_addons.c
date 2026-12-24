@@ -92,7 +92,7 @@ test_builtin (void)
   g_assert_null (pm_addons_pad_provider ("nothing"));
   json = pm_addons_json ();
   g_assert_cmpstr (json, ==, "{\"audio\":{\"provider\":\"levels-stereo\","
-      "\"version\":\"1.0.0\",\"module\":null},\"video\":{\"provider\":"
+      "\"version\":\"1.1.0\",\"module\":null},\"video\":{\"provider\":"
       "\"picture\",\"version\":\"1.0.0\",\"module\":null},\"metadata\":[{"
       "\"provider\":\"metadata\",\"version\":\"1.0.0\",\"module\":null},{"
       "\"provider\":\"metadata-stream\",\"version\":\"1.0.0\",\"module\":"
