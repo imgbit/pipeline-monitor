@@ -619,7 +619,8 @@ pm_sink_check_state (PmSinkCheck * check, gint64 now_us,
     gint64 second = now_us / G_USEC_PER_SEC, s;
 
     for (s = second - 3; s < second; s++) {
-      if (s <= check->clip_second - 4 || s > check->clip_second)
+      /* Not before the start (a negative second: a negative index). */
+      if (s < 0 || s <= check->clip_second - 4 || s > check->clip_second)
         continue;
       if (check->clipped[s % 4] >= FLAT_TOPS_PER_SECOND)
         state->clipping_seconds++;
