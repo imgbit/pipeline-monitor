@@ -1806,20 +1806,20 @@ def check_audio_meters(browser, serve):
                             ".textContent === '2 FR' && "
                             f"!{surround}.querySelector('.pin-channels')"
                             ".hidden"), browser.eval(f"{picked}?.textContent")
-        assert browser.wait(f"/^silent [2-9] s, all 0$/.test({picked}"
+        assert browser.wait(f"/^silent [2-9] s$/.test({picked}"
                             ".querySelector('.col-state').textContent)",
                             timeout=6), browser.eval(f"{picked}.textContent")
         browser.eval(f"[...{surround}.querySelectorAll('.pin-tabs button')]"
                      ".find(b => b.textContent === 'live').click()")
 
-        # More than 16: one dot each, 30 to a row.
+        # More than 16: one dot each, 24 to a row.
         pin("au-many")
         many = card("au-many:src")
         assert browser.wait(f"{many}.querySelectorAll('.meter-dot').length "
                             "=== 32"), "no dots for 32 channels"
         assert browser.eval(f"[...{many}.querySelectorAll("
                             "'.meter-dots-label')].map(l => l.textContent)"
-                            ".join()") == "1,31"
+                            ".join()") == "1,25"
 
         pin("au-opus")
         opus = card("au-opus:src")
@@ -4822,7 +4822,7 @@ def check_charts_recording(browser, good):
     assert browser.eval("document.querySelectorAll('#chart-legend "
                         ".no-data').length") == 0
     csv = chart_download(browser, "#chart-csv")["text"].strip().split("\n")
-    assert csv[0].endswith('"in:src ch 1 peak (dBFS)","in:src brightness '
+    assert csv[0].endswith('"in 1 peak (dBFS)","in:src brightness '
                            'avg (%)"'), csv[0]
     rows = [line.split(",") for line in csv[1:]]
     peaks = [float(r[2]) for r in rows if r[2]]
@@ -5004,6 +5004,21 @@ def check_meter_layouts(browser, good):
         ("m16", [str(c + 1) for c in range(16)], "v", 16,
          [f"{c} {c + 1}" for c in range(1, 17, 2)]),
         ("m17", [str(c + 1) for c in range(17)], "dots", 17, None),
+        ("m31", ["FL", "FR", "C", "LFE"], "v", 4, ["FL FR", "C LFE"]),
+        ("m51s", ["FL", "FR", "C", "LFE", "SL", "SR"], "v", 6,
+         ["FL FR", "C LFE", "SL SR"]),
+        ("m61", ["FL", "FR", "C", "LFE", "RC", "SL", "SR"], "v", 7,
+         ["FL FR", "C LFE RC", "SL SR"]),
+        ("m71w", ["FL", "FR", "C", "LFE", "RL", "RR", "FLC", "FRC"], "v", 8,
+         ["FL FR", "C LFE", "RL RR", "FLC FRC"]),
+        ("m916", ["FL", "FR", "C", "LFE", "RL", "RR", "SL", "SR", "TFL",
+                  "TFR", "TRL", "TRR", "TSL", "TSR", "WL", "WR"], "v", 16,
+         ["FL FR", "C LFE", "RL RR", "SL SR", "TFL TFR", "TRL TRR",
+          "TSL TSR", "WL WR"]),
+        ("m222", ["FL", "FR", "C", "LFE", "RL", "RR", "FLC", "FRC", "RC",
+                  "LFE2", "SL", "SR", "TFL", "TFR", "TFC", "TC", "TRL", "TRR",
+                  "TSL", "TSR", "TRC", "BFC", "BFL", "BFR"], "dots", 24,
+         None),
     ]
     children = []
     for k, (name, positions, *_rest) in enumerate(layouts):
@@ -5042,8 +5057,8 @@ def check_meter_layouts(browser, good):
     messages.append({"type": "end", "protocol": 1,
                      "time": started + 4000000, "reason": "stopped"})
     path = open_messages(browser, {**header, "view": {"pins": [
-        {"path": f"p/{name}:sink", "detached": True, "x": 40 + 200 * (k % 4),
-         "y": 40 + 260 * (k // 4)}
+        {"path": f"p/{name}:sink", "detached": True, "x": 10 + 270 * (k % 5),
+         "y": 10 + 260 * (k // 5)}
         for k, (name, *_rest) in enumerate(layouts)]}}, messages,
         "layouts.jsonl")
     assert browser.wait("!document.getElementById('viewing').hidden && "
@@ -5075,6 +5090,38 @@ def check_meter_layouts(browser, good):
         if layout != "h":
             assert browser.eval(f"{c}.querySelectorAll('.channel-table tr')"
                                 ".length") == count + 1, name
+            # Named with a channel mask, numbered without: in the table too.
+            first = browser.eval(f"{c}.querySelector('.channel-table "
+                                 "td.col-ch').textContent")
+            assert first == (positions[0] if positions[0].isdigit()
+                             else f"1 {positions[0]}"), (name, first)
+            # A bar in every row, as wide as its column.
+            browser.eval(f"{tab}.click()")
+            assert browser.wait(f"!{c}.querySelector('.pin-channels')"
+                                ".hidden")
+            widths = browser.eval(f"[...{c}.querySelectorAll('.channel-table "
+                                  "td.col-level .meter-bar')].map(b => "
+                                  "b.getBoundingClientRect().width)")
+            assert len(widths) == count and min(widths) > 30, (name, widths)
+            browser.eval(f"[...{c}.querySelectorAll('.pin-tabs button')]"
+                         ".find(b => b.textContent === 'live').click()")
+        if layout == "v":
+            # The bars fill the card's width; no two names overlap.
+            gap = browser.eval(f"(() => {{ const box = {c}.querySelector("
+                               "'.meter-bars').getBoundingClientRect(); "
+                               f"const cells = {c}.querySelectorAll("
+                               "'.meter-vcell'); return Math.round(box.right "
+                               "- cells[cells.length - 1]"
+                               ".getBoundingClientRect().right); })()")
+            assert 0 <= gap <= 4, (name, gap)
+            overlaps = browser.eval(
+                f"(() => {{ const r = [...{c}.querySelectorAll("
+                "'.meter-vcell .meter-label')].map(l => "
+                "l.getBoundingClientRect()); return r.filter((a, i) => "
+                "r.some((b, j) => j > i && a.left < b.right - 0.5 && "
+                "b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && "
+                "b.top < a.bottom - 0.5)).length; })()")
+            assert overlaps == 0, (name, overlaps)
     # Folded: two small bars (each of two channels, or the loudest and the
     # quietest).
     for name in ("m2", "m8"):
@@ -5087,7 +5134,7 @@ def check_meter_layouts(browser, good):
     os.remove(path)
 
 
-# 256 channels (the most), from a recording: one dot each, 30 to a row; the
+# 256 channels (the most), from a recording: one dot each, 24 to a row; the
 # silent channel 100 (its problem names it) has a border; clicking its dot
 # opens its row in the channels tab; sorting keeps the order while values
 # change; "problems only" leaves its row.
@@ -5144,7 +5191,12 @@ def check_many_channels(browser, good):
                         "=== 256"), "no 256 dots"
     assert browser.eval(f"[...{card}.querySelectorAll('.meter-dots-label')]"
                         ".map(l => l.textContent).join()") == \
-        "1,31,61,91,121,151,181,211,241"
+        ",".join(str(r + 1) for r in range(0, 256, 24))
+    # Every dot the same size, in whole pixels.
+    assert browser.eval(f"[...new Set([...{card}.querySelectorAll("
+                        "'.meter-dot')].map(d => { const r = "
+                        "d.getBoundingClientRect(); return r.width + 'x' + "
+                        "r.height; }))].join()") == "8x8"
     marked = (f"[...{card}.querySelectorAll('.meter-dot')].map((d, i) => "
               "d.classList.contains('problem-silent') ? i + 1 : 0)"
               ".filter(Boolean).join()")
@@ -5174,6 +5226,21 @@ def check_many_channels(browser, good):
              ".filter(r => !r.hidden).map(r => r.querySelector('.col-ch')"
              ".textContent).join()")
     assert browser.eval(shown) == "100", browser.eval(shown)
+    browser.click("#viewing-close")
+    os.remove(path)
+    # Opened on the channels tab (a saved pin): the table scrolls inside a
+    # card of the usual height, not 256 rows tall.
+    path = open_messages(browser, {**header, "view": {
+        "pins": [{"path": "p/big:sink", "tab": "channels"}]}}, messages,
+        "many-tab.jsonl")
+    assert browser.wait("!document.getElementById('viewing').hidden && "
+                        "!!document.querySelector('[data-port=\"p9\"]')")
+    move_slider(browser, 800)
+    assert browser.wait(f"!{card}?.querySelector('.pin-channels').hidden && "
+                        f"{card}.querySelectorAll('.channel-table tr')"
+                        ".length === 257")
+    assert browser.wait(f"{card}.offsetHeight < 600"), \
+        browser.eval(f"{card}.offsetHeight")
     browser.click("#viewing-close")
     os.remove(path)
 

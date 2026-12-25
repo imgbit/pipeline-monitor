@@ -306,76 +306,136 @@ test_channels (void)
   pm_audio_meter_free (meter);
 }
 
-/* Every layout: each channel's short name and the other channel of its
- * pair (-1: none), as the silent-channel check pairs them. */
+/* The names the tracer gives positions, in GStreamer's order. */
+static const struct
+{
+  const gchar *name;
+  GstAudioChannelPosition position;
+} position_names[] = {
+#define N(n, x) {n, GST_AUDIO_CHANNEL_POSITION_##x}
+  N ("mono", MONO), N ("FL", FRONT_LEFT), N ("FR", FRONT_RIGHT),
+  N ("C", FRONT_CENTER), N ("LFE", LFE1), N ("RL", REAR_LEFT),
+  N ("RR", REAR_RIGHT), N ("FLC", FRONT_LEFT_OF_CENTER),
+  N ("FRC", FRONT_RIGHT_OF_CENTER), N ("RC", REAR_CENTER),
+  N ("LFE2", LFE2), N ("SL", SIDE_LEFT), N ("SR", SIDE_RIGHT),
+  N ("TFL", TOP_FRONT_LEFT), N ("TFR", TOP_FRONT_RIGHT),
+  N ("TFC", TOP_FRONT_CENTER), N ("TC", TOP_CENTER),
+  N ("TRL", TOP_REAR_LEFT), N ("TRR", TOP_REAR_RIGHT),
+  N ("TSL", TOP_SIDE_LEFT), N ("TSR", TOP_SIDE_RIGHT),
+  N ("TRC", TOP_REAR_CENTER), N ("BFC", BOTTOM_FRONT_CENTER),
+  N ("BFL", BOTTOM_FRONT_LEFT), N ("BFR", BOTTOM_FRONT_RIGHT),
+  N ("WL", WIDE_LEFT), N ("WR", WIDE_RIGHT), N ("SuL", SURROUND_LEFT),
+  N ("SuR", SURROUND_RIGHT),
+#if GST_CHECK_VERSION (1, 26, 0)
+  N ("TSuL", TOP_SURROUND_LEFT), N ("TSuR", TOP_SURROUND_RIGHT),
+#endif
+#undef N
+};
+
+/* A layout given by its channels' names: each comes back with that name,
+ * and pairs with its other side (FL with FR, TSL with TSR, FLC with
+ * FRC); C, LFE, RC and the like with none. */
+static void
+check_layout (const gchar * names)
+{
+  gchar **list = g_strsplit (names, " ", -1);
+  guint n = g_strv_length (list), c, k;
+  GstAudioChannelPosition positions[64];
+  GstAudioInfo info;
+
+  for (c = 0; c < n; c++) {
+    for (k = 0; k < G_N_ELEMENTS (position_names); k++)
+      if (g_str_equal (position_names[k].name, list[c]))
+        break;
+    g_assert_cmpuint (k, <, G_N_ELEMENTS (position_names));
+    positions[c] = position_names[k].position;
+  }
+  gst_audio_info_set_format (&info, GST_AUDIO_FORMAT_S16, RATE, n,
+      positions);
+  g_assert_false (GST_AUDIO_INFO_IS_UNPOSITIONED (&info));
+  for (c = 0; c < n; c++) {
+    gsize len = strlen (list[c]);
+    gchar *other = NULL, buf[16];
+    gint expected = -1;
+
+    g_assert_cmpstr (pm_audio_channel_label (info.position[c], c, buf), ==,
+        list[c]);
+    if (len > 1 && list[c][len - 1] == 'L')
+      other = g_strdup_printf ("%.*sR", (int) len - 1, list[c]);
+    else if (len > 1 && list[c][len - 1] == 'R')
+      other = g_strdup_printf ("%.*sL", (int) len - 1, list[c]);
+    else if (g_str_equal (list[c], "FLC"))
+      other = g_strdup ("FRC");
+    else if (g_str_equal (list[c], "FRC"))
+      other = g_strdup ("FLC");
+    for (k = 0; other && k < n; k++)
+      if (g_str_equal (list[k], other))
+        expected = k;
+    if (pm_audio_channel_partner (&info, c) != expected)
+      g_error ("%s: %s pairs with %d, not %d", names, list[c],
+          pm_audio_channel_partner (&info, c), expected);
+    g_free (other);
+  }
+  g_strfreev (list);
+}
+
+/* Every speaker layout, and channels without positions. */
 static void
 test_layouts (void)
 {
-#define P(x) GST_AUDIO_CHANNEL_POSITION_##x
-  static const struct
-  {
-    const gchar *name;
-    guint channels;
-    GstAudioChannelPosition positions[12];
-    const gchar *labels;
-    gint partners[12];
-  } layouts[] = {
-    {"mono", 1, {P (MONO)}, "mono", {-1}},
-    {"stereo", 2, {P (FRONT_LEFT), P (FRONT_RIGHT)}, "FL FR", {1, 0}},
-    {"2.1", 3, {P (FRONT_LEFT), P (FRONT_RIGHT), P (LFE1)}, "FL FR LFE",
-        {1, 0, -1}},
-    {"quad", 4, {P (FRONT_LEFT), P (FRONT_RIGHT), P (REAR_LEFT),
-            P (REAR_RIGHT)}, "FL FR RL RR", {1, 0, 3, 2}},
-    {"5.0", 5, {P (FRONT_LEFT), P (FRONT_RIGHT), P (FRONT_CENTER),
-            P (REAR_LEFT), P (REAR_RIGHT)}, "FL FR C RL RR",
-        {1, 0, -1, 4, 3}},
-    {"5.1", 6, {P (FRONT_LEFT), P (FRONT_RIGHT), P (FRONT_CENTER), P (LFE1),
-            P (REAR_LEFT), P (REAR_RIGHT)}, "FL FR C LFE RL RR",
-        {1, 0, -1, -1, 5, 4}},
-    {"7.1", 8, {P (FRONT_LEFT), P (FRONT_RIGHT), P (FRONT_CENTER), P (LFE1),
-            P (REAR_LEFT), P (REAR_RIGHT), P (SIDE_LEFT), P (SIDE_RIGHT)},
-        "FL FR C LFE RL RR SL SR", {1, 0, -1, -1, 5, 4, 7, 6}},
-    {"7.1.4", 12, {P (FRONT_LEFT), P (FRONT_RIGHT), P (FRONT_CENTER),
-            P (LFE1), P (REAR_LEFT), P (REAR_RIGHT), P (SIDE_LEFT),
-            P (SIDE_RIGHT), P (TOP_FRONT_LEFT), P (TOP_FRONT_RIGHT),
-            P (TOP_REAR_LEFT), P (TOP_REAR_RIGHT)},
-        "FL FR C LFE RL RR SL SR TFL TFR TRL TRR",
-        {1, 0, -1, -1, 5, 4, 7, 6, 9, 8, 11, 10}},
+  const gchar *layouts[] = {
+    "mono", "FL FR", "FL FR LFE", "FL FR C", "FL FR C LFE",
+    "FL FR C RC",               /* LCRS */
+    "FL FR RL RR", "FL FR C LFE RC", "FL FR LFE RL RR",
+    "FL FR C RL RR", "FL FR C LFE RL RR",
+    "FL FR C LFE SL SR",        /* 5.1 with side channels */
+    "FL FR C LFE RC SL SR",     /* 6.1 */
+    "FL FR C RL RR SL SR", "FL FR C LFE RL RR SL SR",
+    "FL FR C LFE RL RR FLC FRC",        /* 7.1 wide */
+    "FL FR C LFE SL SR TSL TSR",        /* 5.1.2 */
+    "FL FR C LFE RL RR TFL TFR TRL TRR",        /* 5.1.4 */
+    "FL FR C LFE RL RR SL SR TSL TSR",  /* 7.1.2 */
+    "FL FR C LFE RL RR SL SR TFL TFR TRL TRR",  /* 7.1.4 */
+    "FL FR C LFE RL RR SL SR TFL TFR TRL TRR TSL TSR WL WR",    /* 9.1.6 */
+    /* 22.2 */
+    ("FL FR C LFE RL RR FLC FRC RC LFE2 SL SR TFL TFR TFC TC TRL TRR TSL "
+        "TSR TRC BFC BFL BFR"),
+    "FL FR C LFE SuL SuR",
   };
-#undef P
+  const guint counts[] = { 2, 5, 16, 256 };
   guint k, c;
 
-  for (k = 0; k < G_N_ELEMENTS (layouts); k++) {
-    GstAudioInfo info;
-    GString *labels = g_string_new (NULL);
+  for (k = 0; k < G_N_ELEMENTS (layouts); k++)
+    check_layout (layouts[k]);
+  /* Every position has a name, not a number (the newest ones too, which
+   * GStreamer does not take in a layout yet). */
+  for (k = 0; k < G_N_ELEMENTS (position_names); k++) {
     gchar buf[16];
 
-    gst_audio_info_set_format (&info, GST_AUDIO_FORMAT_S16, RATE,
-        layouts[k].channels, layouts[k].positions);
-    for (c = 0; c < layouts[k].channels; c++) {
-      g_string_append_printf (labels, "%s%s", c ? " " : "",
-          pm_audio_channel_label (info.position[c], c, buf));
-      if (pm_audio_channel_partner (&info, c) != layouts[k].partners[c])
-        g_error ("%s: channel %u pairs with %d, not %d", layouts[k].name, c,
-            pm_audio_channel_partner (&info, c), layouts[k].partners[c]);
-    }
-    g_assert_cmpstr (labels->str, ==, layouts[k].labels);
-    g_string_free (labels, TRUE);
+    g_assert_cmpstr (pm_audio_channel_label (position_names[k].position, 0,
+            buf), ==, position_names[k].name);
   }
 
-  /* Without positions: 1-2, 3-4...; an odd one out has none. */
-  {
-    const guint counts[] = { 5, 16, 256 };
+  /* Without positions: numbers, paired 1-2, 3-4...; an odd one out has
+   * none. */
+  for (k = 0; k < G_N_ELEMENTS (counts); k++) {
+    GstAudioChannelPosition none[256];
+    GstAudioInfo info;
+    gchar buf[16], number[16];
 
-    for (k = 0; k < G_N_ELEMENTS (counts); k++) {
-      GstAudioInfo info;
-
-      gst_audio_info_set_format (&info, GST_AUDIO_FORMAT_S16, RATE,
-          counts[k], NULL);
-      g_assert_true (GST_AUDIO_INFO_IS_UNPOSITIONED (&info));
-      for (c = 0; c < counts[k]; c++)
-        g_assert_cmpint (pm_audio_channel_partner (&info, c), ==,
-            (c ^ 1) < counts[k] ? (gint) (c ^ 1) : -1);
+    for (c = 0; c < counts[k]; c++)
+      none[c] = GST_AUDIO_CHANNEL_POSITION_NONE;
+    /* Above 64 GStreamer takes no positions at all. */
+    gst_audio_info_set_format (&info, GST_AUDIO_FORMAT_S16, RATE,
+        counts[k], counts[k] <= 64 ? none : NULL);
+    g_assert_true (GST_AUDIO_INFO_IS_UNPOSITIONED (&info));
+    for (c = 0; c < counts[k]; c++) {
+      g_snprintf (number, sizeof number, "%u", c + 1);
+      /* As the tracer names them: positions are kept for 64 at most. */
+      g_assert_cmpstr (pm_audio_channel_label
+          (GST_AUDIO_CHANNEL_POSITION_NONE, c, buf), ==, number);
+      g_assert_cmpint (pm_audio_channel_partner (&info, c), ==,
+          (c ^ 1) < counts[k] ? (gint) (c ^ 1) : -1);
     }
   }
 }

@@ -7396,12 +7396,13 @@ test_check_surround (void)
 }
 
 /* Audio for appsrcs, 48 kHz S16 in 10 ms buffers, until stopped: per
- * channel a 440 Hz tone, silence, or a full-scale square (clipping). */
+ * channel a 440 Hz tone, silence, a full-scale square (clipping), or a
+ * tone with pauses (1 s on, 0.5 s off, as in speech). */
 typedef struct
 {
   GstElement *src;
   guint channels;
-  gboolean silent[256], clip[256];
+  gboolean silent[256], clip[256], pausing[256];
 } Feed;
 
 typedef struct
@@ -7451,7 +7452,8 @@ feed_run (gpointer data)
         gdouble sine = sin (2 * G_PI * 440.0 * (sample + i) / 48000);
 
         for (c = 0; c < f->channels; c++)
-          ((gint16 *) m.data)[i * f->channels + c] = f->silent[c] ? 0 :
+          ((gint16 *) m.data)[i * f->channels + c] = f->silent[c] ||
+              (f->pausing[c] && (sample + i) % 72000 >= 48000) ? 0 :
               f->clip[c] ? (sine > 0 ? G_MAXINT16 : G_MININT16) :
               (gint16) (9000 * sine);
       }
@@ -7502,9 +7504,12 @@ expect_channels (const gchar * kind, const gchar * sink, const gchar * text,
 }
 
 /* Each layout's problems, from real streams: 7.1 with SR silent; eight
- * channels without positions, 2 and 7 silent (one problem names both);
- * 5.1 with FR and C clipping (the problem names them); and silences that
- * are not problems: the LFE of 2.1 and channel 5 of 5, alone. */
+ * channels without positions, 2 and 7 silent (one problem names both, 1
+ * pausing);
+ * 5.1 with FR and C clipping (the problem names them); 3.1 with FR, C and
+ * LFE silent (only FR: C and LFE are alone); 22.2 with BFL silent; and
+ * silences that are not problems: the LFE of 2.1, channel 5 of 5 and the
+ * RC of 6.1, alone. */
 static void
 test_check_layouts (void)
 {
@@ -7519,11 +7524,29 @@ test_check_layouts (void)
   const GstAudioChannelPosition p21[] = { P (FRONT_LEFT), P (FRONT_RIGHT),
     P (LFE1)
   };
+  const GstAudioChannelPosition p31[] = { P (FRONT_LEFT), P (FRONT_RIGHT),
+    P (FRONT_CENTER), P (LFE1)
+  };
+  const GstAudioChannelPosition p61[] = { P (FRONT_LEFT), P (FRONT_RIGHT),
+    P (FRONT_CENTER), P (LFE1), P (REAR_CENTER), P (SIDE_LEFT),
+    P (SIDE_RIGHT)
+  };
+  const GstAudioChannelPosition p222[] = { P (FRONT_LEFT), P (FRONT_RIGHT),
+    P (FRONT_CENTER), P (LFE1), P (REAR_LEFT), P (REAR_RIGHT),
+    P (FRONT_LEFT_OF_CENTER), P (FRONT_RIGHT_OF_CENTER), P (REAR_CENTER),
+    P (LFE2), P (SIDE_LEFT), P (SIDE_RIGHT), P (TOP_FRONT_LEFT),
+    P (TOP_FRONT_RIGHT), P (TOP_FRONT_CENTER), P (TOP_CENTER),
+    P (TOP_REAR_LEFT), P (TOP_REAR_RIGHT), P (TOP_SIDE_LEFT),
+    P (TOP_SIDE_RIGHT), P (TOP_REAR_CENTER), P (BOTTOM_FRONT_CENTER),
+    P (BOTTOM_FRONT_LEFT), P (BOTTOM_FRONT_RIGHT)
+  };
 #undef P
-  const gchar *names[] = { "lay-71", "lay-8", "lay-51", "lay-21", "lay-5" };
+  const gchar *names[] = { "lay-71", "lay-8", "lay-51", "lay-31", "lay-222",
+    "lay-21", "lay-5", "lay-61"
+  };
   GString *desc = g_string_new (NULL);
-  Feed feeds[5] = { 0 };
-  Feeder feeder = { feeds, 5, 0 };
+  Feed feeds[8] = { 0 };
+  Feeder feeder = { feeds, 8, 0 };
   GstElement *pipeline;
   GThread *thread;
   gchar *findings;
@@ -7539,12 +7562,20 @@ test_check_layouts (void)
   feeds[0].silent[7] = TRUE;
   feed_setup (&feeds[1], pipeline, "lay-8-src", 8, NULL);
   feeds[1].silent[1] = feeds[1].silent[6] = TRUE;
+  /* Its pair pausing: still has sound. */
+  feeds[1].pausing[0] = TRUE;
   feed_setup (&feeds[2], pipeline, "lay-51-src", 6, p51);
   feeds[2].clip[1] = feeds[2].clip[2] = TRUE;
-  feed_setup (&feeds[3], pipeline, "lay-21-src", 3, p21);
-  feeds[3].silent[2] = TRUE;
-  feed_setup (&feeds[4], pipeline, "lay-5-src", 5, NULL);
-  feeds[4].silent[4] = TRUE;
+  feed_setup (&feeds[3], pipeline, "lay-31-src", 4, p31);
+  feeds[3].silent[1] = feeds[3].silent[2] = feeds[3].silent[3] = TRUE;
+  feed_setup (&feeds[4], pipeline, "lay-222-src", 24, p222);
+  feeds[4].silent[22] = TRUE;
+  feed_setup (&feeds[5], pipeline, "lay-21-src", 3, p21);
+  feeds[5].silent[2] = TRUE;
+  feed_setup (&feeds[6], pipeline, "lay-5-src", 5, NULL);
+  feeds[6].silent[4] = TRUE;
+  feed_setup (&feeds[7], pipeline, "lay-61-src", 7, p61);
+  feeds[7].silent[4] = TRUE;
   gst_element_set_state (pipeline, GST_STATE_PLAYING);
   thread = g_thread_new ("feed-layouts", feed_run, &feeder);
 
@@ -7554,9 +7585,13 @@ test_check_layouts (void)
       (const gint[]) { 1, 6, -1 });
   expect_channels ("clipping", "lay-51", " on FR, C: the sound is cut off",
       (const gint[]) { 1, 2, -1 });
+  expect_channels ("channel-silent", "lay-31", "Channel FR is silent at ",
+      (const gint[]) { 1, -1 });
+  expect_channels ("channel-silent", "lay-222", "Channel BFL is silent at ",
+      (const gint[]) { 22, -1 });
   /* Alone and silent: not a problem. */
   get_status ("api/findings", "GET", NULL, &findings, NULL);
-  for (k = 3; k < 5; k++) {
+  for (k = 5; k < 8; k++) {
     gchar *id = element_finding ("channel-silent", names[k]);
 
     g_assert_null (strstr (findings, id));
