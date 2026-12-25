@@ -1154,7 +1154,7 @@ body.viewing-dot #process-perf { display: none; }
 .meter-group { display: flex; gap: 2px; flex: 1 1 0; min-width: 0; }
 .meter-group + .meter-group { border-left: 1px dashed var(--border); padding-left: 3px; }
 .meter-vcell { display: flex; flex-direction: column; align-items: center; gap: 2px; flex: 1 1 0; min-width: 0; }
-.meter-vcell .meter-label { font-size: 9px; white-space: nowrap; letter-spacing: -0.3px; }
+.meter-vcell .meter-label { font-size: 9px; line-height: 10px; white-space: nowrap; letter-spacing: -0.3px; }
 .meter-bars.stagger .meter-vscale { margin-bottom: 25px; }
 .meter-bars.stagger .meter-vcell:nth-child(even) .meter-label { margin-top: 11px; }
 .meter-bars.stagger .meter-vcell:nth-child(odd) .meter-label { margin-bottom: 11px; }
