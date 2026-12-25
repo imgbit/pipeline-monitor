@@ -52,10 +52,11 @@
   decoder). Pin a pad of raw audio for its level meters: peak and RMS in
   dBFS, clipped samples and silence, for every channel. Stereo shows a
   bar and a row per channel; 3 to 16 channels vertical bars, in pairs; more
-  one dot per channel. With 3 or more, the **channels** tab lists every
-  channel's values (click a column to sort); a channel with a problem
-  (silent while its pair plays, clipping) has a border, and clicking its
-  bar or dot opens its row.
+  one dot per channel. Channels are named from the caps' channel mask (FL,
+  FR, C, LFE…), else numbered. With 3 or more, the **channels** tab lists
+  every channel with a bar and its values (click a column to sort); a
+  channel with a problem (silent while its pair plays, clipping) has a
+  border, and clicking its bar or dot opens its row.
 - **Pinned properties:** in the details, pin a property: a card with its
   value, live; counters show their rate.
 - **Sinks:** a sink's details have **Timing**: how early or late its

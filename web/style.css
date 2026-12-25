@@ -1150,20 +1150,25 @@ body.viewing-dot #process-perf { display: none; }
 .meter-bars.v { display: flex; align-items: flex-end; gap: 4px; padding: 4px 0 2px; }
 .meter-vscale { position: relative; width: 20px; height: 70px; margin-bottom: 14px; font-size: 9px; color: var(--muted); flex: none; }
 .meter-vscale span { position: absolute; right: 2px; transform: translateY(50%); font-variant-numeric: tabular-nums; }
-.meter-group { display: flex; gap: 2px; }
+/* The bars share the card's width (a group as wide as its bars). */
+.meter-group { display: flex; gap: 2px; flex: 1 1 0; min-width: 0; }
 .meter-group + .meter-group { border-left: 1px dashed var(--border); padding-left: 3px; }
-.meter-vcell { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 9px; }
-.meter-vcell .meter-label { font-size: 8px; white-space: nowrap; letter-spacing: -0.3px; }
-.meter-bar.vertical { width: 7px; height: 70px; cursor: pointer;
+.meter-vcell { display: flex; flex-direction: column; align-items: center; gap: 2px; flex: 1 1 0; min-width: 0; }
+.meter-vcell .meter-label { font-size: 9px; white-space: nowrap; letter-spacing: -0.3px; }
+.meter-bars.stagger .meter-vscale { margin-bottom: 25px; }
+.meter-bars.stagger .meter-vcell:nth-child(even) .meter-label { margin-top: 11px; }
+.meter-bars.stagger .meter-vcell:nth-child(odd) .meter-label { margin-bottom: 11px; }
+.meter-bar.vertical { width: clamp(7px, 60%, 14px); height: 70px; cursor: pointer;
   background: linear-gradient(0deg, var(--playing) 0 70%, var(--paused) 70% 90%, var(--error) 90% 100%); }
 .meter-bar.vertical .meter-off { top: 0; bottom: auto; left: 0; right: 0; }
 .meter-bar.vertical .meter-peak { top: auto; left: 0; right: 0; }
 .meter-bar.vertical .meter-hold { top: auto; left: 0; right: 0; width: auto; height: 2px; }
 .meter-bar.vertical.clipping { box-shadow: inset 0 4px 0 var(--error); }
-.meter-bars.dots { display: grid; grid-template-columns: 22px 1fr; gap: 3px 4px; align-items: center; padding: 4px 0 2px; }
+.meter-bars.dots { display: grid; grid-template-columns: 20px 1fr; gap: 3px 3px; align-items: center; padding: 4px 0 2px; }
 .meter-dots-label { font-size: 9px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.meter-dots { display: grid; grid-template-columns: repeat(30, 1fr); gap: 2px; }
-.meter-dot { aspect-ratio: 1; border-radius: 2px; background: var(--playing); cursor: pointer; }
+.meter-dots { display: grid; grid-template-columns: repeat(24, 8px); gap: 1px; }
+.meter-dot { width: 8px; height: 8px; border-radius: 2px; cursor: pointer;
+  background: color-mix(in srgb, var(--playing) calc(var(--level, 1) * 100%), var(--panel)); }
 .meter-dot.high { background: var(--paused); }
 .meter-dot.quiet { background: color-mix(in srgb, var(--muted) 18%, var(--panel)); }
 /* Problems: red ring clipping; hatched with a grey ring a silent channel. */
@@ -1178,7 +1183,10 @@ body.viewing-dot #process-perf { display: none; }
 .channel-table th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: normal; text-align: left; font-size: 11px; cursor: pointer; white-space: nowrap; }
 .channel-table th.sorted { color: var(--fg); font-weight: 600; }
 .channel-table td, .channel-table th { padding: 1px 4px; }
-.channel-table td.col-ch { white-space: nowrap; }
+.channel-table td.col-ch, .channel-table td.col-state { white-space: nowrap; }
+.channel-table .col-level { width: 30%; padding-right: 2px; }
+.channel-table th.col-level { cursor: default; }
+.channel-table .col-level .meter-bar { display: block; height: 7px; }
 .channel-table tr.bad td { color: var(--error); }
 .channel-table tr.picked td { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
 .meter-scale { display: grid; grid-template-columns: 30px 1fr; gap: 6px; font-size: 10px; color: var(--muted); }

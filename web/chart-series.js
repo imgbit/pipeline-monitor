@@ -62,6 +62,9 @@ export function parse(key) {
   return { kind, path, index: index === "" ? 0 : Number(index), field };
 }
 
+// The channel names of audio pads, by pad path (from their format).
+export const channelNames = new Map();
+
 export function seriesInfo(key) {
   const k = parse(key);
   // A pinned element's property, or a field of one ("stats.dropped"); index
@@ -75,8 +78,12 @@ export function seriesInfo(key) {
     return null;
   let where = k.kind === "process" ? "program"
     : k.kind === "thread" ? `thread ${k.path}` : k.path.split("/").pop();
-  if (k.kind === "audio")
-    where += ` ch ${k.index + 1}`;
+  // An audio channel: its element (and pad, unless sink or src) and name.
+  if (k.kind === "audio") {
+    const [element, pad] = where.split(":");
+    where = (pad === "sink" || pad === "src" ? element : where) + " " +
+      (channelNames.get(k.path)?.[k.index] ?? String(k.index + 1));
+  }
   return { label: `${where} ${f[0]}`, unit: f[1], lane: f[1],
     count: Boolean(f[2]), type: FIELDS[k.kind].type };
 }
@@ -140,7 +147,10 @@ export function read(key, m) {
   case "audio": {
     // Live one window per message; a recording keeps the loudest of each
     // second.
-    const l = m.audio?.find((e) => e.pad_path === k.path)?.levels?.[k.index];
+    const e = m.audio?.find((x) => x.pad_path === k.path);
+    if (e?.positions)
+      channelNames.set(k.path, e.positions);
+    const l = e?.levels?.[k.index];
     const values = (l?.[k.field] ?? []).filter((v) => v !== null);
     return values.length ? Math.max(...values) : null;
   }

@@ -293,6 +293,9 @@ export class PadEvents {
     if (!available && this.pin.tab === name)
       this.show("live");
     this.mark();
+    // Open already (a saved pin): its list sized as when clicked.
+    if (available && this.pin.tab === name)
+      extra.render?.();
   }
 
   mark() {

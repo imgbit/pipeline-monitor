@@ -5,6 +5,7 @@
 // (format, peak, RMS, clipping, silence) as rows.
 
 import { selectingIn, tip } from "./tooltip.js";
+import { channelNames } from "./chart-series.js";
 
 const FLOOR = -60;
 // Colour zones, as in most digital meters: above the EBU alignment level
@@ -24,7 +25,7 @@ const STALE_MS = 400;
 // always was); up to VERTICAL vertical bars; more: one dot each.
 const HORIZONTAL = 2;
 const VERTICAL = 16;
-const DOTS_PER_ROW = 30;
+const DOTS_PER_ROW = 24;
 
 const TIPS = {
   audio: "The format of the pad's caps: sample format, rate and channels.",
@@ -34,8 +35,11 @@ const TIPS = {
     "higher. RMS: the average level (root mean square) over the same time; " +
     "a full-scale sine reads -3.0 dBFS. Clipped: samples at full scale " +
     "since the pad was pinned, where the signal was cut off. Silent: below " +
-    "-60 dBFS for 2 s or more; all 0: every sample exactly 0 (digital " +
-    "silence), so nothing is producing sound.",
+    "-60 dBFS for 2 s or more.",
+  peak: "The highest sample in the last ¼ s, in dBFS (0 = full scale).",
+  rms: "The average level over the same ¼ s, in dBFS.",
+  state: "Silent: below −60 dBFS for 2 s or more. Clipped: samples at " +
+    "full scale since the pad was pinned.",
 };
 
 function add(parent, tag, cls, text) {
@@ -74,7 +78,8 @@ function seconds(ns) {
 function pairs(a, b) {
   if (/^\d+$/.test(a) && /^\d+$/.test(b))
     return Number(a) % 2 === 1 && Number(b) === Number(a) + 1;
-  return a.endsWith("L") && b === a.slice(0, -1) + "R";
+  return a === "FLC" ? b === "FRC"
+    : a.endsWith("L") && b === a.slice(0, -1) + "R";
 }
 
 export class AudioMeter {
@@ -169,6 +174,8 @@ export class AudioMeter {
     const same = this.info && this.info.positions.join() ===
       entry.positions.join() && this.info.shown === entry.shown;
     this.info = entry;
+    if (entry.pad_path)
+      channelNames.set(entry.pad_path, entry.positions);
     this.note.hidden = true;
     this.bars.hidden = this.rows.hidden = false;
     const layout = entry.interleaved || entry.channels === 1 ? ""
@@ -237,12 +244,19 @@ export class AudioMeter {
           .style.bottom = `${percent(d)}%`;
     }
     const head = add(this.table, "tr");
-    for (const [col, label] of [["ch", "ch"], ["peak", "peak"],
+    for (const [col, label] of [["ch", "ch"], ["level", ""], ["peak", "peak"],
       ["rms", "RMS"], ["state", "state"]]) {
-      const th = add(head, "th", undefined, label);
+      const th = add(head, "th", `col-${col}`, label);
       th.dataset.col = col;
-      th.addEventListener("click", () => this.sortBy(col));
+      if (TIPS[col])
+        tip(th, TIPS[col]);
+      if (col !== "level")
+        th.addEventListener("click", () => this.sortBy(col));
     }
+    // Names that do not fit under narrow bars: every second one lower.
+    const named = entry.positions.some((p) => !/^\d+$/.test(p));
+    this.bars.classList.toggle("stagger", this.mode === "v" && named &&
+      entry.shown > 10);
     for (let i = 0; i < entry.shown; i++) {
       const label = entry.positions[i];
       let bar, off, peak, hold, dot;
@@ -257,6 +271,7 @@ export class AudioMeter {
             pairs(label, entry.positions[i + 1]) ? "1" : "";
         }
         const cell = add(group, "span", "meter-vcell");
+        group.style.flexGrow = group.childElementCount;
         bar = add(cell, "span", "meter-bar vertical");
         off = add(bar, "span", "meter-off");
         peak = add(bar, "span", "meter-peak");
@@ -273,12 +288,15 @@ export class AudioMeter {
       target.addEventListener("click", () => this.handlers.channel?.(i));
       const tr = add(this.table, "tr");
       const cells = {};
-      for (const col of ["ch", "peak", "rms", "state"])
+      for (const col of ["ch", "level", "peak", "rms", "state"])
         cells[col] = add(tr, "td", `col-${col}`);
       cells.ch.textContent = /^\d+$/.test(label) ? label : `${i + 1} ${label}`;
-      tip(tr, TIPS.channel);
+      const row = add(cells.level, "span", "meter-bar");
+      const rowBar = { bar: row, off: add(row, "span", "meter-off"),
+        peak: add(row, "span", "meter-peak"),
+        hold: add(row, "span", "meter-hold") };
       this.channels.push(this.channel(entry, i, { bar, off, peak, hold, dot,
-        target, tr, cells, dd: tr }));
+        target, tr, cells, rowBar, dd: tr }));
     }
   }
 
@@ -360,10 +378,15 @@ export class AudioMeter {
   // held peak) or dot (its level band; pale while quiet).
   draw(ch, barPeak, barRms, now) {
     const clipping = now - ch.clipAt < 1000;
+    if (ch.rowBar && !this.tableView.hidden)
+      this.drawBar(ch.rowBar, ch.held, barPeak, barRms, clipping);
     if (ch.dot) {
       const quiet = barPeak === null || barPeak <= FLOOR;
       ch.dot.className = "meter-dot" + (quiet ? " quiet"
         : barPeak >= YELLOW ? " high" : "") + this.problemClass(ch);
+      // Paler the quieter: a dot moves with its sound.
+      ch.dot.style.setProperty("--level",
+        quiet ? 1 : (0.35 + 0.65 * Math.min(1, percent(barPeak) / 70)));
       return;
     }
     if (ch.bar.classList.contains("vertical")) {
@@ -376,12 +399,17 @@ export class AudioMeter {
         this.problemClass(ch);
       return;
     }
-    ch.off.style.left = `${percent(barPeak)}%`;
-    ch.peak.style.left = `${percent(barRms)}%`;
-    ch.peak.style.width = `${percent(barPeak) - percent(barRms)}%`;
-    ch.hold.hidden = ch.held === null;
-    ch.hold.style.left = `calc(${percent(ch.held)}% - 1px)`;
-    ch.bar.classList.toggle("clipping", clipping);
+    this.drawBar(ch, ch.held, barPeak, barRms, clipping);
+  }
+
+  // A horizontal bar: solid to the RMS, paler to the peak, the held peak.
+  drawBar(b, held, barPeak, barRms, clipping) {
+    b.off.style.left = `${percent(barPeak)}%`;
+    b.peak.style.left = `${percent(barRms)}%`;
+    b.peak.style.width = `${percent(barPeak) - percent(barRms)}%`;
+    b.hold.hidden = held === null;
+    b.hold.style.left = `calc(${percent(held)}% - 1px)`;
+    b.bar.classList.toggle("clipping", clipping);
   }
 
   problemClass(ch) {
@@ -447,8 +475,7 @@ export class AudioMeter {
       if (!l)
         text = "no samples";
       else if (l.silent_for !== null)
-        text = `silent ${seconds(l.silent_for)}` +
-          (l.digital_silence ? ", all 0" : "");
+        text = `silent ${seconds(l.silent_for)}`;
       else
         text = `${db(ch.rowPeak)} / ${db(ch.rowWindows && ch.rowPower > 0
           ? 10 * Math.log10(ch.rowPower / ch.rowWindows) : null)} dBFS`;
@@ -461,8 +488,7 @@ export class AudioMeter {
         ch.cells.peak.textContent = l ? db(ch.rowPeak) : "";
         ch.cells.rms.textContent = l ? db(rms) : "";
         ch.cells.state.textContent = !l ? "no samples"
-          : l.silent_for !== null ? `silent ${seconds(l.silent_for)}` +
-            (l.digital_silence ? ", all 0" : "")
+          : l.silent_for !== null ? `silent ${seconds(l.silent_for)}`
           : clipped > 0 ? `${clipped} clipped` : "";
         tip(ch.target, `${ch.label}: ${text}` +
           (clipped > 0 ? ` · ${clipped} clipped` : ""));
