@@ -1103,7 +1103,8 @@ add_sink_checks (PmFindings * self, GPtrArray * findings)
               "disconnected input, a very low gain, the wrong input."));
     /* A silent channel: one side of a pair quiet that long while the
      * other has sound (C, LFE and other single channels are often quiet
-     * on purpose). Stereo says left or right, as before. */
+     * on purpose); the other's pauses, shorter, count as sound. Stereo
+     * says left or right, as before. */
     if (self->silence_ms > 0 && s.silent_since == 0) {
       GString *names = g_string_new (NULL), *list = g_string_new ("[");
       gint64 longest = 0;
@@ -1113,9 +1114,11 @@ add_sink_checks (PmFindings * self, GPtrArray * findings)
       for (c = 0; c < s.channels; c++) {
         gint p = s.channel_partner[c];
         gint64 since = s.channel_silent_since[c];
+        gint64 other = p >= 0 ? s.channel_silent_since[p] : 0;
 
-        if (p < 0 || since == 0 || s.channel_silent_since[p] != 0 ||
-            now - since < self->silence_ms * (gint64) 1000)
+        if (p < 0 || since == 0 ||
+            now - since < self->silence_ms * (gint64) 1000 || (other != 0 &&
+                now - other >= self->silence_ms * (gint64) 1000))
           continue;
         g_string_append_printf (names, "%s%s", silent ? ", " : "",
             s.channel_label[c]);
