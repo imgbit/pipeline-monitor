@@ -38,7 +38,9 @@ const TIPS = {
     "-60 dBFS for 2 s or more.",
   peak: "The highest sample in the last ¼ s, in dBFS (0 = full scale).",
   rms: "The average level over the same ¼ s, in dBFS.",
-  state: "Silent: below −60 dBFS for 2 s or more. Clipped: samples at " +
+  level: "Solid to the RMS, paler to the peak; the line: the highest " +
+    "peak lately.",
+  state: "Silent: below −60 dBFS for 2 s or more. Clip: samples at " +
     "full scale since the pad was pinned.",
 };
 
@@ -244,8 +246,8 @@ export class AudioMeter {
           .style.bottom = `${percent(d)}%`;
     }
     const head = add(this.table, "tr");
-    for (const [col, label] of [["ch", "ch"], ["level", ""], ["peak", "peak"],
-      ["rms", "RMS"], ["state", "state"]]) {
+    for (const [col, label] of [["ch", "ch"], ["level", "level"],
+      ["peak", "peak"], ["rms", "RMS"], ["state", "state"]]) {
       const th = add(head, "th", `col-${col}`, label);
       th.dataset.col = col;
       if (TIPS[col])
@@ -253,6 +255,11 @@ export class AudioMeter {
       if (col !== "level")
         th.addEventListener("click", () => this.sortBy(col));
     }
+    // The ch column as wide as its longest name ("24 BFR"), the bars the
+    // rest.
+    const longest = Math.max(...entry.positions.map((p, i) =>
+      (/^\d+$/.test(p) ? p : `${i + 1} ${p}`).length));
+    head.firstChild.style.width = `${Math.max(2, longest) * 7 + 8}px`;
     // Names that do not fit under narrow bars: every second one lower.
     const named = entry.positions.some((p) => !/^\d+$/.test(p));
     this.bars.classList.toggle("stagger", this.mode === "v" && named &&

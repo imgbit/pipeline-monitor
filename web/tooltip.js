@@ -167,6 +167,12 @@ export function initTips() {
       pending = el.dataset.tip;
       show(el);
       held = true;
+      // The click hid what it explains (another tab opened): no tip left
+      // over it.
+      setTimeout(() => {
+        if (!el.isConnected || !el.getClientRects().length)
+          hide();
+      });
       return;
     }
     if (!pop.contains(target))

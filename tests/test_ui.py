@@ -1098,6 +1098,11 @@ def check_charts_live(browser):
     assert browser.eval("!document.getElementById('chart-empty').hidden && "
                         "!!document.querySelector('#chart-empty svg')"), \
         "an empty chart does not show how to add a value"
+    # Nothing to zoom, switch, clear or save yet.
+    assert browser.eval("['chart-zoom-in', 'chart-zoom-out', 'chart-time', "
+                        "'chart-clear', 'chart-png', 'chart-svg', "
+                        "'chart-csv'].every(id => document.getElementById(id)"
+                        ".disabled)"), "chart buttons enabled with no chart"
     close_panel(browser, "charts")
     qid = browser.eval(f"{element_selector('queue0')}?.dataset.id")
     assert browser.click_until(
@@ -5113,6 +5118,20 @@ def check_meter_layouts(browser, good):
             assert browser.eval(f"(() => {{ const l = {c}.querySelector("
                                 "'.pin-channels .pin-list'); return "
                                 "l.scrollWidth <= l.clientWidth; })()"), name
+            # The header above the rows (a bar does not show through it),
+            # a name over every column, the values from the left.
+            head = f"{c}.querySelector('.channel-table th.col-level')"
+            assert browser.eval(f"{head}.textContent") == "level", name
+            assert not browser.eval(
+                f"(() => {{ const l = {c}.querySelector('.pin-channels "
+                ".pin-list'); l.scrollTop = 12; const r = "
+                f"{head}.getBoundingClientRect(); const e = document"
+                ".elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); "
+                "l.scrollTop = 0; return !!e?.closest('td') && "
+                f"{c}.contains(e); }})()"), name
+            assert browser.eval(f"[...{c}.querySelectorAll('.channel-table "
+                                "td')].every(t => getComputedStyle(t)"
+                                ".textAlign === 'left')"), name
             if name == "m8":
                 state = f"{c}.querySelector('.channel-table td.col-state')"
                 assert browser.eval(f"{state}.textContent") == "clip"
@@ -5217,6 +5236,23 @@ def check_many_channels(browser, good):
                         "'.meter-dot')].map(d => { const r = "
                         "d.getBoundingClientRect(); return r.width + 'x' + "
                         "r.height; }))].join()") == "8x8"
+    # Its tip shown, then the dot clicked: the channels tab opens and no tip
+    # is left over it.
+    browser.eval(f"{card}.querySelectorAll('.meter-dot')[3].dispatchEvent("
+                 "new PointerEvent('pointerover', {bubbles: true, "
+                 "pointerType: 'mouse'}))")
+    assert browser.wait("!document.querySelector('.tip-pop').hidden")
+    dot = browser.eval(f"(() => {{ const r = {card}.querySelectorAll("
+                       "'.meter-dot')[3].getBoundingClientRect(); return "
+                       "[r.x + r.width / 2, r.y + r.height / 2]; })()")
+    for kind in ("mousePressed", "mouseReleased"):
+        browser.call("Input.dispatchMouseEvent", type=kind, x=dot[0], y=dot[1],
+                     button="left", clickCount=1)
+    assert browser.wait(f"!{card}.querySelector('.pin-channels').hidden && "
+                        "document.querySelector('.tip-pop').hidden"), \
+        browser.eval("document.querySelector('.tip-pop').textContent")
+    browser.eval(f"[...{card}.querySelectorAll('.pin-tabs button')].find(b => "
+                 "b.textContent === 'live').click()")
     marked = (f"[...{card}.querySelectorAll('.meter-dot')].map((d, i) => "
               "d.classList.contains('problem-silent') ? i + 1 : 0)"
               ".filter(Boolean).join()")

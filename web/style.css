@@ -1181,16 +1181,16 @@ body.viewing-dot #process-perf { display: none; }
 .pin-channels-only { display: flex; justify-content: flex-end; align-items: center; gap: 4px; color: var(--muted); margin-bottom: 4px; }
 /* Fixed columns: the bar keeps its width whatever the values say. */
 .channel-table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 11px; font-variant-numeric: tabular-nums; user-select: text; }
-.channel-table td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.channel-table .col-ch { width: 50px; }
-.channel-table .col-peak, .channel-table .col-rms { width: 38px; }
-.channel-table .col-state { width: 42px; }
-.channel-table th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: normal; text-align: left; font-size: 11px; cursor: pointer; white-space: nowrap; }
+.channel-table td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.channel-table .col-peak, .channel-table .col-rms { width: 42px; }
+.channel-table .col-state { width: 44px; }
+.channel-table th { position: sticky; top: 0; z-index: 1; background: var(--panel); color: var(--muted); font-weight: normal; text-align: left; font-size: 11px; cursor: pointer; white-space: nowrap; }
 .channel-table th.sorted { color: var(--fg); font-weight: 600; }
 .channel-table td, .channel-table th { padding: 1px 3px; }
 .channel-table td.col-ch, .channel-table td.col-state { white-space: nowrap; }
 .channel-table .col-level { padding-right: 2px; }
 .channel-table th.col-level { cursor: default; }
+.channel-table th { text-align: left; }
 .channel-table .col-level .meter-bar { display: block; height: 7px; }
 .channel-table tr.bad td { color: var(--error); }
 .channel-table tr.picked td { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }

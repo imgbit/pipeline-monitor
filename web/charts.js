@@ -492,9 +492,9 @@ export class ChartsView {
     const none = !this.tabs[this.active].series.length;
     empty.hidden = !none;
     this.nodes.canvas.hidden = none;
-    this.nodes.png.disabled = none;
-    this.nodes.svg.disabled = none;
-    this.nodes.csv.disabled = none;
+    for (const node of ["png", "svg", "csv", "zoomIn", "zoomOut", "timeMode",
+      "clear"])
+      this.nodes[node].disabled = none;
     this.legend(this.series());
     this.draw();
   }
