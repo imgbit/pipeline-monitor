@@ -1190,7 +1190,8 @@ body.viewing-dot #process-perf { display: none; }
 .channel-table td.col-ch, .channel-table td.col-state { white-space: nowrap; }
 .channel-table .col-level { padding-right: 2px; }
 .channel-table th.col-level { cursor: default; }
-.channel-table th { text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.channel-table th { text-align: left; overflow: hidden; text-overflow: ellipsis; padding-bottom: 4px; box-shadow: inset 0 -1px 0 var(--border); }
+.channel-table tr:nth-child(2) td { padding-top: 4px; }
 .channel-table .col-level .meter-bar { display: block; height: 7px; }
 .channel-table tr.bad td { color: var(--error); }
 .channel-table tr.picked td { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
