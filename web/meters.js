@@ -487,9 +487,13 @@ export class AudioMeter {
         ch.shownRms = l ? rms : null;
         ch.cells.peak.textContent = l ? db(ch.rowPeak) : "";
         ch.cells.rms.textContent = l ? db(rms) : "";
-        ch.cells.state.textContent = !l ? "no samples"
-          : l.silent_for !== null ? `silent ${seconds(l.silent_for)}`
-          : clipped > 0 ? `${clipped} clipped` : "";
+        // A word; how long or how many in its explanation.
+        ch.cells.state.textContent = !l ? "—" : l.silent_for !== null
+          ? "silent" : clipped > 0 ? "clip" : "";
+        tip(ch.cells.state, !l ? "No samples" : l.silent_for !== null
+          ? `Silent for ${seconds(l.silent_for)}` : clipped > 0
+          ? `${clipped.toLocaleString("en")} samples clipped since pinned`
+          : "");
         tip(ch.target, `${ch.label}: ${text}` +
           (clipped > 0 ? ` · ${clipped} clipped` : ""));
         return;

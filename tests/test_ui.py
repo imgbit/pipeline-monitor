@@ -1806,9 +1806,11 @@ def check_audio_meters(browser, serve):
                             ".textContent === '2 FR' && "
                             f"!{surround}.querySelector('.pin-channels')"
                             ".hidden"), browser.eval(f"{picked}?.textContent")
-        assert browser.wait(f"/^silent [2-9] s$/.test({picked}"
-                            ".querySelector('.col-state').textContent)",
-                            timeout=6), browser.eval(f"{picked}.textContent")
+        assert browser.wait(f"{picked}.querySelector('.col-state')"
+                            ".textContent === 'silent' && /^Silent for [2-9] "
+                            f"s$/.test({picked}.querySelector('.col-state')"
+                            ".dataset.tip)", timeout=6), \
+            browser.eval(f"{picked}.textContent")
         browser.eval(f"[...{surround}.querySelectorAll('.pin-tabs button')]"
                      ".find(b => b.textContent === 'live').click()")
 
@@ -5046,10 +5048,14 @@ def check_meter_layouts(browser, good):
                           "channels": len(positions), "interleaved": True,
                           "positions": positions, "shown": len(positions),
                           "levels": [{"peak": [-12.0], "rms": [-15.0],
-                                      "clipped": 0, "clipped_total": 0,
+                                      "clipped": 0,
+                                      # A long count: the bars keep their
+                                      # width.
+                                      "clipped_total": 456000
+                                      if name == "m8" and c == 0 else 0,
                                       "silent_for": None,
                                       "digital_silence": False}
-                                     for _ in positions]})
+                                     for c in range(len(positions))]})
         messages += [{"type": "pads", "protocol": 1, "time": at,
                       "pads": pads},
                      {"type": "audio", "protocol": 1, "time": at,
@@ -5102,7 +5108,21 @@ def check_meter_layouts(browser, good):
             widths = browser.eval(f"[...{c}.querySelectorAll('.channel-table "
                                   "td.col-level .meter-bar')].map(b => "
                                   "b.getBoundingClientRect().width)")
-            assert len(widths) == count and min(widths) > 30, (name, widths)
+            assert len(widths) == count and min(widths) > 30 and \
+                max(widths) - min(widths) < 1, (name, widths)
+            assert browser.eval(f"(() => {{ const l = {c}.querySelector("
+                                "'.pin-channels .pin-list'); return "
+                                "l.scrollWidth <= l.clientWidth; })()"), name
+            if name == "m8":
+                state = f"{c}.querySelector('.channel-table td.col-state')"
+                assert browser.eval(f"{state}.textContent") == "clip"
+                assert browser.eval(f"{state}.dataset.tip") == \
+                    "456,000 samples clipped since pinned"
+            # The values fit (not cut with an ellipsis).
+            cut = browser.eval(f"[...{c}.querySelectorAll('.channel-table "
+                               "td:not(.col-level)')].filter(t => "
+                               "t.scrollWidth > t.clientWidth).length")
+            assert cut == 0, (name, cut)
             browser.eval(f"[...{c}.querySelectorAll('.pin-tabs button')]"
                          ".find(b => b.textContent === 'live').click()")
         if layout == "v":
