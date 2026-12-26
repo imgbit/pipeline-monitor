@@ -255,11 +255,15 @@ export class AudioMeter {
       if (col !== "level")
         th.addEventListener("click", () => this.sortBy(col));
     }
-    // The ch column as wide as its longest name ("24 BFR"), the bars the
-    // rest.
-    const longest = Math.max(...entry.positions.map((p, i) =>
-      (/^\d+$/.test(p) ? p : `${i + 1} ${p}`).length));
-    head.firstChild.style.width = `${Math.max(2, longest) * 7 + 8}px`;
+    // The ch column as wide as its longest name ("10 LFE2"), measured in
+    // the table's font; the bars the rest.
+    const ctx = document.createElement("canvas").getContext("2d");
+    const style = getComputedStyle(this.table);
+    ctx.font = `${style.fontSize} ${style.fontFamily}`;
+    const longest = Math.max(ctx.measureText("ch").width,
+      ...entry.positions.map((p, i) => ctx.measureText(/^\d+$/.test(p) ? p
+        : `${i + 1} ${p}`).width));
+    head.firstChild.style.width = `${Math.ceil(longest) + 8}px`;
     // Names that do not fit under narrow bars: every second one lower.
     const named = entry.positions.some((p) => !/^\d+$/.test(p));
     this.bars.classList.toggle("stagger", this.mode === "v" && named &&

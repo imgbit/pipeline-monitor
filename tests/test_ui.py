@@ -5113,7 +5113,8 @@ def check_meter_layouts(browser, good):
             widths = browser.eval(f"[...{c}.querySelectorAll('.channel-table "
                                   "td.col-level .meter-bar')].map(b => "
                                   "b.getBoundingClientRect().width)")
-            assert len(widths) == count and min(widths) > 30 and \
+            # Room left for a scrollbar that stays (about 15 px).
+            assert len(widths) == count and min(widths) > 40 and \
                 max(widths) - min(widths) < 1, (name, widths)
             assert browser.eval(f"(() => {{ const l = {c}.querySelector("
                                 "'.pin-channels .pin-list'); return "
@@ -5137,9 +5138,10 @@ def check_meter_layouts(browser, good):
                 assert browser.eval(f"{state}.textContent") == "clip"
                 assert browser.eval(f"{state}.dataset.tip") == \
                     "456,000 samples clipped since pinned"
-            # The values fit (not cut with an ellipsis).
+            # The values and the column names fit (not cut).
             cut = browser.eval(f"[...{c}.querySelectorAll('.channel-table "
-                               "td:not(.col-level)')].filter(t => "
+                               "td:not(.col-level), .channel-table th')]"
+                               ".filter(t => "
                                "t.scrollWidth > t.clientWidth).length")
             assert cut == 0, (name, cut)
             browser.eval(f"[...{c}.querySelectorAll('.pin-tabs button')]"
