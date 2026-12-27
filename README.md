@@ -18,8 +18,9 @@ variable, without changing your application, and open http://127.0.0.1:8765/.
 - Problems found and named in plain words: a stream that stopped, a frozen
   or black picture, silence, clipping, full queues, dropped frames, losses
   on SRT, RTP and WebRTC, and more
-- A look inside: pin any pad to see its picture, sound levels, timestamps
-  and metadata; latency and CPU per element
+- A look inside: pin any pad to see its picture, sound levels (every
+  channel, mono to 22.2 and beyond), timestamps and metadata; latency and
+  CPU per element
 - Charts of any value over time, saved as PNG, SVG or CSV
 - Recordings of a run, or only of the moments around each problem, to play
   back later or send to someone
@@ -36,8 +37,8 @@ Packages are attached to every [release](https://github.com/imgbit/pipeline-moni
 On Ubuntu 24.04:
 
 ```sh
-curl -LO https://github.com/imgbit/pipeline-monitor/releases/download/v0.21.0/pipeline-monitor_0.21.0-1.ubuntu24.04_amd64.deb
-sudo apt install ./pipeline-monitor_0.21.0-1.ubuntu24.04_amd64.deb \
+curl -LO https://github.com/imgbit/pipeline-monitor/releases/download/v0.22.0/pipeline-monitor_0.22.0-1.ubuntu24.04_amd64.deb
+sudo apt install ./pipeline-monitor_0.22.0-1.ubuntu24.04_amd64.deb \
   gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
 ```
 
@@ -66,11 +67,11 @@ pipeline-monitor next to it.
 
 ```powershell
 winget install gstreamerproject.gstreamer
-Invoke-WebRequest https://github.com/imgbit/pipeline-monitor/releases/download/v0.21.0/pipeline-monitor-0.21.0-windows-msvc-x86_64.zip -OutFile pipeline-monitor.zip
+Invoke-WebRequest https://github.com/imgbit/pipeline-monitor/releases/download/v0.22.0/pipeline-monitor-0.22.0-windows-msvc-x86_64.zip -OutFile pipeline-monitor.zip
 Expand-Archive pipeline-monitor.zip $env:LOCALAPPDATA
 ```
 
-It unpacks into `%LOCALAPPDATA%\pipeline-monitor-0.21.0-windows-msvc-x86_64`.
+It unpacks into `%LOCALAPPDATA%\pipeline-monitor-0.22.0-windows-msvc-x86_64`.
 To update, unpack a newer zip the same way.
 
 On macOS with the official GStreamer.framework (Apple Silicon and Intel),
@@ -89,7 +90,7 @@ built yourself, e.g. with Cerbero), build from source.
 
 ```sh
 docker build -t pipeline-monitor -f packaging/docker/Dockerfile \
-  https://github.com/imgbit/pipeline-monitor.git#v0.21.0
+  https://github.com/imgbit/pipeline-monitor.git#v0.22.0
 docker run --rm -p 127.0.0.1:8765:8765 pipeline-monitor
 ```
 
@@ -150,7 +151,7 @@ On Windows, in a new PowerShell window (GStreamer's installer sets
 
 ```powershell
 $env:PATH = "$env:GSTREAMER_1_0_ROOT_MSVC_X86_64\bin;$env:PATH"
-$env:GST_PLUGIN_PATH = "$env:LOCALAPPDATA\pipeline-monitor-0.21.0-windows-msvc-x86_64"
+$env:GST_PLUGIN_PATH = "$env:LOCALAPPDATA\pipeline-monitor-0.22.0-windows-msvc-x86_64"
 $env:GST_TRACERS = "pipeline-monitor"
 gst-launch-1.0 videotestsrc is-live=true ! videoconvert ! autovideosink
 ```
