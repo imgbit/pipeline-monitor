@@ -2,7 +2,7 @@
 
 See a running GStreamer pipeline live in your browser.
 
-![pipeline-monitor recording a pipeline: a pinned video pad showing its picture (colour bars with an orange ball), a pinned audio pad with its stereo level meter, and latency under every element](.github/screenshot.png)
+![pipeline-monitor recording a pipeline: a pinned video pad showing its picture (colour bars with an orange ball), a pinned audio pad with its 5.1 level meter, one channel silent, and latency under every element](.github/screenshot.png)
 
 Short videos: [Fix your GStreamer pipeline](https://www.youtube.com/playlist?list=PLHYOr70akpmI)
 on YouTube, one problem per episode.

@@ -39,8 +39,14 @@ SHOT_PIPELINE = (
     "videotestsrc is-live=true pattern=ball foreground-color=0xffff8a00 "
     "background-color=0x00000000 ! "
     "video/x-raw,format=BGRA,width=160,height=120 ! mix. "
-    "audiomixer name=amix ! audio/x-raw,channels=2 ! queue name=sound ! "
-    "fakesink sync=true "
+    # 5.1 (FL FR C LFE RL RR), each channel at its own level and RR silent:
+    # its problem border shows.
+    "audiomixer name=amix ! audio/x-raw,channels=2 ! "
+    "audiomixmatrix in-channels=2 out-channels=6 channel-mask=0x3f "
+    "matrix=\"<<(double)1,(double)0>,<(double)0,(double)0.8>,"
+    "<(double)0.5,(double)0.5>,<(double)0.15,(double)0.15>,"
+    "<(double)0.6,(double)0>,<(double)0,(double)0>>\" ! "
+    "queue name=sound ! fakesink name=speakers sync=true "
     "audiotestsrc is-live=true freq=440 volume=0.3 ! amix. "
     "audiotestsrc is-live=true freq=441 volume=0.3 ! amix.")
 TRANSFORM = "document.querySelector('#graph > g').getAttribute('transform')"
@@ -6431,9 +6437,10 @@ def screenshot(browser, url, path):
     browser.click("#measure-all")
     browser.wait("document.querySelectorAll('#graph .latency-text').length "
                  ">= 5", timeout=6)
-    # The picture and the meter: the two queues' outputs pinned.
-    for name in ("display", "sound"):
-        port = browser.eval(pad_id_expression(name, "src"))
+    # The picture (the display queue's output) and the meter (the speakers'
+    # input, where silence is a problem).
+    for name, pad in (("display", "src"), ("speakers", "sink")):
+        port = browser.eval(pad_id_expression(name, pad))
         cards = "document.querySelectorAll('.pin-card').length"
         n = browser.eval(cards)
         assert browser.click_until(f'#graph [data-port="p{port}"]',
@@ -6460,7 +6467,10 @@ def screenshot(browser, url, path):
     browser.call("Input.dispatchMouseEvent", type="mouseReleased", x=1030,
                  y=70, button="left", buttons=0, clickCount=1)
     browser.call("Input.dispatchMouseEvent", type="mouseMoved", x=5, y=700)
-    time.sleep(3)
+    # RR's silence found: its bar has the problem border.
+    assert browser.wait("!!document.querySelector('.pin-card "
+                        ".meter-bar.vertical.problem-silent')", timeout=15)
+    time.sleep(2)
     browser.screenshot(path)
 
 
@@ -6504,7 +6514,8 @@ def main():
 
     profile = tempfile.mkdtemp(prefix="pm-ui-test-")
     if shot:
-        server, url = start_server(serve, SHOT_PIPELINE)
+        server, url = start_server(serve, SHOT_PIPELINE,
+                                   extra="silence-after=3s")
     else:
         server, url = start_server(serve, PIPELINE, "--warnings", "--flow-log",
                                    debug="2")
