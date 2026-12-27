@@ -32,8 +32,8 @@ SITE_TITLE = "pipeline-monitor: see a running GStreamer pipeline live"
 SITE_DESCRIPTION = (
     "A GStreamer tracer that shows a running pipeline live in the browser: "
     "the graph, states and caps, problems such as failed negotiation or "
-    "blocked data, queue levels, latency and CPU per thread. Try the demo "
-    "recordings, no install needed.")
+    "blocked data, queue levels, latency and CPU per thread, and audio "
+    "levels for every channel. Try the demo recordings, no install needed.")
 
 
 # Visits counted without cookies (GoatCounter; it does not count localhost).
@@ -86,8 +86,8 @@ GUIDE = [
      "macOS, Windows), turn it on with GST_TRACERS=pipeline-monitor and open "
      "a running GStreamer pipeline in your browser."),
     ("tour", "Tour", "What every part of pipeline-monitor's page shows: the "
-     "graph, threads, problems, queue levels, pinned pads, latency, "
-     "performance and recordings."),
+     "graph, threads, problems, queue levels, pinned pads (pictures, audio "
+     "meters), latency, performance and recordings."),
     ("options", "Options", "pipeline-monitor's options: port, recordings, "
      "recording from the start, waiting for the page, opening it from "
      "another machine, and the pipeline-monitor command, also as text in "
@@ -261,6 +261,9 @@ it on with the environment variable GST_TRACERS=pipeline-monitor: the
 program needs no changes. It serves a page on 127.0.0.1 (the address is
 printed) that shows the running pipeline live. It can record a run to a
 file that opens in the same viewer, also on this site without installing.
+A pinned audio pad shows a level meter for every channel, from mono and
+stereo to 5.1, 7.1.4 and 22.2 (named from the channel mask) and up to 256
+channels, and silent channels and clipping are found per channel.
 
 Install: packages for Ubuntu 24.04, Debian 12 and 13 (amd64, arm64), Homebrew
 (brew install imgbit/tap/pipeline-monitor), and the official GStreamer on
