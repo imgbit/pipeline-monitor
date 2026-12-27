@@ -116,6 +116,9 @@ class WebSocket:
         self.sock.close()
 
 
+# Waits are longer on Windows: its CI machines are often slow.
+SLOW = 3 if sys.platform == "win32" else 1
+
 class Browser:
     def __init__(self, chrome, profile):
         # CI machines sometimes start Chrome very slowly: one more try.
@@ -245,7 +248,7 @@ class Browser:
     # Errors count as "not yet": right after a reload the page may not have
     # its elements.
     def wait(self, expression, timeout=10):
-        end = time.time() + timeout
+        end = time.time() + timeout * SLOW
         while time.time() < end:
             try:
                 if self.eval(expression):

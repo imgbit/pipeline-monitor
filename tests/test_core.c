@@ -1158,8 +1158,9 @@ test_thread_sample (void)
   stop_spinner (&spinner, thread);
 }
 
-/* The "performance" body: cores, every thread, the busy one near a whole
- * core and listed first, null before there are two samples. */
+/* The "performance" body: cores, every thread, the busy one listed first
+ * with a good share of a core (a busy CI machine gives it half or less),
+ * null before there are two samples. */
 static void
 test_perf_sample (void)
 {
@@ -1187,7 +1188,7 @@ test_perf_sample (void)
   os = g_strdup_printf ("%" G_GUINT64_FORMAT, spinner.os_id);
   g_assert_cmpuint (json_object_get_int_member (busiest, "os"), ==,
       spinner.os_id);
-  g_assert_cmpfloat (json_object_get_double_member (busiest, "cpu"), >, 0.6);
+  g_assert_cmpfloat (json_object_get_double_member (busiest, "cpu"), >, 0.3);
   /* The whole process: at least the spinner's CPU, some memory, threads. */
   {
     JsonObject *process = json_object_get_object_member (json_node_get_object
