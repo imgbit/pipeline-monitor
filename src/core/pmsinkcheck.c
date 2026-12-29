@@ -558,6 +558,16 @@ audio_buffer (PmSinkCheck * check, GstBuffer * buffer, gint64 now)
   }
 }
 
+void
+pm_sink_check_sync_reset (PmSinkCheck * check)
+{
+  g_mutex_lock (&check->lock);
+  pm_sync_video_init (&check->sync_video);
+  pm_sync_audio_init (&check->sync_audio);
+  check->fresh = FALSE;
+  g_mutex_unlock (&check->lock);
+}
+
 PmSinkCheckKind
 pm_sink_check_kind (PmSinkCheck * check)
 {

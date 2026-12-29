@@ -48,9 +48,11 @@ void pm_sinks_set_sync_test (gboolean on);
 gboolean pm_sinks_sync_test (void);
 
 /* Each video sink with each audio sink of the same pipeline: their
- * offset from the test signal (nothing when sync-test is off). */
+ * offset from the test signal (nothing when sync-test is off). STAMPED:
+ * one of them does not wait for the clock (an appsink handing frames on):
+ * the offset is the timestamps' alone. */
 typedef void (*PmSinksSyncFunc) (PmElementRef * video, PmElementRef * audio,
-    const PmSyncResult * result, gpointer data);
+    const PmSyncResult * result, gboolean stamped, gpointer data);
 void pm_sinks_sync_pairs (PmModel * model, gint64 now_us,
     PmSinksSyncFunc func, gpointer data);
 

@@ -1086,7 +1086,7 @@ ms_text (gint64 ns)
  * the tolerance, over the last pairs (not one alone). */
 static void
 sync_found (PmElementRef * video, PmElementRef * audio,
-    const PmSyncResult * r, gpointer data)
+    const PmSyncResult * r, gboolean stamped, gpointer data)
 {
   SyncFound *found = data;
   gboolean late = r->mean > 0;
@@ -1107,9 +1107,12 @@ sync_found (PmElementRef * video, PmElementRef * audio,
   f = finding_new ("av-sync", PM_WARNING, video->id, video->path, 0, NULL);
   g_free (f->id);
   f->id = g_strdup_printf ("av-sync:%s+%s", video->path, audio->path);
-  f->text = g_strdup_printf ("Audio and video %s apart at %s and %s: audio "
-      "%s (the test signal, as played%s)", apart, video->path, audio->path,
-      late ? "late" : "early", drawn ? drawn : "");
+  f->text = stamped ? g_strdup_printf ("Audio and video %s apart at %s and "
+      "%s: audio %s (the test signal, in the timestamps: a sink does not "
+      "wait for the clock)", apart, video->path, audio->path,
+      late ? "late" : "early") : g_strdup_printf ("Audio and video %s apart "
+      "at %s and %s: audio %s (the test signal, as played%s)", apart,
+      video->path, audio->path, late ? "late" : "early", drawn ? drawn : "");
   f->hint = g_strdup ("A delay on one side only: a ts-offset or a latency "
       "on one sink, a slow branch drawing video late, timestamps moved "
       "on one stream (an encoder's delay not taken off, an offset on a "

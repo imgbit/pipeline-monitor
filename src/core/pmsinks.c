@@ -143,6 +143,14 @@ pm_sinks_push_segment (GstPad * pad, PmPushTiming * t, GstEvent * event)
   gst_event_parse_segment (event, &segment);
   gst_segment_copy_into (segment, &s->segment);
   s->last_running = GST_CLOCK_TIME_NONE;
+  /* A seek or flush: running times start again; events before it are not
+   * compared with those after. */
+  if (g_atomic_int_get (&sync_test)) {
+    pm_sink_check_sync_reset (s->check);
+    g_mutex_lock (&s->lock);
+    s->track.n = 0;
+    g_mutex_unlock (&s->lock);
+  }
   /* As the sink gets it: the pads' offsets are applied after this hook,
    * the pushing pad's on the way out, the sink pad's on the way in. The
    * pushing pad's lock may be held here (GStreamer 1.26.0-1.26.3), so its
@@ -177,9 +185,9 @@ pm_sinks_sync_test (void)
 
 /* The flashes or beeps starting in a buffer of this running time, as
  * played: at their time with the sink's latency and offset; video drawn
- * late (it came after that): when it came; a sink not syncing plays them
- * as they come. ARRIVAL: the buffer's arrival in running time (NONE: no
- * clock). */
+ * late (it came after that): when it came. (A sink not syncing is paired
+ * by the timestamps.) ARRIVAL: the buffer's arrival in running time
+ * (NONE: no clock). */
 static void
 sync_events (PmSinkTiming * s, GstBuffer * buffer, GstClockTime running,
     GstClockTime arrival, gboolean sync)
@@ -202,9 +210,7 @@ sync_events (PmSinkTiming * s, GstBuffer * buffer, GstClockTime running,
       GstClockTime came = arrival + (events[i] > running ?
           events[i] - running : 0);
 
-      if (!sync) {
-        e.played = came;
-      } else if (video && (GstClockTimeDiff) came > intended) {
+      if (sync && video && (GstClockTimeDiff) came > intended) {
         e.late = came - e.played;
         e.played = came;
       }
@@ -388,7 +394,7 @@ typedef struct
 {
   PmElementRef *ref;
   GstObject *top;
-  gboolean video;
+  gboolean video, sync;
   PmSyncTrack track;
 } SyncSink;
 
@@ -415,6 +421,7 @@ sync_sinks (GPtrArray * found, gint64 now_us)
     memset (&one, 0, sizeof (one));
     one.ref = ref;
     one.video = kind == PM_SINK_CHECK_VIDEO;
+    one.sync = gst_base_sink_get_sync (GST_BASE_SINK (ref->element));
     for (o = GST_OBJECT (ref->element); GST_OBJECT_PARENT (o) != NULL;
         o = GST_OBJECT_PARENT (o));
     one.top = o;
@@ -445,12 +452,24 @@ pm_sinks_sync_pairs (PmModel * model, gint64 now_us, PmSinksSyncFunc func,
     for (a = 0; a < sinks->len; a++) {
       SyncSink *sv = &g_array_index (sinks, SyncSink, v);
       SyncSink *sa = &g_array_index (sinks, SyncSink, a);
+      gboolean stamped = !sv->sync || !sa->sync;
+      PmSyncTrack tv, ta;
       PmSyncResult r;
+      guint i;
 
       if (!sv->video || sa->video || sv->top != sa->top)
         continue;
-      pm_sync_pair (&sv->track, &sa->track, &r);
-      func (sv->ref, sa->ref, &r, data);
+      tv = sv->track;
+      ta = sa->track;
+      /* Not played by the clock: by the timestamps alone. */
+      for (i = 0; stamped && i < tv.n; i++) {
+        tv.events[i].played = tv.events[i].stamped;
+        tv.events[i].late = 0;
+      }
+      for (i = 0; stamped && i < ta.n; i++)
+        ta.events[i].played = ta.events[i].stamped;
+      pm_sync_pair (&tv, &ta, &r);
+      func (sv->ref, sa->ref, &r, stamped, data);
     }
   g_array_unref (sinks);
   g_ptr_array_unref (found);
@@ -458,7 +477,7 @@ pm_sinks_sync_pairs (PmModel * model, gint64 now_us, PmSinksSyncFunc func,
 
 static void
 append_pair (PmElementRef * video, PmElementRef * audio,
-    const PmSyncResult * r, gpointer data)
+    const PmSyncResult * r, gboolean stamped, gpointer data)
 {
   GString *json = data;
   static const gchar *status[] = { "no-signal", "unpaired", "measured" };
@@ -466,7 +485,8 @@ append_pair (PmElementRef * video, PmElementRef * audio,
   g_string_append_c (json, '{');
   pm_json_append_member_string (json, "video", video->path);
   pm_json_append_member_string (json, "audio", audio->path);
-  g_string_append_printf (json, "\"status\":\"%s\",", status[r->status]);
+  g_string_append_printf (json, "\"status\":\"%s\",\"basis\":\"%s\",",
+      status[r->status], stamped ? "timestamps" : "played");
   if (r->status == PM_SYNC_MEASURED)
     g_string_append_printf (json, "\"offset\":%" G_GINT64_FORMAT
         ",\"stamped\":%" G_GINT64_FORMAT ",\"video_late\":%" G_GINT64_FORMAT

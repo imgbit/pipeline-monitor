@@ -186,6 +186,93 @@ test_source (void)
   check_source ("60/1", "audioconvert ! audio/x-raw,format=F32LE");
 }
 
+/* Not live, seeked to 41 s: from there on every event, at its time (the
+ * running time starts at the seek), flash and beep together; seeking is
+ * refused live. */
+static void
+test_source_seek (void)
+{
+  GstElement *pipeline = gst_parse_launch ("pmsyncsrc name=s "
+      "duration=52000000000 s.video ! fakesink name=v sync=false "
+      "signal-handoffs=true s.audio ! fakesink name=a sync=false "
+      "signal-handoffs=true", NULL);
+  GstElement *v = gst_bin_get_by_name (GST_BIN (pipeline), "v");
+  GstElement *a = gst_bin_get_by_name (GST_BIN (pipeline), "a");
+  GstClockTime seek = 41 * GST_SECOND;
+  GstMessage *msg;
+  Found f;
+  guint n = 0;
+  guint64 e;
+
+  pm_sync_video_init (&f.video);
+  pm_sync_audio_init (&f.audio);
+  f.flashes = g_array_new (FALSE, FALSE, sizeof (GstClockTime));
+  f.beeps = g_array_new (FALSE, FALSE, sizeof (GstClockTime));
+  g_signal_connect (v, "handoff", G_CALLBACK (on_video), &f);
+  g_signal_connect (a, "handoff", G_CALLBACK (on_audio), &f);
+  gst_element_set_state (pipeline, GST_STATE_PAUSED);
+  g_assert_cmpint (gst_element_get_state (pipeline, NULL, NULL,
+          10 * GST_SECOND), ==, GST_STATE_CHANGE_SUCCESS);
+  g_assert_true (gst_element_seek_simple (pipeline, GST_FORMAT_TIME,
+          GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE, seek));
+  /* What came before the seek is not counted. */
+  g_array_set_size (f.flashes, 0);
+  g_array_set_size (f.beeps, 0);
+  pm_sync_video_init (&f.video);
+  pm_sync_audio_init (&f.audio);
+  gst_element_set_state (pipeline, GST_STATE_PLAYING);
+  msg = gst_bus_timed_pop_filtered (GST_ELEMENT_BUS (pipeline),
+      60 * GST_SECOND, GST_MESSAGE_EOS | GST_MESSAGE_ERROR);
+  g_assert_nonnull (msg);
+  g_assert_cmpint (GST_MESSAGE_TYPE (msg), ==, GST_MESSAGE_EOS);
+  gst_message_unref (msg);
+  gst_element_set_state (pipeline, GST_STATE_NULL);
+
+  /* The events from 41 s (at least 150 ms after it: the beep is looked
+   * for after 100 ms of quiet) to the end, 52 s. */
+  for (e = 0; pm_sync_frame_time (pm_sync_event_frame (e, 30, 1), 30, 1) <
+      52 * GST_SECOND; e++) {
+    GstClockTime t = pm_sync_frame_time (pm_sync_event_frame (e, 30, 1), 30,
+        1);
+
+    if (t < seek + 150 * GST_MSECOND)
+      continue;
+    g_assert_cmpuint (n, <, f.flashes->len);
+    g_assert_cmpuint (g_array_index (f.flashes, GstClockTime, n) + seek, ==,
+        t);
+    g_assert_cmpuint (g_array_index (f.beeps, GstClockTime, n) + seek, >=, t);
+    g_assert_cmpuint (g_array_index (f.beeps, GstClockTime, n) + seek, <=,
+        t + 100 * GST_USECOND);
+    n++;
+  }
+  g_assert_cmpuint (n, >, 3);
+  g_assert_cmpuint (f.flashes->len, ==, n);
+  g_assert_cmpuint (f.beeps->len, ==, n);
+  g_array_free (f.flashes, TRUE);
+  g_array_free (f.beeps, TRUE);
+  gst_object_unref (v);
+  gst_object_unref (a);
+  gst_object_unref (pipeline);
+
+  /* Live: not seekable. */
+  pipeline = gst_parse_launch ("pmsyncsrc name=s is-live=true s.video ! "
+      "fakesink s.audio ! fakesink", NULL);
+  gst_element_set_state (pipeline, GST_STATE_PLAYING);
+  g_assert_cmpint (gst_element_get_state (pipeline, NULL, NULL,
+          10 * GST_SECOND), ==, GST_STATE_CHANGE_SUCCESS);
+  {
+    GstQuery *q = gst_query_new_seeking (GST_FORMAT_TIME);
+    gboolean seekable = TRUE;
+
+    g_assert_true (gst_element_query (pipeline, q));
+    gst_query_parse_seeking (q, NULL, &seekable, NULL, NULL);
+    g_assert_false (seekable);
+    gst_query_unref (q);
+  }
+  gst_element_set_state (pipeline, GST_STATE_NULL);
+  gst_object_unref (pipeline);
+}
+
 /* A flash a codec smeared over two frames: placed between them, by how
  * bright the first already is. */
 static void
@@ -493,6 +580,7 @@ main (int argc, char **argv)
   g_test_add_func ("/sync/smeared-flash", test_smeared_flash);
   g_test_add_func ("/sync/beep", test_beep);
   g_test_add_func ("/sync/source", test_source);
+  g_test_add_func ("/sync/source-seek", test_source_seek);
   g_test_add_func ("/sync/recognise", test_recognise);
   g_test_add_func ("/sync/ordinary-content", test_ordinary_content);
   g_test_add_func ("/sync/pair-offsets", test_pair_offsets);

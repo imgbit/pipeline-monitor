@@ -11,6 +11,10 @@
 #include <string.h>
 
 #define MS GST_MSECOND
+/* As played, on a machine running all the pipelines at once (and slower
+ * CI machines): frames now and then drawn a little late. The arithmetic
+ * itself is checked to 1 ms in test_sync. */
+#define NEAR (5 * MS)
 /* Small pictures: many pipelines at once. */
 #define SMALL "video/x-raw,width=160,height=120"
 
@@ -169,6 +173,23 @@ static const Scenario scenarios[] = {
   {"ended", "pmsyncsrc name=s is-live=true duration=8000000000 s.video ! "
         "%s ! fakesink name=ended-v sync=true s.audio ! fakesink "
         "name=ended-a sync=true ts-offset=100000000", NULL, 0, NULL},
+  /* A sink that does not wait for the clock (an appsink handing frames
+   * on): by the timestamps. */
+  {"video-nosync", "pmsyncsrc name=s is-live=true s.video ! %s ! "
+        "fakesink name=nosync-v sync=false s.audio ! fakesink "
+        "name=nosync-a sync=true ts-offset=100000000", NULL, 0, NULL},
+  {"both-nosync", "pmsyncsrc name=s is-live=true s.video ! %s ! "
+        "fakesink name=nosync2-v sync=false s.audio ! identity "
+        "name=nosync2-id ! fakesink name=nosync2-a sync=false", "nosync2-id",
+      2000 * MS, NULL},
+  /* Two video sinks, an audio sink and a text sink: each video sink with
+   * the audio sink; the text sink with none. */
+  {"multi", "pmsyncsrc name=s is-live=true s.video ! %s ! tee name=vt "
+        "vt. ! queue ! fakesink name=multi-v1 sync=true vt. ! queue ! "
+        "fakesink name=multi-v2 sync=true ts-offset=100000000 s.audio ! "
+        "fakesink name=multi-a sync=true fakesrc is-live=true sync=true "
+        "datarate=80 sizetype=fixed sizemax=8 ! text/x-raw,format=utf8 ! "
+        "fakesink name=multi-subs sync=false", NULL, 0, NULL},
   {"codecs", "pmsyncsrc name=s is-live=true s.video ! %s ! x264enc "
         "tune=zerolatency speed-preset=ultrafast ! avdec_h264 ! fakesink "
         "name=codec-v sync=true s.audio ! audioconvert ! avenc_aac ! "
@@ -255,7 +276,9 @@ wait_for_all (void)
   {"vshift2-v", "vshift2-a"}, {"drawn-v", "drawn-a"},
   {"fps25-v", "fps25-a"}, {"fps2997-v", "fps2997-a"},
   {"fps60-v", "fps60-a"}, {"two-v", "two-a0"}, {"two-v", "two-a1"},
-  {"apart-v", "apart-a1"}, {"apart-x", "apart-a2"}
+  {"apart-v", "apart-a1"}, {"apart-x", "apart-a2"},
+  {"nosync-v", "nosync-a"}, {"nosync2-v", "nosync2-a"},
+  {"multi-v1", "multi-a"}, {"multi-v2", "multi-a"}
   };
   gint64 end = g_get_monotonic_time () + 60 * G_USEC_PER_SEC;
   JsonNode *levels = NULL;
@@ -348,23 +371,23 @@ test_scenarios (void)
   findings = get_json ("/api/findings");
 
   /* Tolerances: itu 45 late / 125 early, ebu 40 / 60, custom 20 / 20. */
-  expect_pair (levels, findings, "sync-v", "sync-a", 0, 1 * MS, FALSE);
-  expect_pair (levels, findings, "late100-v", "late100-a", 100 * MS, 1 * MS,
+  expect_pair (levels, findings, "sync-v", "sync-a", 0, NEAR, FALSE);
+  expect_pair (levels, findings, "late100-v", "late100-a", 100 * MS, NEAR,
       TRUE);
   expect_pair (levels, findings, "early100-v", "early100-a", -100 * MS,
-      1 * MS, ebu || custom);
-  expect_pair (levels, findings, "late30-v", "late30-a", 30 * MS, 1 * MS,
+      NEAR, ebu || custom);
+  expect_pair (levels, findings, "late30-v", "late30-a", 30 * MS, NEAR,
       custom);
   /* Whole gaps a fixed period would read as "in sync"; 1.5 s it would
    * read 0.5 s the other way. */
-  expect_pair (levels, findings, "shift2-v", "shift2-a", 2000 * MS, 1 * MS,
+  expect_pair (levels, findings, "shift2-v", "shift2-a", 2000 * MS, NEAR,
       TRUE);
-  expect_pair (levels, findings, "shift4-v", "shift4-a", 4000 * MS, 1 * MS,
+  expect_pair (levels, findings, "shift4-v", "shift4-a", 4000 * MS, NEAR,
       TRUE);
   expect_pair (levels, findings, "shift15-v", "shift15-a", 1500 * MS,
-      1 * MS, TRUE);
+      NEAR, TRUE);
   expect_pair (levels, findings, "vshift2-v", "vshift2-a", -2000 * MS,
-      1 * MS, TRUE);
+      NEAR, TRUE);
   /* Video drawn about 20 ms late: meant 50 ms before audio, shown that
    * much later; not in the timestamps. */
   p = pair_of (levels, "drawn-v", "drawn-a");
@@ -377,18 +400,36 @@ test_scenarios (void)
   expect_pair (levels, findings, "drawn-v", "drawn-a", 50 * MS - drawn,
       5 * MS, custom);
   /* Frame rates and audio formats. */
-  expect_pair (levels, findings, "fps25-v", "fps25-a", 0, 1 * MS, FALSE);
-  expect_pair (levels, findings, "fps2997-v", "fps2997-a", 0, 1 * MS, FALSE);
-  expect_pair (levels, findings, "fps60-v", "fps60-a", 0, 1 * MS, FALSE);
+  expect_pair (levels, findings, "fps25-v", "fps25-a", 0, NEAR, FALSE);
+  expect_pair (levels, findings, "fps2997-v", "fps2997-a", 0, NEAR, FALSE);
+  expect_pair (levels, findings, "fps60-v", "fps60-a", 0, NEAR, FALSE);
   /* One video sink, two audio sinks: each its own pair. */
-  expect_pair (levels, findings, "two-v", "two-a0", 0, 1 * MS, FALSE);
-  expect_pair (levels, findings, "two-v", "two-a1", 100 * MS, 1 * MS, TRUE);
+  expect_pair (levels, findings, "two-v", "two-a0", 0, NEAR, FALSE);
+  expect_pair (levels, findings, "two-v", "two-a1", 100 * MS, NEAR, TRUE);
   /* Sinks of other pipelines are not paired. */
-  expect_pair (levels, findings, "apart-v", "apart-a1", 0, 1 * MS, FALSE);
-  expect_pair (levels, findings, "apart-x", "apart-a2", 500 * MS, 1 * MS,
+  expect_pair (levels, findings, "apart-v", "apart-a1", 0, NEAR, FALSE);
+  expect_pair (levels, findings, "apart-x", "apart-a2", 500 * MS, NEAR,
       TRUE);
   g_assert_null (pair_of (levels, "apart-v", "apart-a2"));
   g_assert_null (pair_of (levels, "apart-x", "apart-a1"));
+  /* A sink not syncing: the timestamps, not the audio sink's 100 ms
+   * offset; both not syncing, audio timestamps 2 s later. */
+  expect_pair (levels, findings, "nosync-v", "nosync-a", 0, 1 * MS, FALSE);
+  expect_pair (levels, findings, "nosync2-v", "nosync2-a", 2000 * MS, 1 * MS,
+      TRUE);
+  p = pair_of (levels, "nosync-v", "nosync-a");
+  g_assert_cmpstr (json_object_get_string_member (p, "basis"), ==,
+      "timestamps");
+  json_object_unref (p);
+  p = pair_of (levels, "late100-v", "late100-a");
+  g_assert_cmpstr (json_object_get_string_member (p, "basis"), ==, "played");
+  json_object_unref (p);
+  /* Two video sinks, one audio sink, a text sink. */
+  expect_pair (levels, findings, "multi-v1", "multi-a", 0, NEAR, FALSE);
+  expect_pair (levels, findings, "multi-v2", "multi-a", -100 * MS, NEAR,
+      ebu || custom);
+  g_assert_null (pair_of (levels, "multi-v1", "multi-subs"));
+  g_assert_null (pair_of (levels, "multi-subs", "multi-a"));
   /* Ordinary content (a blinking picture, ticks): never measured, no
    * problem. */
   p = pair_of (levels, "blink-v", "ticks-a");
@@ -409,6 +450,94 @@ test_scenarios (void)
   stop_all ();
   json_node_unref (levels);
   json_node_unref (findings);
+}
+
+/* Polls the pair for up to SECONDS: every number seen within 1 ms of
+ * EXPECTED; TRUE when it is measured with at least MIN pairs, FALSE when
+ * not by then. NO_SIGNAL: set when "no-signal" was seen. */
+static gboolean
+watch_pair (const gchar * video, const gchar * audio, gint64 expected,
+    gint seconds, guint min, gboolean * no_signal)
+{
+  gint64 end = g_get_monotonic_time () + seconds * G_USEC_PER_SEC;
+
+  /* At least one look (SECONDS 0: just one). */
+  do {
+    JsonNode *levels = get_json ("/api/levels");
+    JsonObject *p = pair_of (levels, video, audio);
+    const gchar *status = p ? json_object_get_string_member (p, "status") :
+        NULL;
+    gboolean done = FALSE;
+
+    if (g_strcmp0 (status, "no-signal") == 0 && no_signal)
+      *no_signal = TRUE;
+    if (g_strcmp0 (status, "measured") == 0) {
+      gint64 offset = json_object_get_int_member (p, "offset");
+
+      if (ABS (offset - expected) > NEAR)
+        g_error ("%s + %s: %" G_GINT64_FORMAT " ms, expected %"
+            G_GINT64_FORMAT, video, audio, offset / MS, expected / MS);
+      done = json_object_get_int_member (p, "pairs") >= min;
+    }
+    g_clear_pointer (&p, json_object_unref);
+    g_clear_pointer (&levels, json_node_unref);
+    if (done)
+      return TRUE;
+    if (seconds > 0)
+      g_usleep (G_USEC_PER_SEC / 4);
+  } while (g_get_monotonic_time () < end);
+  return FALSE;
+}
+
+/* A file-like source seeked: right before, never a wrong number while it
+ * finds the signal again ("no signal" meanwhile), right after. */
+static void
+test_seek (void)
+{
+  GstElement *p = gst_parse_launch ("pmsyncsrc name=s s.video ! " SMALL
+      " ! fakesink name=seek-v sync=true s.audio ! fakesink name=seek-a "
+      "sync=true ts-offset=100000000", NULL);
+  gboolean gone = FALSE;
+
+  gst_element_set_state (p, GST_STATE_PLAYING);
+  g_assert_true (watch_pair ("seek-v", "seek-a", 100 * MS, 30, 3, NULL));
+  g_assert_true (gst_element_seek_simple (p, GST_FORMAT_TIME,
+          GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE, 70 * GST_SECOND));
+  /* The new segment reaches the sinks a moment after the seek returns:
+   * "no signal" within 3 s (numbers before it still right), then right
+   * again. */
+  {
+    gint64 end = g_get_monotonic_time () + 3 * G_USEC_PER_SEC;
+
+    while (!gone && g_get_monotonic_time () < end)
+      watch_pair ("seek-v", "seek-a", 100 * MS, 0, G_MAXUINT, &gone);
+  }
+  g_assert_true (gone);
+  g_assert_true (watch_pair ("seek-v", "seek-a", 100 * MS, 30, 3, NULL));
+  gst_element_set_state (p, GST_STATE_NULL);
+  gst_object_unref (p);
+}
+
+/* Paused, then playing again: "no signal" after 6 s without events, then
+ * the same number again. */
+static void
+test_pause (void)
+{
+  GstElement *p = gst_parse_launch ("pmsyncsrc name=s is-live=true s.video "
+      "! " SMALL " ! fakesink name=pause-v sync=true s.audio ! fakesink "
+      "name=pause-a sync=true ts-offset=100000000", NULL);
+  gboolean gone = FALSE;
+
+  gst_element_set_state (p, GST_STATE_PLAYING);
+  g_assert_true (watch_pair ("pause-v", "pause-a", 100 * MS, 30, 3, NULL));
+  gst_element_set_state (p, GST_STATE_PAUSED);
+  g_usleep (8 * G_USEC_PER_SEC);
+  g_assert_false (watch_pair ("pause-v", "pause-a", 100 * MS, 1, 1, &gone));
+  g_assert_true (gone);
+  gst_element_set_state (p, GST_STATE_PLAYING);
+  g_assert_true (watch_pair ("pause-v", "pause-a", 100 * MS, 30, 1, NULL));
+  gst_element_set_state (p, GST_STATE_NULL);
+  gst_object_unref (p);
 }
 
 /* sync-test off: no "sync" in the levels, no problem, the signal or not. */
@@ -464,5 +593,10 @@ main (int argc, char **argv)
     g_test_add_func ("/avsync/off", test_off);
   else
     g_test_add_func ("/avsync/scenarios", test_scenarios);
+  /* Once is enough (they do not depend on the tolerance). */
+  if (!off && g_str_equal (mode, "itu")) {
+    g_test_add_func ("/avsync/seek", test_seek);
+    g_test_add_func ("/avsync/pause", test_pause);
+  }
   return g_test_run ();
 }

@@ -76,6 +76,8 @@ void pm_sink_check_set_sync (PmSinkCheck * check, gboolean sync);
  * EVENTS, at most MAX); how many. */
 guint pm_sink_check_sync (PmSinkCheck * check, GstBuffer * buffer,
     GstClockTime running, GstClockTime * events, guint max);
+/* A new segment (a seek, a flush): the flash and beep looked for anew. */
+void pm_sink_check_sync_reset (PmSinkCheck * check);
 /* What it looks at now. */
 PmSinkCheckKind pm_sink_check_kind (PmSinkCheck * check);
 void pm_sink_check_state (PmSinkCheck * check, gint64 now_us,
