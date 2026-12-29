@@ -12,7 +12,7 @@ G_BEGIN_DECLS
 /* The A/V sync test signal: a white frame and a beep at the same moment,
  * at irregular gaps from a fixed sequence (so a shift of one gap cannot
  * pass for none), repeating. design/av-sync in the internal notes. */
-#define PM_SYNC_GAPS 16
+#define PM_SYNC_GAPS 64
 #define PM_SYNC_BEEP_HZ 1000
 #define PM_SYNC_BEEP (20 * GST_MSECOND)
 /* The beep's amplitude (-6 dBFS). */
@@ -55,6 +55,64 @@ void pm_sync_audio_init (PmSyncAudio * a);
 guint pm_sync_audio_buffer (PmSyncAudio * a, const GstAudioInfo * info,
     GstBuffer * buffer, GstClockTime running, GstClockTime * events,
     guint max);
+
+/* One event as seen at a sink: its timestamp's running time; when it was
+ * played (running time with the sink's latency and offset; video drawn
+ * late: when drawn); how late its video was drawn (0: on time). */
+typedef struct
+{
+  GstClockTime stamped, played, late;
+} PmSyncEvent;
+
+/* The last events at one sink, oldest first: about 84 s, enough to pair
+ * offsets of up to half a cycle (±56 s). */
+#define PM_SYNC_KEEP 48
+/* The newest gaps that must fit, each a single gap (no event missing), and
+ * fit only one place, to recognise the signal: random gaps (a film's cuts)
+ * fit four in a row about once in 13000 tries. */
+#define PM_SYNC_RECOGNISED 4
+/* The pairs the mean and spread are of. */
+#define PM_SYNC_PAIRS 10
+
+typedef struct
+{
+  PmSyncEvent events[PM_SYNC_KEEP];
+  guint n;
+} PmSyncTrack;
+
+void pm_sync_track_add (PmSyncTrack * t, const PmSyncEvent * e);
+
+/* Each kept event's place in the sequence (0 .. PM_SYNC_GAPS - 1; -1:
+ * unknown) into PLACES (t->n of them), from the gaps between their
+ * timestamps (a frame's rounding allowed; before the newest
+ * PM_SYNC_RECOGNISED gaps, up to two events missing in a row); TRUE when
+ * those newest gaps fit, and fit only one place. */
+gboolean pm_sync_track_places (const PmSyncTrack * t, gint * places);
+
+typedef enum
+{
+  /* Not the test signal (yet) on one side or both. */
+  PM_SYNC_NO_SIGNAL,
+  /* The signal on both, but no flash and beep of the same event within
+   * half a cycle of each other. */
+  PM_SYNC_UNPAIRED,
+  PM_SYNC_MEASURED,
+} PmSyncStatus;
+
+typedef struct
+{
+  PmSyncStatus status;
+  /* Audio minus video (ns; positive: audio late) of the newest pair: as
+   * played, and in the timestamps; how late its video was drawn. */
+  gint64 offset, stamped, video_late;
+  /* Of the last PM_SYNC_PAIRS pairs (as played): the mean, and the spread
+   * (the largest minus the smallest); how many pairs. */
+  gint64 mean, spread;
+  guint pairs;
+} PmSyncResult;
+
+void pm_sync_pair (const PmSyncTrack * video, const PmSyncTrack * audio,
+    PmSyncResult * r);
 
 G_END_DECLS
 

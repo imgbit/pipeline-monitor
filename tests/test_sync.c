@@ -11,8 +11,10 @@
 
 #include "pmsync.h"
 
-/* All gaps different and between 1 and 2.5 s; every event on a frame, its
- * time within half a frame of the sequence's, at the usual rates. */
+/* Gaps between 1 and 2.5 s, at least 100 ms apart from each other, every
+ * two in a row a pair found nowhere else (also round the end), none twice
+ * in a row; every event on a frame, its time within half a frame of the
+ * sequence's, at the usual rates. */
 static void
 test_sequence (void)
 {
@@ -23,10 +25,15 @@ test_sequence (void)
   guint64 n, ms = 0;
 
   for (i = 0; i < PM_SYNC_GAPS; i++) {
-    g_assert_cmpuint (pm_sync_gaps_ms[i], >=, 1000);
-    g_assert_cmpuint (pm_sync_gaps_ms[i], <=, 2500);
+    guint a = pm_sync_gaps_ms[i], b = pm_sync_gaps_ms[(i + 1) % PM_SYNC_GAPS];
+
+    g_assert_cmpuint (a, >=, 1000);
+    g_assert_cmpuint (a, <=, 2500);
+    g_assert_cmpuint (a % 100, ==, 0);
+    g_assert_cmpuint (a, !=, b);
     for (j = 0; j < i; j++)
-      g_assert_cmpuint (pm_sync_gaps_ms[i], !=, pm_sync_gaps_ms[j]);
+      g_assert_false (pm_sync_gaps_ms[j] == a &&
+          pm_sync_gaps_ms[(j + 1) % PM_SYNC_GAPS] == b);
   }
   for (r = 0; r < G_N_ELEMENTS (rates); r++) {
     ms = 0;
@@ -241,6 +248,242 @@ test_beep (void)
   g_free (data);
 }
 
+/* Events FIRST .. FIRST + COUNT - 1 of the sequence, on frames at
+ * FPS_N/FPS_D (1000/1: exact), from 10 s; their timestamps SHIFT later,
+ * played LATE after them; the ones in DROP (bits from FIRST) left out;
+ * JITTER added and taken away in turn. */
+static void
+make_track (PmSyncTrack * t, guint64 first, guint count, gint fps_n,
+    gint fps_d, GstClockTimeDiff shift, GstClockTime late, guint64 drop,
+    GstClockTimeDiff jitter)
+{
+  guint i;
+
+  memset (t, 0, sizeof (*t));
+  for (i = 0; i < count; i++) {
+    PmSyncEvent e;
+    GstClockTimeDiff wobble = i % 2 ? jitter : -jitter;
+
+    if (drop & (G_GUINT64_CONSTANT (1) << i))
+      continue;
+    e.stamped = 200 * GST_SECOND + pm_sync_frame_time (pm_sync_event_frame
+        (first + i, fps_n, fps_d), fps_n, fps_d) + shift + wobble;
+    e.late = late;
+    e.played = e.stamped + late;
+    pm_sync_track_add (t, &e);
+  }
+}
+
+static void
+expect_places (const PmSyncTrack * t, guint64 first, guint64 drop)
+{
+  gint places[PM_SYNC_KEEP];
+  guint i, k = 0;
+
+  g_assert_true (pm_sync_track_places (t, places));
+  for (i = 0; k < t->n; i++) {
+    if (drop & (G_GUINT64_CONSTANT (1) << i))
+      continue;
+    g_assert_cmpint (places[k], ==, (gint) ((first + i) % PM_SYNC_GAPS));
+    k++;
+  }
+}
+
+/* Recognised from 4 gaps (5 events), not from 3; anywhere in the
+ * sequence, across its end, at the usual frame rates; with events 20 ms
+ * off either way (gaps 40 ms off), not 40 ms (80 ms); with one or two
+ * events missing in a row. */
+static void
+test_recognise (void)
+{
+  const gint rates[][2] = { {24, 1}, {25, 1}, {30000, 1001}, {60, 1} };
+  PmSyncTrack t;
+  gint places[PM_SYNC_KEEP];
+  guint r;
+
+  make_track (&t, 0, 5, 1000, 1, 0, 0, 0, 0);
+  expect_places (&t, 0, 0);
+  make_track (&t, 0, 4, 1000, 1, 0, 0, 0, 0);
+  g_assert_false (pm_sync_track_places (&t, places));
+  make_track (&t, 37, 6, 1000, 1, 0, 0, 0, 0);
+  expect_places (&t, 37, 0);
+  make_track (&t, 61, 7, 1000, 1, 0, 0, 0, 0);
+  expect_places (&t, 61, 0);
+  for (r = 0; r < G_N_ELEMENTS (rates); r++) {
+    make_track (&t, 10, 8, rates[r][0], rates[r][1], 0, 0, 0, 0);
+    expect_places (&t, 10, 0);
+  }
+  make_track (&t, 5, 8, 25, 1, 0, 0, 0, 20 * GST_MSECOND);
+  expect_places (&t, 5, 0);
+  make_track (&t, 5, 8, 25, 1, 0, 0, 0, 40 * GST_MSECOND);
+  g_assert_false (pm_sync_track_places (&t, places));
+  /* One missing (the 3rd), two in a row (the 6th, 7th). */
+  make_track (&t, 20, 12, 25, 1, 0, 0, (1 << 2) | (1 << 5) | (1 << 6), 0);
+  expect_places (&t, 20, (1 << 2) | (1 << 5) | (1 << 6));
+  /* Many events, more than are kept: the newest. */
+  make_track (&t, 3, 100, 25, 1, 0, 0, 0, 0);
+  g_assert_cmpuint (t.n, ==, PM_SYNC_KEEP);
+  expect_places (&t, 3 + 100 - PM_SYNC_KEEP, 0);
+}
+
+static void
+add_at (PmSyncTrack * t, GstClockTime at)
+{
+  PmSyncEvent e = { at, at, 0 };
+
+  pm_sync_track_add (t, &e);
+}
+
+/* Not the signal: flashes or sounds every 1 s or 2 s (ticks), every other
+ * frame (a blinking picture), at random gaps (cuts and loud sounds in a
+ * film), checked after every event: never recognised. A stray event (a
+ * click) stops it until four gaps fit again; one missing among the newest
+ * gaps too. */
+static void
+test_ordinary_content (void)
+{
+  PmSyncTrack t;
+  gint places[PM_SYNC_KEEP];
+  GRand *rand = g_rand_new_with_seed (2026);
+  guint i, round;
+  GstClockTime at;
+
+  for (round = 0; round < 3; round++) {
+    const GstClockTime every[] = { GST_SECOND, 2 * GST_SECOND,
+      2 * GST_SECOND / 25
+    };
+
+    memset (&t, 0, sizeof (t));
+    for (i = 0; i < 40; i++)
+      add_at (&t, 10 * GST_SECOND + i * every[round]);
+    g_assert_false (pm_sync_track_places (&t, places));
+  }
+  for (round = 0; round < 200; round++) {
+    memset (&t, 0, sizeof (t));
+    at = 10 * GST_SECOND;
+    for (i = 0; i < 12; i++) {
+      at += g_rand_int_range (rand, 300, 3000) * GST_MSECOND;
+      add_at (&t, at);
+      g_assert_false (pm_sync_track_places (&t, places));
+    }
+  }
+  g_rand_free (rand);
+
+  /* The signal, then a click 400 ms after an event: not recognised; again
+   * once four more gaps fit. */
+  make_track (&t, 0, 8, 25, 1, 0, 0, 0, 0);
+  add_at (&t, t.events[t.n - 1].stamped + 400 * GST_MSECOND);
+  g_assert_false (pm_sync_track_places (&t, places));
+  for (i = 8; i < 13; i++) {
+    PmSyncEvent e;
+
+    e.stamped = e.played = 200 * GST_SECOND + pm_sync_frame_time
+        (pm_sync_event_frame (i, 25, 1), 25, 1);
+    e.late = 0;
+    pm_sync_track_add (&t, &e);
+    g_assert_true (pm_sync_track_places (&t, places) == (i >= 12));
+  }
+  /* An event missing among the newest four gaps: not yet. */
+  make_track (&t, 0, 10, 25, 1, 0, 0, 1 << 8, 0);
+  g_assert_false (pm_sync_track_places (&t, places));
+}
+
+static void
+expect_offset (GstClockTimeDiff shift)
+{
+  PmSyncTrack video, audio;
+  PmSyncResult r;
+
+  make_track (&video, 40, 30, 25, 1, 0, 0, 0, 0);
+  make_track (&audio, 40, 30, 25, 1, shift, 0, 0, 0);
+  pm_sync_pair (&video, &audio, &r);
+  if (r.status != PM_SYNC_MEASURED || r.offset != shift ||
+      r.stamped != shift || r.mean != shift || r.spread != 0 ||
+      r.pairs != PM_SYNC_PAIRS)
+    g_error ("shift %" G_GINT64_FORMAT ": status %d offset %" G_GINT64_FORMAT
+        " pairs %u", shift, r.status, r.offset, r.pairs);
+}
+
+/* Audio shifted by any amount within half a cycle (±56 s) is read as
+ * exactly that: also whole gaps (2 s, 4 s) a fixed period would hide, and
+ * 1.5 s it would read as 0.5 s the other way. */
+static void
+test_pair_offsets (void)
+{
+  const GstClockTimeDiff ms = GST_MSECOND;
+  const GstClockTimeDiff shifts[] = { 0, 1 * ms, -1 * ms, 45 * ms,
+    -125 * ms, 100 * ms, -100 * ms, 1500 * ms, 2000 * ms, -2000 * ms,
+    4000 * ms, 20000 * ms, -45000 * ms, 55000 * ms, -55000 * ms
+  };
+  guint i;
+
+  for (i = 0; i < G_N_ELEMENTS (shifts); i++)
+    expect_offset (shifts[i]);
+}
+
+/* Video drawn 48 ms late: as played, audio 48 ms earlier than the
+ * timestamps say. */
+static void
+test_pair_late_video (void)
+{
+  PmSyncTrack video, audio;
+  PmSyncResult r;
+
+  make_track (&video, 0, 20, 30, 1, 0, 48 * GST_MSECOND, 0, 0);
+  make_track (&audio, 0, 20, 30, 1, 12 * GST_MSECOND, 0, 0, 0);
+  pm_sync_pair (&video, &audio, &r);
+  g_assert_cmpint (r.status, ==, PM_SYNC_MEASURED);
+  g_assert_cmpint (r.stamped, ==, 12 * GST_MSECOND);
+  g_assert_cmpint (r.offset, ==, -36 * GST_MSECOND);
+  g_assert_cmpint (r.video_late, ==, 48 * GST_MSECOND);
+}
+
+/* Flashes missing (dropped frames) and beeps missing elsewhere: the rest
+ * still paired, right. The spread of offsets that wobble by ±5 ms. */
+static void
+test_pair_missing_and_spread (void)
+{
+  PmSyncTrack video, audio;
+  PmSyncResult r;
+
+  /* Older than the newest four gaps (missing there is not recognised). */
+  make_track (&video, 7, 25, 25, 1, 0, 0, (1 << 15) | (1 << 17), 0);
+  make_track (&audio, 7, 25, 25, 1, 300 * GST_MSECOND, 0, (1 << 16), 0);
+  pm_sync_pair (&video, &audio, &r);
+  g_assert_cmpint (r.status, ==, PM_SYNC_MEASURED);
+  g_assert_cmpint (r.offset, ==, 300 * GST_MSECOND);
+  g_assert_cmpuint (r.pairs, ==, PM_SYNC_PAIRS);
+
+  make_track (&video, 7, 25, 25, 1, 0, 0, 0, 0);
+  make_track (&audio, 7, 25, 25, 1, 80 * GST_MSECOND, 0, 0,
+      5 * GST_MSECOND);
+  pm_sync_pair (&video, &audio, &r);
+  g_assert_cmpint (r.status, ==, PM_SYNC_MEASURED);
+  g_assert_cmpint (r.mean, >=, 79 * GST_MSECOND);
+  g_assert_cmpint (r.mean, <=, 81 * GST_MSECOND);
+  g_assert_cmpint (r.spread, ==, 10 * GST_MSECOND);
+}
+
+/* No signal on one side: nothing measured. The signal on both, but no
+ * event on both sides within half a cycle: not paired. */
+static void
+test_pair_states (void)
+{
+  PmSyncTrack video, audio;
+  PmSyncResult r;
+
+  make_track (&video, 0, 10, 25, 1, 0, 0, 0, 0);
+  make_track (&audio, 0, 3, 25, 1, 0, 0, 0, 0);
+  pm_sync_pair (&video, &audio, &r);
+  g_assert_cmpint (r.status, ==, PM_SYNC_NO_SIGNAL);
+  g_assert_cmpuint (r.pairs, ==, 0);
+  /* Events 0-5 against 20-25 at the same times: no place on both. */
+  make_track (&video, 0, 6, 25, 1, 0, 0, 0, 0);
+  make_track (&audio, 20, 6, 25, 1, 0, 0, 0, 0);
+  pm_sync_pair (&video, &audio, &r);
+  g_assert_cmpint (r.status, ==, PM_SYNC_UNPAIRED);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -250,5 +493,12 @@ main (int argc, char **argv)
   g_test_add_func ("/sync/smeared-flash", test_smeared_flash);
   g_test_add_func ("/sync/beep", test_beep);
   g_test_add_func ("/sync/source", test_source);
+  g_test_add_func ("/sync/recognise", test_recognise);
+  g_test_add_func ("/sync/ordinary-content", test_ordinary_content);
+  g_test_add_func ("/sync/pair-offsets", test_pair_offsets);
+  g_test_add_func ("/sync/pair-late-video", test_pair_late_video);
+  g_test_add_func ("/sync/pair-missing-and-spread",
+      test_pair_missing_and_spread);
+  g_test_add_func ("/sync/pair-states", test_pair_states);
   return g_test_run ();
 }

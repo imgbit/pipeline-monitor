@@ -4,12 +4,21 @@
 #include "pmframes.h"
 
 #include <math.h>
+#include <stdlib.h>
+#include <string.h>
 
-/* All different, so two gaps in a row tell where in the sequence they are;
- * 28 s in all: offsets up to ±14 s cannot be mistaken. */
+/* 16 lengths, each four times, arranged so every two gaps in a row are a
+ * pair found nowhere else in the sequence: two gaps tell where they are.
+ * 112 s in all: offsets up to ±56 s cannot be mistaken. */
 const guint pm_sync_gaps_ms[PM_SYNC_GAPS] = {
-  1100, 1700, 1300, 2300, 1900, 1500, 2100, 1200,
-  2400, 1600, 1000, 2200, 1400, 1800, 2500, 2000
+  1100, 1300, 2200, 2400, 2000, 1900, 2400, 1600,
+  1800, 1000, 1900, 1700, 1500, 2200, 2300, 2000,
+  1100, 1900, 1200, 1400, 1300, 2100, 2000, 1700,
+  2000, 2100, 1200, 2400, 1000, 2400, 1700, 1600,
+  2100, 1600, 1100, 1500, 1800, 1600, 2300, 1300,
+  1100, 2200, 2500, 2100, 1400, 1900, 1500, 1700,
+  2500, 1800, 1300, 2500, 2200, 1800, 1400, 2500,
+  1200, 2300, 1400, 1500, 1200, 1000, 2300, 1000
 };
 
 /* Darker than this between flashes, brighter in one (luma, 0..1). */
@@ -146,4 +155,147 @@ pm_sync_audio_buffer (PmSyncAudio * a, const GstAudioInfo * info,
   }
   gst_buffer_unmap (buffer, &map);
   return found;
+}
+
+/* A gap fits the sequence's within this: a frame's rounding at both ends
+ * (up to 41.7 ms at 24 fps), under half the 100 ms between lengths. */
+#define FIT (45 * GST_MSECOND)
+/* Events that may be missing in a row (their gaps added up). */
+#define MISSING 2
+
+void
+pm_sync_track_add (PmSyncTrack * t, const PmSyncEvent * e)
+{
+  if (t->n == PM_SYNC_KEEP) {
+    memmove (t->events, t->events + 1, (PM_SYNC_KEEP - 1) * sizeof (*e));
+    t->n--;
+  }
+  t->events[t->n++] = *e;
+}
+
+static GstClockTimeDiff
+distance (GstClockTime a, GstClockTime b)
+{
+  return a > b ? (GstClockTimeDiff) (a - b) : (GstClockTimeDiff) (b - a);
+}
+
+/* With the newest at place NEWEST, going back: the places of the events
+ * into PLACES (-1 from the first gap that does not fit), and how many
+ * gaps fit. */
+static guint
+walk (const PmSyncTrack * t, guint newest, gint * places)
+{
+  guint fitted = 0, place = newest;
+  gint i;
+
+  for (i = 0; i < (gint) t->n; i++)
+    places[i] = -1;
+  places[t->n - 1] = newest;
+  for (i = t->n - 2; i >= 0; i--) {
+    GstClockTime gap = t->events[i + 1].stamped - t->events[i].stamped;
+    GstClockTime sum = 0;
+    guint k, at = place;
+    gboolean fits = FALSE;
+
+    if (t->events[i + 1].stamped < t->events[i].stamped)
+      break;
+    /* The gap before place p is gaps[p]; with events missing (not among
+     * the newest gaps), the sum of the ones before. */
+    for (k = 0; k <= (fitted < PM_SYNC_RECOGNISED ? 0 : MISSING) && !fits;
+        k++) {
+      sum += pm_sync_gaps_ms[at] * GST_MSECOND;
+      at = (at + PM_SYNC_GAPS - 1) % PM_SYNC_GAPS;
+      fits = distance (gap, sum) <= FIT;
+    }
+    if (!fits)
+      break;
+    place = at;
+    places[i] = place;
+    fitted++;
+  }
+  return fitted;
+}
+
+gboolean
+pm_sync_track_places (const PmSyncTrack * t, gint * places)
+{
+  gint trial[PM_SYNC_KEEP];
+  guint p, best = 0, best_place = 0, ties = 0, i;
+
+  if (t->n == 0)
+    return FALSE;
+  for (p = 0; p < PM_SYNC_GAPS; p++) {
+    guint fitted = walk (t, p, trial);
+
+    if (fitted > best) {
+      best = fitted;
+      best_place = p;
+      ties = 0;
+    } else if (fitted == best) {
+      ties++;
+    }
+  }
+  if (best < PM_SYNC_RECOGNISED || ties > 0) {
+    for (i = 0; i < t->n; i++)
+      places[i] = -1;
+    return FALSE;
+  }
+  walk (t, best_place, places);
+  return TRUE;
+}
+
+static gint
+compare_diffs (gconstpointer a, gconstpointer b)
+{
+  gint64 x = *(const gint64 *) a, y = *(const gint64 *) b;
+
+  return (x > y) - (x < y);
+}
+
+void
+pm_sync_pair (const PmSyncTrack * video, const PmSyncTrack * audio,
+    PmSyncResult * r)
+{
+  gint vp[PM_SYNC_KEEP], ap[PM_SYNC_KEEP];
+  gint64 offsets[PM_SYNC_PAIRS], sum = 0;
+  GstClockTimeDiff half = 0;
+  gint i, j;
+
+  memset (r, 0, sizeof (*r));
+  r->status = PM_SYNC_NO_SIGNAL;
+  if (!pm_sync_track_places (video, vp) || !pm_sync_track_places (audio, ap))
+    return;
+  /* Half a cycle (112 s / 2). */
+  for (i = 0; i < PM_SYNC_GAPS; i++)
+    half += pm_sync_gaps_ms[i];
+  half = half * GST_MSECOND / 2;
+  r->status = PM_SYNC_UNPAIRED;
+  /* Newest flashes first: each with the beep of its place nearest to it. */
+  for (i = video->n - 1; i >= 0 && r->pairs < PM_SYNC_PAIRS; i--) {
+    const PmSyncEvent *v = &video->events[i], *best = NULL;
+
+    if (vp[i] < 0)
+      continue;
+    for (j = 0; j < (gint) audio->n; j++)
+      if (ap[j] == vp[i] && distance (audio->events[j].played, v->played) <
+          half && (best == NULL || distance (audio->events[j].played,
+                  v->played) < distance (best->played, v->played)))
+        best = &audio->events[j];
+    if (best == NULL)
+      continue;
+    if (r->pairs == 0) {
+      r->offset = GST_CLOCK_DIFF (v->played, best->played);
+      r->stamped = GST_CLOCK_DIFF (v->stamped, best->stamped);
+      r->video_late = v->late;
+    }
+    offsets[r->pairs++] = GST_CLOCK_DIFF (v->played, best->played);
+  }
+  if (r->pairs == 0)
+    return;
+  r->status = PM_SYNC_MEASURED;
+  for (i = 0; i < (gint) r->pairs; i++)
+    sum += offsets[i];
+  r->mean = sum / (gint64) r->pairs;
+  qsort (offsets, r->pairs, sizeof (gint64), compare_diffs);
+  r->spread = offsets[r->pairs - 1] - offsets[0];
 }
