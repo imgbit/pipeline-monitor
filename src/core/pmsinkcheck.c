@@ -74,7 +74,6 @@ struct _PmSinkCheck
   GstVideoInfo vinfo;
   GstClockTime every;
   gint64 read_us;
-  gboolean rgb;
   guint8 grid[GRID];
   gboolean has_grid;
   gint64 first_us;
@@ -184,7 +183,6 @@ pm_sink_check_caps (PmSinkCheck * check, GstCaps * caps)
   if (reader != NULL && pm_frame_info (caps, &check->vinfo) &&
       video_readable (&check->vinfo)) {
     kind = PM_SINK_CHECK_VIDEO;
-    check->rgb = GST_VIDEO_FORMAT_INFO_IS_RGB (check->vinfo.finfo);
     check->every = reader->every;
     check->read_us = 0;
   } else if (s != NULL && system_memory (caps) &&
@@ -215,35 +213,6 @@ pm_sink_check_caps (PmSinkCheck * check, GstCaps * caps)
   g_mutex_unlock (&check->lock);
 }
 
-/* One component of the pixel at x, y, scaled to 0..255. */
-static guint
-component (const GstVideoFrame * frame, guint c, gint x, gint y)
-{
-  const GstVideoFormatInfo *f = frame->info.finfo;
-  const guint8 *p = (const guint8 *) GST_VIDEO_FRAME_COMP_DATA (frame, c) +
-      GST_VIDEO_SUB_SCALE (GST_VIDEO_FORMAT_INFO_H_SUB (f, c), y) *
-      GST_VIDEO_FRAME_COMP_STRIDE (frame, c) +
-      GST_VIDEO_SUB_SCALE (GST_VIDEO_FORMAT_INFO_W_SUB (f, c), x) *
-      GST_VIDEO_FRAME_COMP_PSTRIDE (frame, c);
-  guint depth = GST_VIDEO_FORMAT_INFO_DEPTH (f, c);
-  guint v;
-
-  if (depth == 8 && f->shift[c] == 0)
-    return *p;
-  v = GST_VIDEO_FORMAT_INFO_IS_LE (f) ? GST_READ_UINT16_LE (p) :
-      GST_READ_UINT16_BE (p);
-  v = (v >> f->shift[c]) & ((1u << depth) - 1);
-  return depth > 8 ? v >> (depth - 8) : v;
-}
-
-static guint
-luma (PmSinkCheck * check, const GstVideoFrame * frame, gint x, gint y)
-{
-  return check->rgb ? (77 * component (frame, 0, x, y) +
-      150 * component (frame, 1, x, y) + 29 * component (frame, 2, x, y)) >> 8
-      : component (frame, 0, x, y);
-}
-
 /* Each cell of the grid: the average of 4x4 points spread over its area,
  * so that something small moving inside it changes it. */
 static void
@@ -260,7 +229,7 @@ read_grid (PmSinkCheck * check, const GstVideoFrame * frame, guint8 * grid)
 
       for (b = 0; b < 4; b++)
         for (a = 0; a < 4; a++)
-          sum += luma (check, frame, x0 + (x1 - x0) * (2 * a + 1) / 8,
+          sum += pm_frame_luma (frame, x0 + (x1 - x0) * (2 * a + 1) / 8,
               y0 + (y1 - y0) * (2 * b + 1) / 8);
       grid[j * GRID_X + i] = sum / 16;
     }

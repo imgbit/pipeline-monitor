@@ -36,6 +36,10 @@ const PmFrameReader *pm_frame_reader_for (const GstCaps * caps,
  * since GStreamer 1.24 names its format in drm-format). */
 gboolean pm_frame_info (const GstCaps * caps, GstVideoInfo * info);
 
+/* The luma of the pixel at x, y of a mapped frame, 0..255 (RGB formats:
+ * weighted; YUV and grey: their first component), whatever its depth. */
+guint pm_frame_luma (const GstVideoFrame * frame, gint x, gint y);
+
 /* frame-readers=system+gl+...: only these read (the default: all). Returns
  * the names it does not know (to free), or NULL. */
 gchar *pm_frame_readers_set (const gchar * spec);

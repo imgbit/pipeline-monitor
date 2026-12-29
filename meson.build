@@ -10,6 +10,7 @@ add_project_arguments(cc.get_supported_arguments(['-Wno-unused-parameter']),
 
 gst_req = '>= 1.22'
 gst_dep = dependency('gstreamer-1.0', version : gst_req)
+gst_base_dep = dependency('gstreamer-base-1.0', version : gst_req)
 gst_audio_dep = dependency('gstreamer-audio-1.0', version : gst_req)
 gst_video_dep = dependency('gstreamer-video-1.0', version : gst_req)
 # log10, sqrt: a separate library on Linux.

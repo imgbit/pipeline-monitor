@@ -131,3 +131,32 @@ pm_frame_info (const GstCaps * caps, GstVideoInfo * info)
 #endif
   return gst_video_info_from_caps (info, caps);
 }
+
+/* One component of the pixel at x, y, scaled to 0..255. */
+static guint
+component (const GstVideoFrame * frame, guint c, gint x, gint y)
+{
+  const GstVideoFormatInfo *f = frame->info.finfo;
+  const guint8 *p = (const guint8 *) GST_VIDEO_FRAME_COMP_DATA (frame, c) +
+      GST_VIDEO_SUB_SCALE (GST_VIDEO_FORMAT_INFO_H_SUB (f, c), y) *
+      GST_VIDEO_FRAME_COMP_STRIDE (frame, c) +
+      GST_VIDEO_SUB_SCALE (GST_VIDEO_FORMAT_INFO_W_SUB (f, c), x) *
+      GST_VIDEO_FRAME_COMP_PSTRIDE (frame, c);
+  guint depth = GST_VIDEO_FORMAT_INFO_DEPTH (f, c);
+  guint v;
+
+  if (depth == 8 && f->shift[c] == 0)
+    return *p;
+  v = GST_VIDEO_FORMAT_INFO_IS_LE (f) ? GST_READ_UINT16_LE (p) :
+      GST_READ_UINT16_BE (p);
+  v = (v >> f->shift[c]) & ((1u << depth) - 1);
+  return depth > 8 ? v >> (depth - 8) : v;
+}
+
+guint
+pm_frame_luma (const GstVideoFrame * frame, gint x, gint y)
+{
+  return GST_VIDEO_FORMAT_INFO_IS_RGB (frame->info.finfo) ?
+      (77 * component (frame, 0, x, y) + 150 * component (frame, 1, x, y) +
+      29 * component (frame, 2, x, y)) >> 8 : component (frame, 0, x, y);
+}

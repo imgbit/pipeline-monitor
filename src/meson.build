@@ -21,6 +21,7 @@ plugin_sources = files(
   'core/pmprops.c',
   'core/pmlatency.c',
   'core/pmfindings.c',
+  'core/pmsync.c', 'element/pmsyncsrc.c',
   'server/pmrecorder.c', 'server/pmflight.c',
   'server/pmserver.c',
   'tracer/gstpipelinemonitor.c',
@@ -34,8 +35,8 @@ ui_resources = gnome.compile_resources('pmui', 'server/pmui.gresource.xml',
 gstpipelinemonitor = shared_module('gstpipelinemonitor',
   plugin_sources, ui_resources,
   c_args : plugin_c_args + ['-DPM_ADDONS_DIR="@0@"'.format(addons_dir)],
-  include_directories : include_directories('core', 'server'),
-  dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep, soup_dep, json_glib_dep, gmodule_dep, gst_net_dep, gst_sdp_dep],
+  include_directories : include_directories('core', 'server', 'element'),
+  dependencies : [gst_dep, gst_base_dep, gst_audio_dep, gst_video_dep, m_dep, soup_dep, json_glib_dep, gmodule_dep, gst_net_dep, gst_sdp_dep],
   install : true,
   install_dir : plugins_install_dir)
 

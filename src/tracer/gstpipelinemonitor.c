@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "gstpipelinemonitortracer.h"
 #include "pmaddons.h"
+#include "pmsyncsrc.h"
 
 static gboolean
 plugin_init (GstPlugin * plugin)
@@ -19,10 +20,13 @@ plugin_init (GstPlugin * plugin)
     g_free (addons);
     g_free (dir);
   }
+  /* The A/V sync test signal; never picked by itself (rank none). */
   return gst_tracer_register (plugin, "pipeline-monitor",
-      GST_TYPE_PIPELINE_MONITOR_TRACER);
+      GST_TYPE_PIPELINE_MONITOR_TRACER) &&
+      gst_element_register (plugin, "pmsyncsrc", GST_RANK_NONE,
+      PM_TYPE_SYNC_SRC);
 }
 
 GST_PLUGIN_DEFINE (GST_VERSION_MAJOR, GST_VERSION_MINOR, pipelinemonitor,
-    "Pipeline monitor tracer", plugin_init, VERSION, "LGPL", PACKAGE,
+    "Pipeline monitor tracer, and an A/V sync test signal", plugin_init, VERSION, "LGPL", PACKAGE,
     PACKAGE_ORIGIN)

@@ -53,6 +53,13 @@ test_audio = executable('test_audio',
 
 test('audio', test_audio, timeout : 60)
 
+test_sync = executable('test_sync',
+  'test_sync.c', '../src/core/pmsync.c', '../src/core/pmframes.c',
+  include_directories : include_directories('../src/core'),
+  dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep])
+
+test('sync', test_sync, env : test_env, timeout : 120)
+
 # What a Windows console shows of pipeline-monitor status.
 if host_machine.system() == 'windows'
   test_console = executable('test_console', 'test_console.c',
