@@ -87,6 +87,30 @@ video_start (GstBaseSrc * src)
   return TRUE;
 }
 
+/* Live: a buffer is ready only at the end of its time: that long late at
+ * least (a frame, or 10 ms of sound). */
+static gboolean
+part_query (GstBaseSrc * src, GstQuery * query, GstClockTime one)
+{
+  if (GST_QUERY_TYPE (query) == GST_QUERY_LATENCY) {
+    gboolean live = gst_base_src_is_live (src);
+
+    gst_query_set_latency (query, live, live ? one : 0, live ? one : 0);
+    return TRUE;
+  }
+  return GST_BASE_SRC_CLASS (g_type_class_peek_parent (G_OBJECT_GET_CLASS
+              (src)))->query (src, query);
+}
+
+static gboolean
+video_query (GstBaseSrc * src, GstQuery * query)
+{
+  PmSyncVideoSrc *self = PM_SYNC_VIDEO_SRC (src);
+
+  return part_query (src, query, pm_sync_frame_time (1, self->timing.fps_n,
+          self->timing.fps_d));
+}
+
 /* A live source waits for each buffer's time on the clock. */
 static void
 part_get_times (GstBaseSrc * src, GstBuffer * buffer, GstClockTime * start,
@@ -156,6 +180,7 @@ pm_sync_video_src_class_init (PmSyncVideoSrcClass * klass)
   base->set_caps = video_set_caps;
   base->start = video_start;
   base->get_times = part_get_times;
+  base->query = video_query;
   GST_PUSH_SRC_CLASS (klass)->create = video_create;
 }
 
@@ -235,6 +260,12 @@ beep_start (PmSyncAudioSrc * self, guint64 n)
       GST_AUDIO_INFO_RATE (&self->info), GST_SECOND);
 }
 
+static gboolean
+audio_query (GstBaseSrc * src, GstQuery * query)
+{
+  return part_query (src, query, 10 * GST_MSECOND);
+}
+
 static GstFlowReturn
 audio_create (GstPushSrc * src, GstBuffer ** out)
 {
@@ -296,6 +327,7 @@ pm_sync_audio_src_class_init (PmSyncAudioSrcClass * klass)
   base->set_caps = audio_set_caps;
   base->start = audio_start;
   base->get_times = part_get_times;
+  base->query = audio_query;
   GST_PUSH_SRC_CLASS (klass)->create = audio_create;
 }
 

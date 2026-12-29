@@ -202,6 +202,9 @@ struct _PmFindings
   /* A picture frozen or black, sound silent this long (0: not looked
    * for). */
   gint frozen_ms, black_ms, silence_ms;
+  /* sync-test: audio this much later or earlier than video is a problem
+   * (ns). */
+  gint64 sync_late, sync_early;
   /* Problems not to report. */
   PmIgnore *ignore;
   /* Pipeline id -> PmLeftoverHistory. */
@@ -341,6 +344,8 @@ pm_findings_new (PmModel * model)
   f->stalled_ms = PM_STALLED_AFTER_MS;
   f->frozen_ms = PM_FROZEN_AFTER_MS;
   f->silence_ms = PM_SILENCE_AFTER_MS;
+  f->sync_late = PM_SYNC_LATE_ITU;
+  f->sync_early = PM_SYNC_EARLY_ITU;
   return f;
 }
 
@@ -455,6 +460,13 @@ pm_findings_set_checks (PmFindings * f, gint frozen_ms, gint black_ms,
 }
 
 void
+pm_findings_set_sync_tolerance (PmFindings * f, gint64 late, gint64 early)
+{
+  f->sync_late = late;
+  f->sync_early = early;
+}
+
+void
 pm_findings_free (PmFindings * f)
 {
   g_hash_table_unref (f->queues);
@@ -489,7 +501,7 @@ static const struct
   { "link", FALSE }, { "missing", FALSE }, { "silent", FALSE },
   { "dropping", FALSE }, { "late", FALSE }, { "behind", FALSE },
   { "qos", FALSE }, { "busy", FALSE }, { "leftovers", FALSE },
-  { "clipping", FALSE },
+  { "clipping", FALSE }, { "av-sync", FALSE },
   { "app-bytes", FALSE }, { "app-latency", FALSE }, { "app-grows", FALSE },
   { "app-full", FALSE }, { "app-segment", FALSE },
   { "srt-dropped", FALSE }, { "rtp-lost", FALSE },
@@ -1053,6 +1065,68 @@ sink_finding (const gchar * kind, PmElementRef * ref, gchar * text,
   f->text = text;
   f->hint = g_strdup (hint);
   return f;
+}
+
+typedef struct
+{
+  PmFindings *self;
+  GPtrArray *findings;
+} SyncFound;
+
+static gchar *
+ms_text (gint64 ns)
+{
+  gint64 ms = (ns < 0 ? -ns : ns) / GST_MSECOND;
+
+  return ms >= 1000 ? g_strdup_printf ("%.2f s", ms / 1000.0) :
+      g_strdup_printf ("%" G_GINT64_FORMAT " ms", ms);
+}
+
+/* A video sink and an audio sink of the test signal further apart than
+ * the tolerance, over the last pairs (not one alone). */
+static void
+sync_found (PmElementRef * video, PmElementRef * audio,
+    const PmSyncResult * r, gpointer data)
+{
+  SyncFound *found = data;
+  gboolean late = r->mean > 0;
+  PmFinding *f;
+  gchar *apart, *drawn = NULL;
+
+  if (r->status != PM_SYNC_MEASURED || r->pairs < 2 ||
+      (late ? r->mean <= found->self->sync_late :
+          -r->mean <= found->self->sync_early))
+    return;
+  apart = ms_text (r->mean);
+  if (r->video_late >= GST_MSECOND) {
+    gchar *by = ms_text (r->video_late);
+
+    drawn = g_strdup_printf (", video drawn %s late", by);
+    g_free (by);
+  }
+  f = finding_new ("av-sync", PM_WARNING, video->id, video->path, 0, NULL);
+  g_free (f->id);
+  f->id = g_strdup_printf ("av-sync:%s+%s", video->path, audio->path);
+  f->text = g_strdup_printf ("Audio and video %s apart at %s and %s: audio "
+      "%s (the test signal, as played%s)", apart, video->path, audio->path,
+      late ? "late" : "early", drawn ? drawn : "");
+  f->hint = g_strdup ("A delay on one side only: a ts-offset or a latency "
+      "on one sink, a slow branch drawing video late, timestamps moved "
+      "on one stream (an encoder's delay not taken off, an offset on a "
+      "pad). Delays after the sinks (the display, the sound device) come "
+      "on top and are not seen here.");
+  g_ptr_array_add (found->findings, f);
+  g_free (apart);
+  g_free (drawn);
+}
+
+static void
+add_sync (PmFindings * self, GPtrArray * findings)
+{
+  SyncFound found = { self, findings };
+
+  pm_sinks_sync_pairs (self->model, g_get_monotonic_time (), sync_found,
+      &found);
 }
 
 /* What reaches the sinks: a picture frozen or black; sound silent, one
@@ -1936,6 +2010,7 @@ pm_findings_tick (PmFindings * self, gint64 stuck_after_us)
   add_queues (self, findings, seen);
   add_sinks (self, findings, seen);
   add_sink_checks (self, findings);
+  add_sync (self, findings);
   add_qos (self, findings, seen);
   add_transport (self, findings, seen);
   add_apps (self, findings, seen);

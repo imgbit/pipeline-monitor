@@ -77,6 +77,9 @@ void pm_server_set_stalled_after (PmServer * server, gint ms);
 /* A picture frozen or black, sound silent this long (ms; 0: off). */
 void pm_server_set_checks (PmServer * server, gint frozen_ms, gint black_ms,
     gint silence_ms);
+/* sync-test: audio this much later or earlier is a problem (ns). */
+void pm_server_set_sync_tolerance (PmServer * server, gint64 late,
+    gint64 early);
 /* Problems not to report (see pm_findings_set_ignore). */
 gchar *pm_server_set_ignore (PmServer * server, const gchar * spec);
 void pm_server_set_recordings (PmServer * server,

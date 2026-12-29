@@ -111,6 +111,29 @@ pm_sync_audio_init (PmSyncAudio * a)
   a->armed = FALSE;
 }
 
+/* Sample i of channel c, -1..1. */
+static gdouble
+sample_at (const GstAudioBuffer * ab, GstAudioFormat format, guint c,
+    gsize i)
+{
+  gboolean planar = GST_AUDIO_INFO_LAYOUT (&ab->info) ==
+      GST_AUDIO_LAYOUT_NON_INTERLEAVED;
+  guint channels = GST_AUDIO_INFO_CHANNELS (&ab->info);
+  gconstpointer data = planar ? ab->planes[c] : ab->planes[0];
+  gsize at = planar ? i : i * channels + c;
+
+  switch (format) {
+    case GST_AUDIO_FORMAT_S16:
+      return ((const gint16 *) data)[at] / 32768.0;
+    case GST_AUDIO_FORMAT_S32:
+      return ((const gint32 *) data)[at] / 2147483648.0;
+    case GST_AUDIO_FORMAT_F32:
+      return ((const gfloat *) data)[at];
+    default:
+      return ((const gdouble *) data)[at];
+  }
+}
+
 guint
 pm_sync_audio_buffer (PmSyncAudio * a, const GstAudioInfo * info,
     GstBuffer * buffer, GstClockTime running, GstClockTime * events,
@@ -120,26 +143,21 @@ pm_sync_audio_buffer (PmSyncAudio * a, const GstAudioInfo * info,
   guint channels = GST_AUDIO_INFO_CHANNELS (info);
   guint rate = GST_AUDIO_INFO_RATE (info);
   guint64 needed = gst_util_uint64_scale (QUIET_TIME, rate, GST_SECOND);
-  GstMapInfo map;
-  gsize frames, i;
+  GstAudioBuffer ab;
+  gsize i;
   guint found = 0, c;
 
-  if ((format != GST_AUDIO_FORMAT_S16 && format != GST_AUDIO_FORMAT_F32) ||
-      GST_AUDIO_INFO_LAYOUT (info) != GST_AUDIO_LAYOUT_INTERLEAVED ||
+  /* Native endian, interleaved or planar. */
+  if ((format != GST_AUDIO_FORMAT_S16 && format != GST_AUDIO_FORMAT_S32 &&
+          format != GST_AUDIO_FORMAT_F32 && format != GST_AUDIO_FORMAT_F64) ||
       channels == 0 || rate == 0 || !GST_CLOCK_TIME_IS_VALID (running) ||
-      !gst_buffer_map (buffer, &map, GST_MAP_READ))
+      !gst_audio_buffer_map (&ab, info, buffer, GST_MAP_READ))
     return 0;
-  frames = map.size / GST_AUDIO_INFO_BPF (info);
-  for (i = 0; i < frames; i++) {
+  for (i = 0; i < ab.n_samples; i++) {
     gdouble loudest = 0;
 
-    for (c = 0; c < channels; c++) {
-      gdouble v = format == GST_AUDIO_FORMAT_S16 ?
-          ((const gint16 *) map.data)[i * channels + c] / 32768.0 :
-          ((const gfloat *) map.data)[i * channels + c];
-
-      loudest = MAX (loudest, fabs (v));
-    }
+    for (c = 0; c < channels; c++)
+      loudest = MAX (loudest, fabs (sample_at (&ab, format, c, i)));
     if (loudest < LOUD) {
       if (++a->quiet >= needed)
         a->armed = TRUE;
@@ -153,7 +171,7 @@ pm_sync_audio_buffer (PmSyncAudio * a, const GstAudioInfo * info,
             rate);
     }
   }
-  gst_buffer_unmap (buffer, &map);
+  gst_audio_buffer_unmap (&ab);
   return found;
 }
 

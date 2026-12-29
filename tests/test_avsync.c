@@ -1,0 +1,468 @@
+/* SPDX-FileCopyrightText: 2026 Łukasz Huńczak */
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+/* A/V sync with the test signal, in real pipelines, with the tracer's
+ * sync-test=on: every scenario runs at once (its own pipeline, its own sink
+ * names), then each pair of sinks is checked in /api/levels' "sync" and
+ * /api/findings. Run as: test_avsync [--ebu | --custom | --off], with the
+ * tracer's sync-tolerance set to match. */
+#include <gst/gst.h>
+#include <json-glib/json-glib.h>
+#include <libsoup/soup.h>
+#include <string.h>
+
+#define MS GST_MSECOND
+/* Small pictures: many pipelines at once. */
+#define SMALL "video/x-raw,width=160,height=120"
+
+static gchar *base_url;
+static const gchar *mode = "itu";
+
+static gchar *
+tracer_url (void)
+{
+  GList *tracers = gst_tracing_get_active_tracers (), *l;
+  gchar *url = NULL;
+
+  for (l = tracers; l != NULL && url == NULL; l = l->next)
+    if (g_object_class_find_property (G_OBJECT_GET_CLASS (l->data), "url"))
+      g_object_get (l->data, "url", &url, NULL);
+  g_list_free_full (tracers, gst_object_unref);
+  return url;
+}
+
+static JsonNode *
+get_json (const gchar * path)
+{
+  SoupSession *session = soup_session_new ();
+  gchar *url = g_strconcat (base_url, path, NULL);
+  SoupMessage *msg = soup_message_new ("GET", url);
+  GBytes *body = soup_session_send_and_read (session, msg, NULL, NULL);
+  JsonNode *node = NULL;
+
+  if (body != NULL)
+    node = json_from_string (g_bytes_get_data (body, NULL), NULL);
+  g_clear_pointer (&body, g_bytes_unref);
+  g_object_unref (msg);
+  g_object_unref (session);
+  g_free (url);
+  return node;
+}
+
+/* The pair of these sinks in the levels' "sync" list (to unref), or
+ * NULL. */
+static JsonObject *
+pair_of (JsonNode * levels, const gchar * video, const gchar * audio)
+{
+  JsonArray *sync;
+  gchar *v = g_strconcat ("/", video, NULL), *a = g_strconcat ("/", audio,
+      NULL);
+  JsonObject *found = NULL;
+  guint i;
+
+  if (levels == NULL || (sync = json_object_get_array_member
+          (json_node_get_object (levels), "sync")) == NULL)
+    goto out;
+  for (i = 0; i < json_array_get_length (sync) && found == NULL; i++) {
+    JsonObject *p = json_array_get_object_element (sync, i);
+
+    if (g_str_has_suffix (json_object_get_string_member (p, "video"), v) &&
+        g_str_has_suffix (json_object_get_string_member (p, "audio"), a))
+      found = json_object_ref (p);
+  }
+out:
+  g_free (v);
+  g_free (a);
+  return found;
+}
+
+static gboolean
+has_problem (JsonNode * findings, const gchar * video, const gchar * audio)
+{
+  JsonArray *list = json_object_get_array_member (json_node_get_object
+      (findings), "findings");
+  gchar *end = g_strdup_printf ("/%s+", video);
+  gboolean found = FALSE;
+  guint i;
+
+  for (i = 0; i < json_array_get_length (list); i++) {
+    const gchar *id = json_object_get_string_member
+        (json_array_get_object_element (list, i), "id");
+
+    if (g_str_has_prefix (id, "av-sync:") && strstr (id, end) &&
+        g_str_has_suffix (id, audio))
+      found = TRUE;
+  }
+  g_free (end);
+  return found;
+}
+
+typedef struct
+{
+  const gchar *name;
+  /* The pipeline, with %s for SMALL where it has video. */
+  const gchar *pipeline;
+  /* A pad offset (timestamps moved): ELEMENT's src pad, by this. */
+  const gchar *shift_element;
+  gint64 shift;
+  /* Only if these elements exist (codecs). */
+  const gchar *needs;
+} Scenario;
+
+/* Audio sink offsets and timestamp shifts are made so that "audio late"
+ * is positive. */
+static const Scenario scenarios[] = {
+  {"in-sync", "pmsyncsrc name=s is-live=true s.video ! %s ! "
+        "fakesink name=sync-v sync=true s.audio ! fakesink name=sync-a "
+        "sync=true", NULL, 0, NULL},
+  {"late-100", "pmsyncsrc name=s is-live=true s.video ! %s ! "
+        "fakesink name=late100-v sync=true s.audio ! fakesink "
+        "name=late100-a sync=true ts-offset=100000000", NULL, 0, NULL},
+  {"early-100", "pmsyncsrc name=s is-live=true s.video ! %s ! "
+        "fakesink name=early100-v sync=true ts-offset=100000000 s.audio ! "
+        "fakesink name=early100-a sync=true", NULL, 0, NULL},
+  {"late-30", "pmsyncsrc name=s is-live=true s.video ! %s ! "
+        "fakesink name=late30-v sync=true s.audio ! fakesink name=late30-a "
+        "sync=true ts-offset=30000000", NULL, 0, NULL},
+  {"shift-2s", "pmsyncsrc name=s is-live=true s.video ! %s ! "
+        "fakesink name=shift2-v sync=true s.audio ! identity name=shift2-id ! "
+        "fakesink name=shift2-a sync=true", "shift2-id", 2000 * MS, NULL},
+  {"shift-4s", "pmsyncsrc name=s is-live=true s.video ! %s ! "
+        "fakesink name=shift4-v sync=true s.audio ! identity name=shift4-id ! "
+        "fakesink name=shift4-a sync=true", "shift4-id", 4000 * MS, NULL},
+  {"shift-1.5s", "pmsyncsrc name=s is-live=true s.video ! %s ! "
+        "fakesink name=shift15-v sync=true s.audio ! identity "
+        "name=shift15-id ! fakesink name=shift15-a sync=true", "shift15-id",
+      1500 * MS, NULL},
+  {"video-shift-2s", "pmsyncsrc name=s is-live=true s.video ! %s ! "
+        "identity name=vshift2-id ! fakesink name=vshift2-v sync=true "
+        "s.audio ! fakesink name=vshift2-a sync=true", "vshift2-id",
+      2000 * MS, NULL},
+  /* The video sink wants each frame 50 ms early, before the frame is
+   * there (a frame, 33 ms, of latency): drawn about 20 ms late. */
+  {"drawn-late", "pmsyncsrc name=s is-live=true s.video ! %s ! "
+        "fakesink name=drawn-v sync=true ts-offset=-50000000 s.audio ! "
+        "fakesink name=drawn-a sync=true", NULL, 0, NULL},
+  {"25fps-6ch", "pmsyncsrc name=s is-live=true framerate=25/1 s.video ! "
+        "%s ! fakesink name=fps25-v sync=true s.audio ! "
+        "audio/x-raw,rate=44100,channels=6 ! fakesink name=fps25-a "
+        "sync=true", NULL, 0, NULL},
+  {"29.97fps-mono", "pmsyncsrc name=s is-live=true framerate=30000/1001 "
+        "s.video ! %s ! fakesink name=fps2997-v sync=true s.audio ! "
+        "audio/x-raw,channels=1 ! fakesink name=fps2997-a sync=true", NULL, 0, NULL},
+  {"60fps-f32-planar", "pmsyncsrc name=s is-live=true framerate=60/1 "
+        "s.video ! %s ! fakesink name=fps60-v sync=true s.audio ! "
+        "audioconvert ! audio/x-raw,format=F32LE,layout=non-interleaved ! "
+        "fakesink name=fps60-a sync=true", NULL, 0, NULL},
+  {"ordinary", "videotestsrc is-live=true pattern=blink ! %s ! "
+        "fakesink name=blink-v sync=true audiotestsrc is-live=true "
+        "wave=ticks ! fakesink name=ticks-a sync=true", NULL, 0, NULL},
+  {"two-audio", "pmsyncsrc name=s is-live=true s.video ! %s ! "
+        "fakesink name=two-v sync=true s.audio ! tee name=t t. ! queue ! "
+        "fakesink name=two-a0 sync=true t. ! queue ! fakesink name=two-a1 "
+        "sync=true ts-offset=100000000", NULL, 0, NULL},
+  {"apart-1", "pmsyncsrc name=s is-live=true s.video ! %s ! "
+        "fakesink name=apart-v sync=true s.audio ! fakesink name=apart-a1 "
+        "sync=true", NULL, 0, NULL},
+  {"apart-2", "pmsyncsrc name=s is-live=true s.video ! %s ! "
+        "fakesink name=apart-x sync=true s.audio ! fakesink name=apart-a2 "
+        "sync=true ts-offset=500000000", NULL, 0, NULL},
+  {"ended", "pmsyncsrc name=s is-live=true duration=8000000000 s.video ! "
+        "%s ! fakesink name=ended-v sync=true s.audio ! fakesink "
+        "name=ended-a sync=true ts-offset=100000000", NULL, 0, NULL},
+  {"codecs", "pmsyncsrc name=s is-live=true s.video ! %s ! x264enc "
+        "tune=zerolatency speed-preset=ultrafast ! avdec_h264 ! fakesink "
+        "name=codec-v sync=true s.audio ! audioconvert ! avenc_aac ! "
+        "avdec_aac ! fakesink name=codec-a sync=true", NULL, 0,
+      "x264enc avdec_h264 avenc_aac avdec_aac"},
+};
+
+static GPtrArray *pipelines;
+static gboolean codecs;
+
+static gboolean
+elements_exist (const gchar * names)
+{
+  gchar **list = g_strsplit (names, " ", -1);
+  gboolean all = TRUE;
+  guint i;
+
+  for (i = 0; list[i] != NULL; i++) {
+    GstElementFactory *f = gst_element_factory_find (list[i]);
+
+    all &= f != NULL;
+    gst_clear_object (&f);
+  }
+  g_strfreev (list);
+  return all;
+}
+
+static void
+start_all (void)
+{
+  guint i;
+
+  pipelines = g_ptr_array_new ();
+  for (i = 0; i < G_N_ELEMENTS (scenarios); i++) {
+    const Scenario *sc = &scenarios[i];
+    gchar *desc;
+    GstElement *p;
+    GError *error = NULL;
+
+    if (sc->needs && !elements_exist (sc->needs))
+      continue;
+    if (sc->needs)
+      codecs = TRUE;
+    desc = g_strdup_printf (sc->pipeline, SMALL);
+    p = gst_parse_launch (desc, &error);
+    if (p == NULL)
+      g_error ("%s: %s", sc->name, error->message);
+    if (sc->shift_element) {
+      GstElement *e = gst_bin_get_by_name (GST_BIN (p), sc->shift_element);
+      GstPad *src = gst_element_get_static_pad (e, "src");
+
+      gst_pad_set_offset (src, sc->shift);
+      gst_object_unref (src);
+      gst_object_unref (e);
+    }
+    g_assert_cmpint (gst_element_set_state (p, GST_STATE_PLAYING), !=,
+        GST_STATE_CHANGE_FAILURE);
+    g_ptr_array_add (pipelines, p);
+    g_free (desc);
+  }
+}
+
+static void
+stop_all (void)
+{
+  guint i;
+
+  for (i = 0; i < pipelines->len; i++) {
+    gst_element_set_state (g_ptr_array_index (pipelines, i), GST_STATE_NULL);
+    gst_object_unref (g_ptr_array_index (pipelines, i));
+  }
+  g_ptr_array_free (pipelines, TRUE);
+}
+
+/* Waits until every pair named is measured with at least 4 pairs, the
+ * ended one says no signal (up to 60 s). */
+static JsonNode *
+wait_for_all (void)
+{
+  const gchar *measured[][2] = { {"sync-v", "sync-a"},
+  {"late100-v", "late100-a"}, {"early100-v", "early100-a"},
+  {"late30-v", "late30-a"}, {"shift2-v", "shift2-a"},
+  {"shift4-v", "shift4-a"}, {"shift15-v", "shift15-a"},
+  {"vshift2-v", "vshift2-a"}, {"drawn-v", "drawn-a"},
+  {"fps25-v", "fps25-a"}, {"fps2997-v", "fps2997-a"},
+  {"fps60-v", "fps60-a"}, {"two-v", "two-a0"}, {"two-v", "two-a1"},
+  {"apart-v", "apart-a1"}, {"apart-x", "apart-a2"}
+  };
+  gint64 end = g_get_monotonic_time () + 60 * G_USEC_PER_SEC;
+  JsonNode *levels = NULL;
+
+  while (g_get_monotonic_time () < end) {
+    gboolean ready = TRUE;
+    JsonObject *ended;
+    guint i;
+
+    g_usleep (G_USEC_PER_SEC);
+    g_clear_pointer (&levels, json_node_unref);
+    levels = get_json ("/api/levels");
+    for (i = 0; i < G_N_ELEMENTS (measured) && ready; i++) {
+      JsonObject *p = pair_of (levels, measured[i][0], measured[i][1]);
+
+      ready = p != NULL && g_strcmp0 (json_object_get_string_member (p,
+              "status"), "measured") == 0 &&
+          json_object_get_int_member (p, "pairs") >= 4;
+      g_clear_pointer (&p, json_object_unref);
+    }
+    ended = pair_of (levels, "ended-v", "ended-a");
+    ready &= ended != NULL && g_strcmp0 (json_object_get_string_member
+        (ended, "status"), "no-signal") == 0;
+    g_clear_pointer (&ended, json_object_unref);
+    if (ready)
+      return levels;
+  }
+  g_error ("not every pair measured in 60 s: %s", levels ?
+      json_to_string (levels, FALSE) : "no levels");
+  return NULL;
+}
+
+/* VIDEO and AUDIO measured: audio EXPECTED late (ns, negative: early)
+ * within TOLERANCE, as played; and whether that is a problem (MAYBE: not
+ * looked at, right at the limit). */
+#define MAYBE 2
+
+static void
+expect_pair (JsonNode * levels, JsonNode * findings, const gchar * video,
+    const gchar * audio, gint64 expected, gint64 tolerance, gint problem)
+{
+  JsonObject *p = pair_of (levels, video, audio);
+  gint64 offset, mean, spread;
+
+  if (p == NULL || g_strcmp0 (json_object_get_string_member (p, "status"),
+          "measured") != 0)
+    g_error ("%s + %s: not measured", video, audio);
+  offset = json_object_get_int_member (p, "offset");
+  mean = json_object_get_int_member (p, "mean");
+  spread = json_object_get_int_member (p, "spread");
+  if (ABS (offset - expected) > tolerance || ABS (mean - expected) >
+      tolerance || spread > 2 * tolerance)
+    g_error ("%s + %s: offset %" G_GINT64_FORMAT " mean %" G_GINT64_FORMAT
+        " spread %" G_GINT64_FORMAT ", expected %" G_GINT64_FORMAT " ± %"
+        G_GINT64_FORMAT, video, audio, offset, mean, spread, expected,
+        tolerance);
+  json_object_unref (p);
+  if (problem == MAYBE)
+    return;
+  /* The problems are made each second: up to 4 s for them to agree. */
+  {
+    gint64 end = g_get_monotonic_time () + 4 * G_USEC_PER_SEC;
+    JsonNode *now = json_node_ref (findings);
+
+    while (has_problem (now, video, audio) != problem &&
+        g_get_monotonic_time () < end) {
+      g_usleep (G_USEC_PER_SEC / 2);
+      json_node_unref (now);
+      now = get_json ("/api/findings");
+    }
+    if (has_problem (now, video, audio) != problem)
+      g_error ("%s + %s (%" G_GINT64_FORMAT " ms, %s): a problem expected: "
+          "%s; the problems: %s", video, audio, offset / MS, mode,
+          problem ? "yes" : "no", json_to_string (now, FALSE));
+    json_node_unref (now);
+  }
+}
+
+static void
+test_scenarios (void)
+{
+  gboolean itu = g_str_equal (mode, "itu"), ebu = g_str_equal (mode, "ebu");
+  gboolean custom = g_str_equal (mode, "custom");
+  JsonNode *levels, *findings;
+  JsonObject *p;
+  gint64 drawn;
+
+  start_all ();
+  levels = wait_for_all ();
+  findings = get_json ("/api/findings");
+
+  /* Tolerances: itu 45 late / 125 early, ebu 40 / 60, custom 20 / 20. */
+  expect_pair (levels, findings, "sync-v", "sync-a", 0, 1 * MS, FALSE);
+  expect_pair (levels, findings, "late100-v", "late100-a", 100 * MS, 1 * MS,
+      TRUE);
+  expect_pair (levels, findings, "early100-v", "early100-a", -100 * MS,
+      1 * MS, ebu || custom);
+  expect_pair (levels, findings, "late30-v", "late30-a", 30 * MS, 1 * MS,
+      custom);
+  /* Whole gaps a fixed period would read as "in sync"; 1.5 s it would
+   * read 0.5 s the other way. */
+  expect_pair (levels, findings, "shift2-v", "shift2-a", 2000 * MS, 1 * MS,
+      TRUE);
+  expect_pair (levels, findings, "shift4-v", "shift4-a", 4000 * MS, 1 * MS,
+      TRUE);
+  expect_pair (levels, findings, "shift15-v", "shift15-a", 1500 * MS,
+      1 * MS, TRUE);
+  expect_pair (levels, findings, "vshift2-v", "vshift2-a", -2000 * MS,
+      1 * MS, TRUE);
+  /* Video drawn about 20 ms late: meant 50 ms before audio, shown that
+   * much later; not in the timestamps. */
+  p = pair_of (levels, "drawn-v", "drawn-a");
+  drawn = json_object_get_int_member (p, "video_late");
+  g_assert_cmpint (drawn, >=, 10 * MS);
+  g_assert_cmpint (drawn, <=, 35 * MS);
+  g_assert_cmpint (ABS (json_object_get_int_member (p, "stamped")), <=,
+      1 * MS);
+  json_object_unref (p);
+  expect_pair (levels, findings, "drawn-v", "drawn-a", 50 * MS - drawn,
+      5 * MS, custom);
+  /* Frame rates and audio formats. */
+  expect_pair (levels, findings, "fps25-v", "fps25-a", 0, 1 * MS, FALSE);
+  expect_pair (levels, findings, "fps2997-v", "fps2997-a", 0, 1 * MS, FALSE);
+  expect_pair (levels, findings, "fps60-v", "fps60-a", 0, 1 * MS, FALSE);
+  /* One video sink, two audio sinks: each its own pair. */
+  expect_pair (levels, findings, "two-v", "two-a0", 0, 1 * MS, FALSE);
+  expect_pair (levels, findings, "two-v", "two-a1", 100 * MS, 1 * MS, TRUE);
+  /* Sinks of other pipelines are not paired. */
+  expect_pair (levels, findings, "apart-v", "apart-a1", 0, 1 * MS, FALSE);
+  expect_pair (levels, findings, "apart-x", "apart-a2", 500 * MS, 1 * MS,
+      TRUE);
+  g_assert_null (pair_of (levels, "apart-v", "apart-a2"));
+  g_assert_null (pair_of (levels, "apart-x", "apart-a1"));
+  /* Ordinary content (a blinking picture, ticks): never measured, no
+   * problem. */
+  p = pair_of (levels, "blink-v", "ticks-a");
+  g_assert_nonnull (p);
+  g_assert_cmpstr (json_object_get_string_member (p, "status"), ==,
+      "no-signal");
+  g_assert_false (json_object_has_member (p, "offset"));
+  json_object_unref (p);
+  g_assert_false (has_problem (findings, "blink-v", "ticks-a"));
+  /* The signal gone (the source ended): no number, no problem left. */
+  g_assert_false (has_problem (findings, "ended-v", "ended-a"));
+  /* Through H.264 and AAC: within a frame and the AAC encoder's delay
+   * (1024 samples, 21 ms); not a problem, except right at custom's 20 ms. */
+  if (codecs)
+    expect_pair (levels, findings, "codec-v", "codec-a", 10 * MS, 25 * MS,
+        custom ? MAYBE : FALSE);
+  (void) itu;
+  stop_all ();
+  json_node_unref (levels);
+  json_node_unref (findings);
+}
+
+/* sync-test off: no "sync" in the levels, no problem, the signal or not. */
+static void
+test_off (void)
+{
+  GstElement *p = gst_parse_launch ("pmsyncsrc name=s is-live=true "
+      "s.video ! " SMALL " ! fakesink name=off-v sync=true s.audio ! "
+      "fakesink name=off-a sync=true ts-offset=500000000", NULL);
+  JsonNode *levels, *findings;
+  guint i;
+
+  gst_element_set_state (p, GST_STATE_PLAYING);
+  g_usleep (12 * G_USEC_PER_SEC);
+  levels = get_json ("/api/levels");
+  findings = get_json ("/api/findings");
+  g_assert_false (json_object_has_member (json_node_get_object (levels),
+          "sync"));
+  for (i = 0; i < json_array_get_length (json_object_get_array_member
+          (json_node_get_object (findings), "findings")); i++)
+    g_assert_false (g_str_has_prefix (json_object_get_string_member
+            (json_array_get_object_element (json_object_get_array_member
+                    (json_node_get_object (findings), "findings"), i), "id"),
+            "av-sync"));
+  gst_element_set_state (p, GST_STATE_NULL);
+  gst_object_unref (p);
+  json_node_unref (levels);
+  json_node_unref (findings);
+}
+
+int
+main (int argc, char **argv)
+{
+  gboolean off = FALSE;
+  gint i;
+
+  gst_init (&argc, &argv);
+  g_test_init (&argc, &argv, NULL);
+  for (i = 1; i < argc; i++) {
+    if (g_str_equal (argv[i], "--ebu"))
+      mode = "ebu";
+    else if (g_str_equal (argv[i], "--custom"))
+      mode = "custom";
+    else if (g_str_equal (argv[i], "--off"))
+      off = TRUE;
+  }
+  base_url = tracer_url ();
+  if (base_url == NULL)
+    g_error ("no pipeline-monitor tracer (GST_TRACERS)");
+  if (g_str_has_suffix (base_url, "/"))
+    base_url[strlen (base_url) - 1] = '\0';
+  if (off)
+    g_test_add_func ("/avsync/off", test_off);
+  else
+    g_test_add_func ("/avsync/scenarios", test_scenarios);
+  return g_test_run ();
+}

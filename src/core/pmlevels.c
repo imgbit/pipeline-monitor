@@ -444,6 +444,7 @@ pm_levels_to_json (PmModel * model)
   g_ptr_array_unref (found);
 
   pm_sinks_append_json (json, model);
+  pm_sinks_append_sync_json (json, model);
   pm_transport_append_json (json, model);
 
   found = pm_model_find_qos_elements (model);

@@ -36,6 +36,14 @@ void pm_findings_set_stalled_after (PmFindings * findings, gint ms);
 #define PM_SILENCE_AFTER_MS 30000
 void pm_findings_set_checks (PmFindings * findings, gint frozen_ms,
     gint black_ms, gint silence_ms);
+/* sync-test: audio later or earlier than video than this is a problem
+ * (ns). ITU-R BT.1359 (the default), EBU R37. */
+#define PM_SYNC_LATE_ITU (45 * GST_MSECOND)
+#define PM_SYNC_EARLY_ITU (125 * GST_MSECOND)
+#define PM_SYNC_LATE_EBU (40 * GST_MSECOND)
+#define PM_SYNC_EARLY_EBU (60 * GST_MSECOND)
+void pm_findings_set_sync_tolerance (PmFindings * findings, gint64 late,
+    gint64 early);
 /* The kinds of problem (a finding's id starts with one, then ':'): whether
  * name (its first len bytes, or all if len < 0) is one, and whether it
  * means data stopped moving (problem recordings save those). */

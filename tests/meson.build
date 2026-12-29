@@ -38,7 +38,7 @@ endif
 test_core = executable('test_core',
   'test_core.c', '../src/core/pmjson.c', '../src/core/pmmodel.c', '../src/core/pmthread.c', '../src/core/pmperf.c',
   '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmaddons.c', '../src/core/pmmeta.c', '../src/core/pmvideo.c', '../src/core/pmframes.c',
-  '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmsinkcheck.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
+  '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmsinkcheck.c', '../src/core/pmsync.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
   '../src/core/pmfindings.c',
   c_args : core_args,
   include_directories : include_directories('../src/core'),
@@ -60,6 +60,25 @@ test_sync = executable('test_sync',
 
 test('sync', test_sync, env : test_env, timeout : 120)
 
+# A/V sync in real pipelines, with sync-test on: the default tolerance
+# (itu), ebu, custom (20ms/20ms), and off.
+test_avsync = executable('test_avsync', 'test_avsync.c',
+  dependencies : [gst_dep, json_glib_dep, soup_dep])
+foreach run : [['itu', 'sync-test=on', []],
+    ['ebu', 'sync-test=on,sync-tolerance=ebu', ['--ebu']],
+    ['custom', 'sync-test=on,sync-tolerance=20ms/20ms', ['--custom']],
+    ['off', 'sync-test=off', ['--off']]]
+  avsync_env = environment()
+  avsync_env.set('GST_PLUGIN_PATH', plugin_build_dir)
+  avsync_env.set('GST_REGISTRY', meson.current_build_dir() / 'registry.bin')
+  avsync_env.set('GST_TRACERS', 'pipeline-monitor(port=0,recordings="@0@",@1@)'.format(
+    (meson.current_build_dir() / 'recordings').replace('\\', '/'), run[1]))
+  avsync_env.set('GIO_USE_PROXY_RESOLVER', 'dummy')
+  avsync_env.set('GST_PLUGIN_FEATURE_RANK', 'vtdec_hw:NONE,vtdec:NONE')
+  test('avsync-' + run[0], test_avsync, args : run[2], env : avsync_env,
+    depends : [gstpipelinemonitor], timeout : 180)
+endforeach
+
 # What a Windows console shows of pipeline-monitor status.
 if host_machine.system() == 'windows'
   test_console = executable('test_console', 'test_console.c',
@@ -77,7 +96,7 @@ test('video', test_video, timeout : 120)
 test_server = executable('test_server',
   'test_server.c', '../src/core/pmjson.c', '../src/core/pmmodel.c', '../src/core/pmthread.c', '../src/core/pmperf.c',
   '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmaddons.c', '../src/core/pmmeta.c', '../src/core/pmvideo.c', '../src/core/pmframes.c',
-  '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmsinkcheck.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
+  '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmsinkcheck.c', '../src/core/pmsync.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
   '../src/core/pmfindings.c',
   '../src/server/pmrecorder.c', '../src/server/pmflight.c',
   '../src/server/pmserver.c',
@@ -121,7 +140,7 @@ fuzz_command = executable('fuzz_command',
   'fuzz/fuzz_command.c', fuzz_main,
   '../src/core/pmjson.c', '../src/core/pmmodel.c', '../src/core/pmthread.c', '../src/core/pmperf.c',
   '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmaddons.c', '../src/core/pmmeta.c', '../src/core/pmvideo.c', '../src/core/pmframes.c',
-  '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmsinkcheck.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
+  '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmsinkcheck.c', '../src/core/pmsync.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
   '../src/core/pmfindings.c', '../src/server/pmrecorder.c',
   '../src/server/pmflight.c',
   ui_resources,
@@ -175,7 +194,7 @@ if not get_option('lgpl_only')
   test_addons = executable('test_addons',
     'test_addons.c', 'addon_layout.c', '../src/core/pmjson.c', '../src/core/pmmodel.c', '../src/core/pmthread.c', '../src/core/pmperf.c',
     '../src/core/pmmonitor.c', '../src/core/pmpadlog.c', '../src/core/pmaudio.c', '../src/core/pmdomain.c', '../src/core/pmaddons.c', '../src/core/pmmeta.c', '../src/core/pmvideo.c', '../src/core/pmframes.c',
-    '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmsinkcheck.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
+    '../src/core/pmlevels.c', '../src/core/pmsinks.c', '../src/core/pmsinkcheck.c', '../src/core/pmsync.c', '../src/core/pmtransport.c', '../src/core/pmprops.c', '../src/core/pmlatency.c',
     '../src/core/pmfindings.c',
     c_args : core_args + addon_args,
     include_directories : [include_directories('../src/core'), addon_inc],
@@ -195,7 +214,7 @@ test_meta = executable('test_meta',
 test('meta', test_meta, timeout : 60)
 
 test_sinkcheck = executable('test_sinkcheck',
-  'test_sinkcheck.c', '../src/core/pmsinkcheck.c', '../src/core/pmframes.c', '../src/core/pmaudio.c',
+  'test_sinkcheck.c', '../src/core/pmsinkcheck.c', '../src/core/pmframes.c', '../src/core/pmaudio.c', '../src/core/pmsync.c',
   '../src/core/pmdomain.c', '../src/core/pmjson.c',
   include_directories : include_directories('../src/core'),
   dependencies : [gst_dep, gst_audio_dep, gst_video_dep, m_dep,

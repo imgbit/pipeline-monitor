@@ -22,6 +22,8 @@ GST_TRACERS="pipeline-monitor(port=9000,record=on)" ./my-program
 | `black-after=5s` | off | a black picture this long at a sink is a problem (off by default: dark scenes and fades are black too); `black-after=0` for every black frame |
 | `silence-after=30s` | `30s` | sound gone this long at a sink, or one side of a channel pair (left/right, the surround pair…) silent while the other plays; `off` for none |
 | `clipping=off`, `dropouts=off` | on | no clipping or audio dropout problems |
+| `sync-test=on` | off | look for the A/V sync test signal (`pmsyncsrc`) at every sink: how far apart a video sink and an audio sink of one pipeline play it, and a problem when too far |
+| `sync-tolerance=itu` | `itu` | how far apart is a problem with `sync-test`: `itu` (audio up to 45 ms late, 125 ms early: ITU-R BT.1359), `ebu` (40 ms late, 60 ms early: EBU R37), or `LATE/EARLY` such as `30ms/50ms` |
 | `ignore=frozen:display+clipping` | – | problems not to report: a kind everywhere (`clipping`), or at one element (`frozen:display`: its name, or its path such as `pipeline0/display`), joined by `+`. They are not shown, counted, or recorded; a kind it does not know (a typo) is reported when the program starts |
 | `frame-readers=system+gl` | all | where video frames are read for frozen and black pictures and the pictures of pinned pads: `system` (normal memory), `gl`, `d3d11`, `d3d12`, `dmabuf`, joined by `+` |
 | `pin=pipeline0/display:sink+pipeline0/sound:sink` | – | pads the page pins when it opens, as if clicked: their paths, joined by `+` (`pipeline-monitor watch` sets it) |

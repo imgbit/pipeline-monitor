@@ -68,6 +68,16 @@ void pm_sink_check_free (PmSinkCheck * check);
 void pm_sink_check_caps (PmSinkCheck * check, GstCaps * caps);
 void pm_sink_check_buffer (PmSinkCheck * check, GstBuffer * buffer,
     gint64 now_us);
+/* sync-test on: every frame read (also from GPU memory), and the A/V sync
+ * signal looked for. */
+void pm_sink_check_set_sync (PmSinkCheck * check, gboolean sync);
+/* Right after pm_sink_check_buffer with the same buffer, of this running
+ * time: the flash or beeps starting in it (their running times into
+ * EVENTS, at most MAX); how many. */
+guint pm_sink_check_sync (PmSinkCheck * check, GstBuffer * buffer,
+    GstClockTime running, GstClockTime * events, guint max);
+/* What it looks at now. */
+PmSinkCheckKind pm_sink_check_kind (PmSinkCheck * check);
 void pm_sink_check_state (PmSinkCheck * check, gint64 now_us,
     PmSinkCheckState * state);
 

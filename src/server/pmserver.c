@@ -2741,6 +2741,12 @@ pm_server_set_checks (PmServer * self, gint frozen_ms, gint black_ms,
   pm_findings_set_checks (self->findings, frozen_ms, black_ms, silence_ms);
 }
 
+void
+pm_server_set_sync_tolerance (PmServer * self, gint64 late, gint64 early)
+{
+  pm_findings_set_sync_tolerance (self->findings, late, early);
+}
+
 gchar *
 pm_server_set_ignore (PmServer * self, const gchar * spec)
 {

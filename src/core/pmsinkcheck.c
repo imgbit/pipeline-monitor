@@ -3,6 +3,7 @@
 #include "pmsinkcheck.h"
 #include "pmaudio.h"
 #include "pmframes.h"
+#include "pmsync.h"
 
 #include <gst/audio/audio.h>
 #include <gst/video/video.h>
@@ -68,6 +69,14 @@ struct _PmSinkCheck
 {
   GMutex lock;
   PmSinkCheckKind kind;
+
+  /* The A/V sync test signal looked for (every frame read then): the
+   * last frame's brightness, not yet given to the flash detector. */
+  gboolean sync;
+  gdouble brightness;
+  gboolean fresh;
+  PmSyncVideo sync_video;
+  PmSyncAudio sync_audio;
 
   /* Video: read at most one frame per every (ns; 0: each), the last at
    * read_us. */
@@ -194,6 +203,9 @@ pm_sink_check_caps (PmSinkCheck * check, GstCaps * caps)
         PM_SINK_CHECK_CHANNELS);
   }
   /* Another stream: what came before says nothing about it. */
+  pm_sync_video_init (&check->sync_video);
+  pm_sync_audio_init (&check->sync_audio);
+  check->fresh = FALSE;
   if (kind != check->kind) {
     check->has_grid = FALSE;
     check->count = 0;
@@ -283,7 +295,7 @@ video_buffer (PmSinkCheck * check, GstBuffer * buffer, gint64 now)
 
   /* A GPU frame is read only now and then: its copy down waits for the
    * GPU. */
-  if (check->every && check->read_us &&
+  if (check->every && !check->sync && check->read_us &&
       now - check->read_us < (gint64) (check->every / GST_USECOND))
     return;
   check->read_us = now;
@@ -291,6 +303,14 @@ video_buffer (PmSinkCheck * check, GstBuffer * buffer, gint64 now)
     return;
   read_grid (check, &frame, grid);
   gst_video_frame_unmap (&frame);
+  if (check->sync) {
+    guint sum = 0;
+
+    for (i = 0; i < GRID; i++)
+      sum += grid[i];
+    check->brightness = sum / (255.0 * GRID);
+    check->fresh = TRUE;
+  }
 
   for (i = 0; i < GRID; i++) {
     max = MAX (max, grid[i]);
@@ -536,6 +556,46 @@ audio_buffer (PmSinkCheck * check, GstBuffer * buffer, gint64 now)
     if (run > 0)
       add_dropout (check, now, run);
   }
+}
+
+PmSinkCheckKind
+pm_sink_check_kind (PmSinkCheck * check)
+{
+  PmSinkCheckKind kind;
+
+  g_mutex_lock (&check->lock);
+  kind = check->kind;
+  g_mutex_unlock (&check->lock);
+  return kind;
+}
+
+void
+pm_sink_check_set_sync (PmSinkCheck * check, gboolean sync)
+{
+  g_mutex_lock (&check->lock);
+  check->sync = sync;
+  g_mutex_unlock (&check->lock);
+}
+
+guint
+pm_sink_check_sync (PmSinkCheck * check, GstBuffer * buffer,
+    GstClockTime running, GstClockTime * events, guint max)
+{
+  guint found = 0;
+
+  g_mutex_lock (&check->lock);
+  if (check->sync && GST_CLOCK_TIME_IS_VALID (running) && max > 0) {
+    if (check->kind == PM_SINK_CHECK_VIDEO && check->fresh) {
+      check->fresh = FALSE;
+      found = pm_sync_video_frame (&check->sync_video, check->brightness,
+          running, events);
+    } else if (check->kind == PM_SINK_CHECK_AUDIO) {
+      found = pm_sync_audio_buffer (&check->sync_audio, &check->ainfo,
+          buffer, running, events, max);
+    }
+  }
+  g_mutex_unlock (&check->lock);
+  return found;
 }
 
 void

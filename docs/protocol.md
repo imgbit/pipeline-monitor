@@ -281,6 +281,10 @@ the task has ended.
 - `text` says what was found, `hint` what it means; both state only what
   was observed.
 - `count`, `first`, `last` when the problem repeats.
+- Since 0.23, with the tracer's `sync-test=on`: `av-sync` (a video sink
+  and an audio sink of one pipeline playing the A/V sync test signal
+  further apart than `sync-tolerance`, over the last pairs; the id is
+  `av-sync:VIDEO+AUDIO`, the two sinks' paths).
 - Since 0.22, `channel-silent` and `clipping` have `channels`: the audio
   channels it is about, numbers from 0 (`"channels":[5]`). A silent
   channel is one side of a pair (FL/FR, RL/RR, SL/SR…, or 1-2, 3-4… without
@@ -360,6 +364,20 @@ the task has ended.
   count once; each buffer of a buffer list counts. `null` when there is nothing to
   time: `sync` is off, no clock yet (not PLAYING), no buffers, or `pulls`
   is true (the sink pulls its data: not timed).
+- Since 0.23, with the tracer's `sync-test=on` only, `sync`: every video
+  sink with every audio sink of the same pipeline, and how far apart they
+  play the A/V sync test signal (`pmsyncsrc`: a white frame and a beep at
+  the same moments, at irregular gaps): `video`, `audio` (the sinks'
+  paths), `status` (`no-signal`: not the test signal on one side, or none
+  for 6 s; `unpaired`: the signal on both, no flash and beep of the same
+  moment within 56 s of each other; `measured`). When measured: `offset`,
+  audio minus video as played (ns, positive: audio late), where an
+  event is played at its running time + latency + the sink's `ts_offset`,
+  video drawn late (it came after that) when it came, a sink not syncing
+  when it came; `stamped`, the same in the timestamps alone;
+  `video_late`, how late the video of that pair was drawn; `mean` and
+  `spread` (largest minus smallest) over the last `pairs` (up to 10).
+  Delays after the sinks (a display, a sound device) are not seen.
 - Since 0.15, `qos`: elements other than sinks that posted QoS messages
   counted in buffers (decoders, filters, encoders, video mixers), with the
   totals of their last one: buffers passed on (`processed`, `null` if the

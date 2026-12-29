@@ -50,8 +50,9 @@ typedef struct
 } PmSyncAudio;
 
 void pm_sync_audio_init (PmSyncAudio * a);
-/* The beeps starting in this buffer (S16 or F32, interleaved) of running
- * time RUNNING: their times into EVENTS (at most MAX); how many. */
+/* The beeps starting in this buffer of running time RUNNING (S16, S32,
+ * F32 or F64; interleaved or planar): their times into EVENTS (at most
+ * MAX); how many. */
 guint pm_sync_audio_buffer (PmSyncAudio * a, const GstAudioInfo * info,
     GstBuffer * buffer, GstClockTime running, GstClockTime * events,
     guint max);

@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "pmsinks.h"
 #include "pmsinkcheck.h"
+#include "pmsync.h"
 #include "pmjson.h"
 
 #include <gst/base/gstbasesink.h>
@@ -29,7 +30,17 @@ typedef struct
   gint64 slot_start;
   /* What reaches it: its picture or sound looked at. */
   PmSinkCheck *check;
+  /* sync-test: the flashes or beeps played here, the last at event_us
+   * (monotonic; under lock). */
+  PmSyncTrack track;
+  gint64 event_us;
 } PmSinkTiming;
+
+/* sync-test=on: the A/V sync test signal looked for at every sink. */
+static gint sync_test;
+/* No flash or beep for this long: the signal is gone (twice the longest
+ * gap, and some). */
+#define SYNC_GONE_US (6 * G_USEC_PER_SEC)
 
 #define SLOT_US (250 * G_TIME_SPAN_MILLISECOND)
 
@@ -80,6 +91,7 @@ timing_for (GstPad * pad, PmPushTiming * t)
   g_mutex_init (&s->lock);
   s->slot_start = g_get_monotonic_time ();
   s->check = pm_sink_check_new ();
+  pm_sink_check_set_sync (s->check, g_atomic_int_get (&sync_test));
   into->sink_free = timing_free;
   g_atomic_pointer_set (&into->sink, s);
   return s;
@@ -152,38 +164,99 @@ due_of (GstBaseSink * sink)
 }
 
 void
+pm_sinks_set_sync_test (gboolean on)
+{
+  g_atomic_int_set (&sync_test, on);
+}
+
+gboolean
+pm_sinks_sync_test (void)
+{
+  return g_atomic_int_get (&sync_test);
+}
+
+/* The flashes or beeps starting in a buffer of this running time, as
+ * played: at their time with the sink's latency and offset; video drawn
+ * late (it came after that): when it came; a sink not syncing plays them
+ * as they come. ARRIVAL: the buffer's arrival in running time (NONE: no
+ * clock). */
+static void
+sync_events (PmSinkTiming * s, GstBuffer * buffer, GstClockTime running,
+    GstClockTime arrival, gboolean sync)
+{
+  GstClockTime events[4];
+  GstBaseSink *sink = GST_BASE_SINK (s->sink);
+  GstClockTimeDiff shift = (GstClockTimeDiff)
+      gst_base_sink_get_latency (sink) + gst_base_sink_get_ts_offset (sink);
+  gboolean video = pm_sink_check_kind (s->check) == PM_SINK_CHECK_VIDEO;
+  guint n = pm_sink_check_sync (s->check, buffer, running, events,
+      G_N_ELEMENTS (events)), i;
+
+  for (i = 0; i < n; i++) {
+    PmSyncEvent e = { events[i], 0, 0 };
+    GstClockTimeDiff intended = (GstClockTimeDiff) events[i] + shift;
+
+    e.played = MAX (intended, 0);
+    if (GST_CLOCK_TIME_IS_VALID (arrival)) {
+      /* When this event's part of the buffer came. */
+      GstClockTime came = arrival + (events[i] > running ?
+          events[i] - running : 0);
+
+      if (!sync) {
+        e.played = came;
+      } else if (video && (GstClockTimeDiff) came > intended) {
+        e.late = came - e.played;
+        e.played = came;
+      }
+    }
+    g_mutex_lock (&s->lock);
+    pm_sync_track_add (&s->track, &e);
+    s->event_us = g_get_monotonic_time ();
+    g_mutex_unlock (&s->lock);
+  }
+}
+
+void
 pm_sinks_push_buffer (GstPad * pad, PmPushTiming * t, GstBuffer * buffer)
 {
   PmSinkTiming *s = timing_for (pad, t);
   GstElement *sink = s ? s->sink : NULL;
   GstClock *clock;
-  GstClockTime ts, running, base;
-  GstClockTimeDiff arrived, due;
+  GstClockTime ts, running, base, arrival = GST_CLOCK_TIME_NONE;
+  GstClockTimeDiff arrived = 0, due;
+  gboolean sync;
 
   /* Its picture or sound, also when it does not sync. */
   if (s != NULL)
     pm_sink_check_buffer (s->check, buffer, g_get_monotonic_time ());
-  if (s == NULL || !s->has_segment || s->segment.format != GST_FORMAT_TIME ||
-      !gst_base_sink_get_sync (GST_BASE_SINK (sink)))
+  if (s == NULL || !s->has_segment || s->segment.format != GST_FORMAT_TIME)
     return;
   ts = GST_BUFFER_PTS_IS_VALID (buffer) ? GST_BUFFER_PTS (buffer) :
       GST_BUFFER_DTS (buffer);
   running = GST_CLOCK_TIME_IS_VALID (ts) ?
       gst_segment_to_running_time (&s->segment, GST_FORMAT_TIME, ts) :
       GST_CLOCK_TIME_NONE;
-  if (!GST_CLOCK_TIME_IS_VALID (running) || running == s->last_running)
+  if (!GST_CLOCK_TIME_IS_VALID (running))
     return;
-  s->last_running = running;
+  sync = gst_base_sink_get_sync (GST_BASE_SINK (sink));
   /* Only while the clock runs for it. */
   GST_OBJECT_LOCK (sink);
   clock = GST_STATE (sink) == GST_STATE_PLAYING && GST_ELEMENT_CLOCK (sink) ?
       gst_object_ref (GST_ELEMENT_CLOCK (sink)) : NULL;
   base = GST_ELEMENT_CAST (sink)->base_time;
   GST_OBJECT_UNLOCK (sink);
-  if (clock == NULL)
+  if (clock != NULL) {
+    GstClockTime now = gst_clock_get_time (clock);
+
+    arrived = GST_CLOCK_DIFF (base + running, now);
+    arrival = now > base ? now - base : 0;
+    gst_object_unref (clock);
+  }
+  if (g_atomic_int_get (&sync_test))
+    sync_events (s, buffer, running, arrival, sync);
+  if (!sync || clock == NULL || running == s->last_running)
     return;
-  arrived = GST_CLOCK_DIFF (base + running, gst_clock_get_time (clock));
-  gst_object_unref (clock);
+  s->last_running = running;
   due = due_of (GST_BASE_SINK (sink));
 
   /* Kept as the margin itself: positive, that long before its time. */
@@ -309,4 +382,108 @@ pm_sinks_append_json (GString * json, PmModel * model)
   pm_json_close (json, ']');
   g_string_append_c (json, ',');
   g_ptr_array_unref (found);
+}
+
+typedef struct
+{
+  PmElementRef *ref;
+  GstObject *top;
+  gboolean video;
+  PmSyncTrack track;
+} SyncSink;
+
+/* The sinks looking for the signal, with their events (none when the
+ * last is older than SYNC_GONE_US: the signal gone). */
+static GArray *
+sync_sinks (GPtrArray * found, gint64 now_us)
+{
+  GArray *sinks = g_array_new (FALSE, TRUE, sizeof (SyncSink));
+  guint i;
+
+  for (i = 0; i < found->len; i++) {
+    PmElementRef *ref = g_ptr_array_index (found, i);
+    PmPushTiming *into = pm_push_timing_peek (GST_BASE_SINK_PAD
+        (ref->element));
+    PmSinkTiming *s = into ? g_atomic_pointer_get (&into->sink) : NULL;
+    PmSinkCheckKind kind = s ? pm_sink_check_kind (s->check) :
+        PM_SINK_CHECK_NONE;
+    SyncSink one;
+    GstObject *o;
+
+    if (kind == PM_SINK_CHECK_NONE)
+      continue;
+    memset (&one, 0, sizeof (one));
+    one.ref = ref;
+    one.video = kind == PM_SINK_CHECK_VIDEO;
+    for (o = GST_OBJECT (ref->element); GST_OBJECT_PARENT (o) != NULL;
+        o = GST_OBJECT_PARENT (o));
+    one.top = o;
+    g_mutex_lock (&s->lock);
+    if (now_us - s->event_us < SYNC_GONE_US)
+      one.track = s->track;
+    g_mutex_unlock (&s->lock);
+    g_array_append_val (sinks, one);
+  }
+  return sinks;
+}
+
+void
+pm_sinks_sync_pairs (PmModel * model, gint64 now_us, PmSinksSyncFunc func,
+    gpointer data)
+{
+  GPtrArray *found;
+  GArray *sinks;
+  guint v, a;
+
+  if (!g_atomic_int_get (&sync_test))
+    return;
+  found = pm_model_find_elements (model, sink_filter);
+  g_ptr_array_sort (found, compare_refs);
+  sinks = sync_sinks (found, now_us);
+  /* Each video sink with each audio sink of the same pipeline. */
+  for (v = 0; v < sinks->len; v++)
+    for (a = 0; a < sinks->len; a++) {
+      SyncSink *sv = &g_array_index (sinks, SyncSink, v);
+      SyncSink *sa = &g_array_index (sinks, SyncSink, a);
+      PmSyncResult r;
+
+      if (!sv->video || sa->video || sv->top != sa->top)
+        continue;
+      pm_sync_pair (&sv->track, &sa->track, &r);
+      func (sv->ref, sa->ref, &r, data);
+    }
+  g_array_unref (sinks);
+  g_ptr_array_unref (found);
+}
+
+static void
+append_pair (PmElementRef * video, PmElementRef * audio,
+    const PmSyncResult * r, gpointer data)
+{
+  GString *json = data;
+  static const gchar *status[] = { "no-signal", "unpaired", "measured" };
+
+  g_string_append_c (json, '{');
+  pm_json_append_member_string (json, "video", video->path);
+  pm_json_append_member_string (json, "audio", audio->path);
+  g_string_append_printf (json, "\"status\":\"%s\",", status[r->status]);
+  if (r->status == PM_SYNC_MEASURED)
+    g_string_append_printf (json, "\"offset\":%" G_GINT64_FORMAT
+        ",\"stamped\":%" G_GINT64_FORMAT ",\"video_late\":%" G_GINT64_FORMAT
+        ",\"mean\":%" G_GINT64_FORMAT ",\"spread\":%" G_GINT64_FORMAT
+        ",\"pairs\":%u,", r->offset, r->stamped, r->video_late, r->mean,
+        r->spread, r->pairs);
+  pm_json_close (json, '}');
+  g_string_append_c (json, ',');
+}
+
+void
+pm_sinks_append_sync_json (GString * json, PmModel * model)
+{
+  if (!g_atomic_int_get (&sync_test))
+    return;
+  g_string_append (json, "\"sync\":[");
+  pm_sinks_sync_pairs (model, g_get_monotonic_time (), append_pair, json);
+  pm_json_close (json, ']');
+  g_string_append_c (json, ',');
 }

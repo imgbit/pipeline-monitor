@@ -7,6 +7,7 @@
 
 #include "pmmodel.h"
 #include "pmsinkcheck.h"
+#include "pmsync.h"
 
 G_BEGIN_DECLS
 
@@ -40,6 +41,22 @@ void pm_sinks_linked (GstPad * pad);
 
 /* "sinks":[...] for the levels message, with a comma after. */
 void pm_sinks_append_json (GString * json, PmModel * model);
+
+/* sync-test=on: every sink looks for the A/V sync test signal. Before
+ * the pipelines start. */
+void pm_sinks_set_sync_test (gboolean on);
+gboolean pm_sinks_sync_test (void);
+
+/* Each video sink with each audio sink of the same pipeline: their
+ * offset from the test signal (nothing when sync-test is off). */
+typedef void (*PmSinksSyncFunc) (PmElementRef * video, PmElementRef * audio,
+    const PmSyncResult * result, gpointer data);
+void pm_sinks_sync_pairs (PmModel * model, gint64 now_us,
+    PmSinksSyncFunc func, gpointer data);
+
+/* "sync":[...] for the levels message, with a comma after (nothing when
+ * sync-test is off). */
+void pm_sinks_append_sync_json (GString * json, PmModel * model);
 
 G_END_DECLS
 

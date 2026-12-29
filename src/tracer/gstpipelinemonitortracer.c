@@ -30,6 +30,8 @@ struct _GstPipelineMonitorTracer
   gboolean wait;
   /* stalled-after, frozen-after, black-after, silence-after: ms, 0 = off. */
   gint stalled_ms, frozen_ms, black_ms, silence_ms;
+  /* sync-tolerance (ns). */
+  gint64 sync_late, sync_early;
   /* ignore=KIND[:ELEMENT]+..., with clipping=off and dropouts=off. */
   gchar *ignore;
   /* pin=PATH+PATH: pads the page pins when they appear. */
@@ -1092,6 +1094,50 @@ ms_option (const GstStructure * s, const gchar * name, gint def_ms)
               600 * G_USEC_PER_SEC) / 1000), 1);
 }
 
+/* One value of sync-tolerance: "45ms" or "45" (ms), 0 to 10 s; -1 if not
+ * one. */
+static gint64
+tolerance_ms (const gchar * text)
+{
+  gchar *end = NULL;
+  gdouble ms = g_ascii_strtod (text, &end);
+
+  if (end == text || (*end != '\0' && g_ascii_strcasecmp (end, "ms") != 0) ||
+      ms < 0 || ms > 10000)
+    return -1;
+  return (gint64) ms;
+}
+
+/* sync-tolerance=itu (ITU-R BT.1359, the default), ebu (EBU R37), or
+ * LATE/EARLY: how much later or earlier audio may be (e.g. 30ms/50ms; a
+ * comma would end the option). */
+static void
+sync_tolerance_option (const GstStructure * s, gint64 * late, gint64 * early)
+{
+  const gchar *str = gst_structure_get_string (s, "sync-tolerance");
+  gchar **parts;
+
+  *late = PM_SYNC_LATE_ITU;
+  *early = PM_SYNC_EARLY_ITU;
+  if (str == NULL || g_ascii_strcasecmp (str, "itu") == 0)
+    return;
+  if (g_ascii_strcasecmp (str, "ebu") == 0) {
+    *late = PM_SYNC_LATE_EBU;
+    *early = PM_SYNC_EARLY_EBU;
+    return;
+  }
+  parts = g_strsplit (str, "/", -1);
+  if (g_strv_length (parts) == 2 && tolerance_ms (parts[0]) >= 0 &&
+      tolerance_ms (parts[1]) >= 0) {
+    *late = tolerance_ms (parts[0]) * GST_MSECOND;
+    *early = tolerance_ms (parts[1]) * GST_MSECOND;
+  } else {
+    g_printerr ("pipeline-monitor: invalid sync-tolerance %s, using itu "
+        "(itu, ebu, or LATE/EARLY such as 30ms/50ms)\n", str);
+  }
+  g_strfreev (parts);
+}
+
 /* Options come from
  * GST_TRACERS="pipeline-monitor(port=9000,ui-dir=web,log=false)". */
 static guint
@@ -1117,6 +1163,8 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
   self->frozen_ms = PM_FROZEN_AFTER_MS;
   self->black_ms = 0;
   self->silence_ms = PM_SILENCE_AFTER_MS;
+  self->sync_late = PM_SYNC_LATE_ITU;
+  self->sync_early = PM_SYNC_EARLY_ITU;
   g_object_get (self, "params", &params, NULL);
   if (params == NULL)
     return DEFAULT_PORT;
@@ -1144,6 +1192,9 @@ parse_options (GstPipelineMonitorTracer * self, gchar ** ui_dir,
     self->frozen_ms = ms_option (s, "frozen-after", PM_FROZEN_AFTER_MS);
     self->black_ms = ms_option (s, "black-after", 0);
     self->silence_ms = ms_option (s, "silence-after", PM_SILENCE_AFTER_MS);
+    /* The A/V sync test signal looked for at every sink: sync-test=on. */
+    pm_sinks_set_sync_test (get_bool_option (s, "sync-test", FALSE));
+    sync_tolerance_option (s, &self->sync_late, &self->sync_early);
     /* Pads the page pins: pin=pipeline0/display:sink+watch/audio-0:sink. */
     g_strfreev (self->pins);
     self->pins = gst_structure_get_string (s, "pin") ? g_strsplit
@@ -1291,6 +1342,8 @@ gst_pipeline_monitor_tracer_constructed (GObject * object)
   pm_server_set_pins (self->server, (const gchar * const *) self->pins);
   pm_server_set_checks (self->server, self->frozen_ms, self->black_ms,
       self->silence_ms);
+  pm_server_set_sync_tolerance (self->server, self->sync_late,
+      self->sync_early);
   if (self->ignore != NULL) {
     gchar *bad = pm_server_set_ignore (self->server, self->ignore);
 
