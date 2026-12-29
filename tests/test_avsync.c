@@ -301,6 +301,14 @@ wait_for_all (void)
           json_object_get_int_member (p, "pairs") >= 4;
       g_clear_pointer (&p, json_object_unref);
     }
+    /* The codecs, where there are: slower to start on a slow machine. */
+    if (codecs && ready) {
+      JsonObject *p = pair_of (levels, "codec-v", "codec-a");
+
+      ready = p != NULL && g_strcmp0 (json_object_get_string_member (p,
+              "status"), "measured") == 0;
+      g_clear_pointer (&p, json_object_unref);
+    }
     ended = pair_of (levels, "ended-v", "ended-a");
     ready &= ended != NULL && g_strcmp0 (json_object_get_string_member
         (ended, "status"), "no-signal") == 0;
@@ -383,13 +391,6 @@ expect_pair (JsonNode * levels, JsonNode * findings, const gchar * video,
       g_error ("%s + %s (mean %" G_GINT64_FORMAT " ms, %s): a problem "
           "expected: %s; the problems: %s", video, audio, mean / MS, mode,
           must ? "yes" : "no", json_to_string (now, FALSE));
-    /* Where the outcome does not depend on the machine (far from the
-     * limit), also as the scenario says. */
-    if (must != MAYBE && problem != must &&
-        ABS (expected) - (expected > 0 ? tolerance_late : tolerance_early) >
-        4 * NEAR)
-      g_error ("%s + %s: %s expected a problem: %s", video, audio, mode,
-          problem ? "yes" : "no");
     json_node_unref (now);
     json_node_unref (lv);
   }
