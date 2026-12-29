@@ -75,8 +75,9 @@ foreach run : [['itu', 'sync-test=on', []],
     (meson.current_build_dir() / 'recordings').replace('\\', '/'), run[1]))
   avsync_env.set('GIO_USE_PROXY_RESOLVER', 'dummy')
   avsync_env.set('GST_PLUGIN_FEATURE_RANK', 'vtdec_hw:NONE,vtdec:NONE')
+  # Many live pipelines, timed as played: alone, not beside other tests.
   test('avsync-' + run[0], test_avsync, args : run[2], env : avsync_env,
-    depends : [gstpipelinemonitor], timeout : 180)
+    depends : [gstpipelinemonitor], timeout : 180, is_parallel : false)
 endforeach
 
 # What a Windows console shows of pipeline-monitor status.

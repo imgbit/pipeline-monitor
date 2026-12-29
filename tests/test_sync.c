@@ -25,15 +25,15 @@ test_sequence (void)
   guint64 n, ms = 0;
 
   for (i = 0; i < PM_SYNC_GAPS; i++) {
-    guint a = pm_sync_gaps_ms[i], b = pm_sync_gaps_ms[(i + 1) % PM_SYNC_GAPS];
+    guint a = pm_sync_gap_ms (i), b = pm_sync_gap_ms ((i + 1) % PM_SYNC_GAPS);
 
     g_assert_cmpuint (a, >=, 1000);
     g_assert_cmpuint (a, <=, 2500);
     g_assert_cmpuint (a % 100, ==, 0);
     g_assert_cmpuint (a, !=, b);
     for (j = 0; j < i; j++)
-      g_assert_false (pm_sync_gaps_ms[j] == a &&
-          pm_sync_gaps_ms[(j + 1) % PM_SYNC_GAPS] == b);
+      g_assert_false (pm_sync_gap_ms (j) == a &&
+          pm_sync_gap_ms ((j + 1) % PM_SYNC_GAPS) == b);
   }
   for (r = 0; r < G_N_ELEMENTS (rates); r++) {
     ms = 0;
@@ -44,7 +44,7 @@ test_sequence (void)
       GstClockTime half = pm_sync_frame_time (1, rates[r][0],
           rates[r][1]) / 2 + 1;
 
-      ms += pm_sync_gaps_ms[n % PM_SYNC_GAPS];
+      ms += pm_sync_gap_ms (n % PM_SYNC_GAPS);
       g_assert_cmpuint (t + half, >=, ms * GST_MSECOND);
       g_assert_cmpuint (t, <=, ms * GST_MSECOND + half);
     }
@@ -351,7 +351,7 @@ make_track (PmSyncTrack * t, guint64 first, guint count, gint fps_n,
     PmSyncEvent e;
     GstClockTimeDiff wobble = i % 2 ? jitter : -jitter;
 
-    if (drop & (G_GUINT64_CONSTANT (1) << i))
+    if (i < 64 && (drop & (G_GUINT64_CONSTANT (1) << i)))
       continue;
     e.stamped = 200 * GST_SECOND + pm_sync_frame_time (pm_sync_event_frame
         (first + i, fps_n, fps_d), fps_n, fps_d) + shift + wobble;
@@ -369,7 +369,7 @@ expect_places (const PmSyncTrack * t, guint64 first, guint64 drop)
 
   g_assert_true (pm_sync_track_places (t, places));
   for (i = 0; k < t->n; i++) {
-    if (drop & (G_GUINT64_CONSTANT (1) << i))
+    if (i < 64 && (drop & (G_GUINT64_CONSTANT (1) << i)))
       continue;
     g_assert_cmpint (places[k], ==, (gint) ((first + i) % PM_SYNC_GAPS));
     k++;

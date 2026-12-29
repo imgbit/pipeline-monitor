@@ -18,8 +18,9 @@ G_BEGIN_DECLS
 /* The beep's amplitude (-6 dBFS). */
 #define PM_SYNC_BEEP_LEVEL 0.5
 
-/* The gaps in ms, in order. */
-extern const guint pm_sync_gaps_ms[PM_SYNC_GAPS];
+/* Gap I of the sequence (0 .. PM_SYNC_GAPS - 1), in ms. (A function: the
+ * plugin and a program loading it may both have this file.) */
+guint pm_sync_gap_ms (guint i);
 
 /* The frame of event N (from 0) at this frame rate: the sequence's time
  * rounded to a frame, so the flash and the beep start at the same time. */

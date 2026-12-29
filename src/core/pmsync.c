@@ -10,7 +10,7 @@
 /* 16 lengths, each four times, arranged so every two gaps in a row are a
  * pair found nowhere else in the sequence: two gaps tell where they are.
  * 112 s in all: offsets up to ±56 s cannot be mistaken. */
-const guint pm_sync_gaps_ms[PM_SYNC_GAPS] = {
+static const guint gaps_ms[PM_SYNC_GAPS] = {
   1100, 1300, 2200, 2400, 2000, 1900, 2400, 1600,
   1800, 1000, 1900, 1700, 1500, 2200, 2300, 2000,
   1100, 1900, 1200, 1400, 1300, 2100, 2000, 1700,
@@ -20,6 +20,12 @@ const guint pm_sync_gaps_ms[PM_SYNC_GAPS] = {
   2500, 1800, 1300, 2500, 2200, 1800, 1400, 2500,
   1200, 2300, 1400, 1500, 1200, 1000, 2300, 1000
 };
+
+guint
+pm_sync_gap_ms (guint i)
+{
+  return gaps_ms[i % PM_SYNC_GAPS];
+}
 
 /* Darker than this between flashes, brighter in one (luma, 0..1). */
 #define DARK 0.2
@@ -37,10 +43,10 @@ event_ms (guint64 n)
   guint i;
 
   for (i = 0; i < PM_SYNC_GAPS; i++)
-    cycle += pm_sync_gaps_ms[i];
+    cycle += gaps_ms[i];
   ms = n / PM_SYNC_GAPS * cycle;
   for (i = 0; i <= n % PM_SYNC_GAPS; i++)
-    ms += pm_sync_gaps_ms[i];
+    ms += gaps_ms[i];
   return ms;
 }
 
@@ -221,7 +227,7 @@ walk (const PmSyncTrack * t, guint newest, gint * places)
      * the newest gaps), the sum of the ones before. */
     for (k = 0; k <= (fitted < PM_SYNC_RECOGNISED ? 0 : MISSING) && !fits;
         k++) {
-      sum += pm_sync_gaps_ms[at] * GST_MSECOND;
+      sum += gaps_ms[at] * GST_MSECOND;
       at = (at + PM_SYNC_GAPS - 1) % PM_SYNC_GAPS;
       fits = distance (gap, sum) <= FIT;
     }
@@ -285,7 +291,7 @@ pm_sync_pair (const PmSyncTrack * video, const PmSyncTrack * audio,
     return;
   /* Half a cycle (112 s / 2). */
   for (i = 0; i < PM_SYNC_GAPS; i++)
-    half += pm_sync_gaps_ms[i];
+    half += gaps_ms[i];
   half = half * GST_MSECOND / 2;
   r->status = PM_SYNC_UNPAIRED;
   /* Newest flashes first: each with the beep of its place nearest to it. */
