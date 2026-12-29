@@ -233,9 +233,43 @@ export function queueRows(queue, unit, padName) {
   return rows;
 }
 
-// A sink's timing against the pipeline clock, from "sinks" (since 0.15).
-// Rows are [label, value, tooltip].
-export function sinkRows(sink, unit) {
+// A pair of sinks measured with the A/V sync test signal ("sync", since
+// 0.23, with the tracer's sync-test=on): the text, its explanation and its
+// chart keys, seen from the sink with this path.
+export function syncRow(pair, path, unit) {
+  const other = (pair.video === path ? pair.audio : pair.video)
+    .split("/").pop();
+  const keys = ["offset", "stamped"].map((f) => chartKey("sync",
+    `${pair.video}+${pair.audio}`, 0, f)).join("\n");
+  if (pair.status === "no-signal")
+    return { text: `no test signal · ${other}`, keys, title:
+      "No A/V sync test signal (pmsyncsrc) at one of the two sinks, or " +
+      "none for 6 s." };
+  if (pair.status === "unpaired")
+    return { text: `can't pair flash and beep · ${other}`, keys, title:
+      "The test signal at both, but no flash and beep of the same moment " +
+      "within 56 s of each other." };
+  const span = (ns) => formatSpan(Math.abs(ns), unit);
+  const stamped = pair.basis === "timestamps";
+  const text = (Math.abs(pair.offset) < 1e6 ? "in sync"
+    : `audio ${span(pair.offset)} ${pair.offset > 0 ? "late" : "early"}`) +
+    (stamped ? " in the timestamps" : "") + ` · ${other}`;
+  const drawn = pair.video_late >= 1e6
+    ? ` Video drawn ${span(pair.video_late)} late.` : "";
+  return { text, keys, title: stamped
+    ? "From the A/V sync test signal, by the timestamps: a sink does not " +
+      `wait for the clock. Mean ${span(pair.mean)}, spread ` +
+      `${span(pair.spread)} over ${pair.pairs}.`
+    : "From the A/V sync test signal, as played here (latency, ts-offset, " +
+      `video drawn late). Mean ${span(pair.mean)}, spread ` +
+      `${span(pair.spread)} over ${pair.pairs}; in the timestamps ` +
+      `${span(pair.stamped)}.${drawn} The display and sound device come ` +
+      "on top." };
+}
+
+// A sink's timing against the pipeline clock, from "sinks" (since 0.15),
+// and its A/V sync pairs. Rows are [label, value, tooltip, chart keys].
+export function sinkRows(sink, unit, pairs = []) {
   const when = (ns) => `${formatSpan(Math.abs(ns), unit)} ${ns >= 0
     ? "early" : "late"}`;
   const arrives = "When buffers reach the sink, against their time on the " +
@@ -270,6 +304,10 @@ export function sinkRows(sink, unit) {
   if (sink.max_lateness >= 0)
     rows.push(["max-lateness", formatSpan(sink.max_lateness, unit),
       "Later than this, it drops them."]);
+  for (const pair of pairs) {
+    const row = syncRow(pair, sink.path, unit);
+    rows.push(["A/V sync", row.text, row.title, row.keys]);
+  }
   return rows;
 }
 

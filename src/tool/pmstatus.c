@@ -1074,6 +1074,43 @@ print_sinks (Status * s)
   g_string_free (line, TRUE);
 }
 
+/* How far apart video and audio sinks play the A/V sync test signal (with
+ * the tracer's sync-test=on, since 0.23). */
+static void
+print_sync (Status * s)
+{
+  JsonArray *pairs = arr (obj (s->levels), "sync");
+  GString *line = g_string_new (NULL);
+  guint i;
+
+  for (i = 0; pairs && i < json_array_get_length (pairs); i++) {
+    JsonObject *p = json_array_get_object_element (pairs, i);
+    const gchar *status = str (p, "status");
+
+    g_string_append_printf (line, "%s %s + %s: ", line->len ? ";" : "",
+        short_name (str (p, "video")), short_name (str (p, "audio")));
+    if (g_strcmp0 (status, "measured") == 0) {
+      gint64 offset = inum (p, "offset");
+      gchar *span = span_text (ABS ((gdouble) offset));
+
+      if (ABS (offset) < GST_MSECOND)
+        g_string_append (line, "in sync");
+      else
+        g_string_append_printf (line, "audio %s %s", span,
+            offset > 0 ? "late" : "early");
+      if (g_strcmp0 (str (p, "basis"), "timestamps") == 0)
+        g_string_append (line, " in the timestamps");
+      g_free (span);
+    } else {
+      g_string_append (line, g_strcmp0 (status, "unpaired") == 0 ?
+          "can't pair flash and beep" : "no test signal");
+    }
+  }
+  if (line->len)
+    g_print ("A/V sync, test signal:%s\n", line->str);
+  g_string_free (line, TRUE);
+}
+
 /* What an element dropped, from its QoS messages (since 0.15). */
 static void
 print_qos (Status * s, gint64 id)
@@ -2722,6 +2759,7 @@ show (Status * s, Options * o)
   }
   print_pipelines (s);
   print_sinks (s);
+  print_sync (s);
   print_performance (s);
   print_problems (s, NULL, "");
   print_log_summary (s);

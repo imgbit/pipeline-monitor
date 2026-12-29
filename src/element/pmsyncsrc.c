@@ -17,38 +17,55 @@ typedef struct
   GstClockTime duration;
 } PmSyncTiming;
 
-/* Live, just playing again after a pause (*RESUMED, cleared here), and
- * behind the clock: the running time to go on from (nothing was made
- * meanwhile, as with a camera), else NONE. Behind by a sink holding
- * buffers back is not this. A buffer of duration ONE behind is not
- * behind. */
-static GstClockTime
-live_catch_up (GstBaseSrc * src, gint * resumed, GstClockTime next,
-    GstClockTime one)
+/* Live, a buffer is made when it is complete, at the end of its time
+ * (as a capture device gives it): waited for on the clock here, not by
+ * the base class, which would move the timestamps by when the first buffer
+ * after each start or pause comes (each part differently: audio and video
+ * apart). Unlock cancels the wait (pause, flush). */
+typedef struct
+{
+  GstClockID id;
+  gboolean flushing;
+} PmSyncWait;
+
+static GstFlowReturn
+wait_until (GstBaseSrc * src, PmSyncWait * w, GstClockTime running)
 {
   GstClock *clock;
-  GstClockTime now, base;
+  GstClockID id;
+  GstClockReturn ret;
+  GstClockTime base;
 
-  if (!g_atomic_int_compare_and_exchange (resumed, TRUE, FALSE) ||
-      !gst_base_src_is_live (src) || (clock = gst_element_get_clock
-          (GST_ELEMENT (src))) == NULL)
-    return GST_CLOCK_TIME_NONE;
-  now = gst_clock_get_time (clock);
+  if (!gst_base_src_is_live (src) ||
+      (clock = gst_element_get_clock (GST_ELEMENT (src))) == NULL)
+    return GST_FLOW_OK;
+  /* (It takes the object lock itself.) */
   base = gst_element_get_base_time (GST_ELEMENT (src));
+  GST_OBJECT_LOCK (src);
+  if (w->flushing) {
+    GST_OBJECT_UNLOCK (src);
+    gst_object_unref (clock);
+    return GST_FLOW_FLUSHING;
+  }
+  id = w->id = gst_clock_new_single_shot_id (clock, base + running);
+  GST_OBJECT_UNLOCK (src);
   gst_object_unref (clock);
-  if (now < base || now - base <= next + 2 * one)
-    return GST_CLOCK_TIME_NONE;
-  return now - base;
+  ret = gst_clock_id_wait (id, NULL);
+  GST_OBJECT_LOCK (src);
+  w->id = NULL;
+  GST_OBJECT_UNLOCK (src);
+  gst_clock_id_unref (id);
+  return ret == GST_CLOCK_UNSCHEDULED ? GST_FLOW_FLUSHING : GST_FLOW_OK;
 }
 
-/* Playing again: looked at by the next buffer. */
-static GstStateChangeReturn
-part_change_state (GstElement * element, GstStateChange change, gint * resumed,
-    GstElementClass * parent)
+static void
+wait_unlock (GstBaseSrc * src, PmSyncWait * w, gboolean unlock)
 {
-  if (change == GST_STATE_CHANGE_PAUSED_TO_PLAYING)
-    g_atomic_int_set (resumed, TRUE);
-  return parent->change_state (element, change);
+  GST_OBJECT_LOCK (src);
+  w->flushing = unlock;
+  if (unlock && w->id != NULL)
+    gst_clock_id_unschedule (w->id);
+  GST_OBJECT_UNLOCK (src);
 }
 
 /* Not live, it can be seeked like a file. */
@@ -71,17 +88,23 @@ struct _PmSyncVideoSrc
   GstVideoInfo info;
   guint64 frame, event;
   GstClockTime seek_to;
-  gint resumed;
+  PmSyncWait wait;
 };
 
 G_DEFINE_TYPE (PmSyncVideoSrc, pm_sync_video_src, GST_TYPE_PUSH_SRC);
 
-static GstStateChangeReturn
-video_change_state (GstElement * element, GstStateChange change)
+static gboolean
+video_unlock (GstBaseSrc * src)
 {
-  return part_change_state (element, change,
-      &PM_SYNC_VIDEO_SRC (element)->resumed,
-      GST_ELEMENT_CLASS (pm_sync_video_src_parent_class));
+  wait_unlock (src, &PM_SYNC_VIDEO_SRC (src)->wait, TRUE);
+  return TRUE;
+}
+
+static gboolean
+video_unlock_stop (GstBaseSrc * src)
+{
+  wait_unlock (src, &PM_SYNC_VIDEO_SRC (src)->wait, FALSE);
+  return TRUE;
 }
 
 static GstStaticPadTemplate video_template = GST_STATIC_PAD_TEMPLATE ("src",
@@ -170,18 +193,6 @@ video_query (GstBaseSrc * src, GstQuery * query)
           self->timing.fps_d));
 }
 
-/* A live source waits for each buffer's time on the clock. */
-static void
-part_get_times (GstBaseSrc * src, GstBuffer * buffer, GstClockTime * start,
-    GstClockTime * end)
-{
-  *start = *end = GST_CLOCK_TIME_NONE;
-  if (gst_base_src_is_live (src)) {
-    *start = GST_BUFFER_PTS (buffer);
-    *end = *start + GST_BUFFER_DURATION (buffer);
-  }
-}
-
 static GstFlowReturn
 video_create (GstPushSrc * src, GstBuffer ** out)
 {
@@ -202,18 +213,15 @@ video_create (GstPushSrc * src, GstBuffer ** out)
     self->seek_to = GST_CLOCK_TIME_NONE;
   }
   pts = pm_sync_frame_time (self->frame, t->fps_n, t->fps_d);
-  {
-    GstClockTime now = live_catch_up (GST_BASE_SRC (src), &self->resumed,
-        pts, pm_sync_frame_time (1, t->fps_n, t->fps_d));
-
-    if (GST_CLOCK_TIME_IS_VALID (now)) {
-      self->frame = gst_util_uint64_scale_ceil (now, t->fps_n,
-          (guint64) t->fps_d * GST_SECOND);
-      pts = pm_sync_frame_time (self->frame, t->fps_n, t->fps_d);
-    }
-  }
   if (GST_CLOCK_TIME_IS_VALID (t->duration) && pts >= t->duration)
     return GST_FLOW_EOS;
+  {
+    GstFlowReturn ret = wait_until (GST_BASE_SRC (src), &self->wait,
+        pm_sync_frame_time (self->frame + 1, t->fps_n, t->fps_d));
+
+    if (ret != GST_FLOW_OK)
+      return ret;
+  }
   while (pm_sync_event_frame (self->event, t->fps_n, t->fps_d) < self->frame)
     self->event++;
   flash = pm_sync_event_frame (self->event, t->fps_n, t->fps_d) ==
@@ -250,14 +258,14 @@ pm_sync_video_src_class_init (PmSyncVideoSrcClass * klass)
   GstBaseSrcClass *base = GST_BASE_SRC_CLASS (klass);
 
   gst_element_class_add_static_pad_template (element, &video_template);
-  element->change_state = video_change_state;
   gst_element_class_set_static_metadata (element, "A/V sync test video",
       "Source/Video", "The video of pmsyncsrc", "Łukasz Huńczak");
   base->get_caps = video_get_caps;
   base->fixate = video_fixate;
   base->set_caps = video_set_caps;
   base->start = video_start;
-  base->get_times = part_get_times;
+  base->unlock = video_unlock;
+  base->unlock_stop = video_unlock_stop;
   base->query = video_query;
   base->is_seekable = part_is_seekable;
   base->do_seek = video_do_seek;
@@ -283,17 +291,23 @@ struct _PmSyncAudioSrc
   GstAudioInfo info;
   guint64 sample, event;
   GstClockTime seek_to;
-  gint resumed;
+  PmSyncWait wait;
 };
 
 G_DEFINE_TYPE (PmSyncAudioSrc, pm_sync_audio_src, GST_TYPE_PUSH_SRC);
 
-static GstStateChangeReturn
-audio_change_state (GstElement * element, GstStateChange change)
+static gboolean
+audio_unlock (GstBaseSrc * src)
 {
-  return part_change_state (element, change,
-      &PM_SYNC_AUDIO_SRC (element)->resumed,
-      GST_ELEMENT_CLASS (pm_sync_audio_src_parent_class));
+  wait_unlock (src, &PM_SYNC_AUDIO_SRC (src)->wait, TRUE);
+  return TRUE;
+}
+
+static gboolean
+audio_unlock_stop (GstBaseSrc * src)
+{
+  wait_unlock (src, &PM_SYNC_AUDIO_SRC (src)->wait, FALSE);
+  return TRUE;
 }
 
 static GstStaticPadTemplate audio_template = GST_STATIC_PAD_TEMPLATE ("src",
@@ -387,19 +401,18 @@ audio_create (GstPushSrc * src, GstBuffer ** out)
     self->event = 0;
     self->seek_to = GST_CLOCK_TIME_NONE;
   }
-  {
-    GstClockTime now = live_catch_up (GST_BASE_SRC (src), &self->resumed,
-        gst_util_uint64_scale (self->sample, GST_SECOND, rate),
-        gst_util_uint64_scale (count, GST_SECOND, rate));
-
-    if (GST_CLOCK_TIME_IS_VALID (now))
-      self->sample = gst_util_uint64_scale_ceil (now, rate, GST_SECOND);
-  }
   first = self->sample;
   pts = gst_util_uint64_scale (first, GST_SECOND, rate);
   if (GST_CLOCK_TIME_IS_VALID (self->timing.duration) &&
       pts >= self->timing.duration)
     return GST_FLOW_EOS;
+  {
+    GstFlowReturn ret = wait_until (GST_BASE_SRC (src), &self->wait,
+        gst_util_uint64_scale (first + count, GST_SECOND, rate));
+
+    if (ret != GST_FLOW_OK)
+      return ret;
+  }
   buffer = gst_buffer_new_allocate (NULL, count * channels * sizeof (gint16),
       NULL);
   gst_buffer_map (buffer, &map, GST_MAP_WRITE);
@@ -436,13 +449,13 @@ pm_sync_audio_src_class_init (PmSyncAudioSrcClass * klass)
   GstBaseSrcClass *base = GST_BASE_SRC_CLASS (klass);
 
   gst_element_class_add_static_pad_template (element, &audio_template);
-  element->change_state = audio_change_state;
   gst_element_class_set_static_metadata (element, "A/V sync test audio",
       "Source/Audio", "The audio of pmsyncsrc", "Łukasz Huńczak");
   base->fixate = audio_fixate;
   base->set_caps = audio_set_caps;
   base->start = audio_start;
-  base->get_times = part_get_times;
+  base->unlock = audio_unlock;
+  base->unlock_stop = audio_unlock_stop;
   base->query = audio_query;
   base->is_seekable = part_is_seekable;
   base->do_seek = audio_do_seek;
@@ -568,15 +581,19 @@ pm_sync_src_class_init (PmSyncSrcClass * klass)
       "to measure audio/video sync", "Łukasz Huńczak");
 }
 
+/* The part, then a queue (a live source straight into its sinks leaves
+ * them no time for their processing deadline), out on the bin's pad. */
 static void
 add_part (PmSyncSrc * self, GstElement * part, GstStaticPadTemplate * tmpl)
 {
-  GstPad *src = gst_element_get_static_pad (part, "src");
+  GstElement *queue = gst_element_factory_make ("queue", NULL);
+  GstPad *src = gst_element_get_static_pad (queue, "src");
   GstPadTemplate *t = gst_static_pad_template_get (tmpl);
   GstPad *ghost;
 
   /* In the bin first: a ghost pad's target is one of its children. */
-  gst_bin_add (GST_BIN (self), part);
+  gst_bin_add_many (GST_BIN (self), part, queue, NULL);
+  gst_element_link (part, queue);
   ghost = gst_ghost_pad_new_from_template (tmpl->name_template, src, t);
   gst_element_add_pad (GST_ELEMENT (self), ghost);
   gst_object_unref (t);

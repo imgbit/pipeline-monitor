@@ -16,7 +16,7 @@ import { linkCaps } from "./caps.js";
 import { ElementPins, Pins } from "./pins.js";
 import { TIME_UNITS, formatBytes, formatSpan } from "./units.js";
 import { PerformanceView, cleanPerformance } from "./performance.js";
-import { pipelineTimes, qosRows, queueRows, sinkRows, transportRows }
+import { pipelineTimes, qosRows, queueRows, sinkRows, syncRow, transportRows }
   from "./levels.js";
 import { cannotMeasure, latencyRows } from "./latency.js";
 import { Measuring } from "./measure.js";
@@ -67,6 +67,7 @@ const state = {
   // From the "levels" message: queues and pipelines by element id.
   queues: new Map(),
   sinks: new Map(),
+  sync: [],
   qos: new Map(),
   transport: new Map(),
   pipelineTimes: new Map(),
@@ -1049,7 +1050,7 @@ function pinningFor(id) {
 // The selected sink's timing rows for the details panel, or null.
 function sinkDetails(selection) {
   const sink = selection && state.sinks.get(selection.element.id);
-  return sink ? sinkRows(sink, pins.unit) : null;
+  return sink ? sinkRows(sink, pins.unit, syncPairs(sink.path)) : null;
 }
 
 // The selected SRT element's or jitter buffer's section, or null.
@@ -1160,6 +1161,20 @@ function extraRows(pin) {
   }
 
   const kind = sinkKind(pin);
+  // The test signal measured at its sink: that, with the other sink
+  // pinned if one is.
+  const pairs = kind ? syncPairs(sinkPath(pin)) : [];
+  if (pairs.length) {
+    const pinned = (path) => [...pins.pins.values()].some((p) =>
+      p !== pin && sinkPath(p) === path);
+    const pair = pairs.find((p) => pinned(kind === "video" ? p.audio
+      : p.video)) ?? pairs[0];
+    const row = syncRow(pair, sinkPath(pin), pins.unit);
+    rows.av = { label: "A/V sync", labelTitle: "From the A/V sync test " +
+      "signal (sync-test=on)", text: row.text, title: row.title,
+    chart: row.keys };
+    return rows;
+  }
   const other = kind && [...pins.pins.values()].find((p) => p !== pin &&
     sinkKind(p) === (kind === "audio" ? "video" : "audio"));
   const mine = pin.stats?.last?.delay;
@@ -1175,6 +1190,20 @@ function extraRows(pin) {
         pins.unit)} behind ${diff > 0 ? "audio" : "video"}` };
   }
   return rows;
+}
+
+// The A/V sync pairs a sink (its path) is in.
+function syncPairs(path) {
+  return path ? state.sync.filter((p) => p.video === path ||
+    p.audio === path) : [];
+}
+
+// The path of the sink element a pinned pad is the input of, or null.
+function sinkPath(pin) {
+  if (pin.id === null)
+    return null;
+  return (shown.index ?? buildIndex(state.graph)).pads.get(pin.id)?.element
+    ?.path ?? null;
 }
 
 // "audio" or "video" for a pinned pad of a sink element, else null.
@@ -1205,6 +1234,8 @@ function applyLevels(levels) {
   state.queues = new Map(levels.queues.map((q) => [q.element, q]));
   // Recordings before 0.15 have none.
   state.sinks = new Map((levels.sinks ?? []).map((s) => [s.element, s]));
+  // With sync-test only (since 0.23).
+  state.sync = levels.sync ?? [];
   state.qos = new Map((levels.qos ?? []).map((q) => [q.element, q]));
   state.transport = new Map((levels.transport ?? []).map((t) =>
     [t.element, t]));

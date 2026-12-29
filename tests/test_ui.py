@@ -3046,6 +3046,7 @@ def check_viewer(browser, rows, url):
     check_unknown_cpu(browser, os.path.join(RECORDINGS, name))
     check_app_details(browser, os.path.join(RECORDINGS, name))
     check_sink_timing(browser, os.path.join(RECORDINGS, name))
+    check_av_sync(browser, os.path.join(RECORDINGS, name))
     check_transport(browser, os.path.join(RECORDINGS, name))
     check_bin_pads(browser, os.path.join(RECORDINGS, name))
     check_app_compare(browser, os.path.join(RECORDINGS, name))
@@ -3371,6 +3372,114 @@ def check_unknown_cpu(browser, good):
     assert browser.wait(f"{others}.length === 2"), "the choice was not kept"
     browser.eval(f"{row}.querySelector('.perf-toggle').click()")
     close_panel(browser, "performance")
+
+
+# A/V sync from the test signal (sync-test=on), from a recording: the
+# pinned video sinks' cards say how far the audio is (and from which audio
+# sink), "no test signal" where there is none; the sink's details too; the
+# offset can be charted.
+def check_av_sync(browser, good):
+    with open(good) as f:
+        header = json.loads(f.readline())
+    started = header["started"]
+
+    def sink(element_id, name, caps):
+        return {"id": element_id, "name": name, "path": f"p/{name}",
+                "factory": "fakesink", "type": "GstFakeSink", "bin": False,
+                "state": "PLAYING", "children": [], "pads": [{
+                    "id": element_id + 10, "name": "sink",
+                    "path": f"p/{name}:sink", "direction": "sink",
+                    "presence": "always", "caps": caps}]}
+    video = "video/x-raw, format=(string)I420, width=(int)160, height=(int)120"
+    audio = "audio/x-raw, format=(string)S16LE, rate=(int)48000, channels=(int)2"
+    graph = {"type": "graph", "protocol": 1, "time": started, "links": [],
+             "threads": [], "pipelines": [{
+                 "id": 1, "name": "p", "path": "p", "factory": "pipeline",
+                 "type": "GstPipeline", "bin": True, "state": "PLAYING",
+                 "pads": [], "children": [sink(2, "screen", video),
+                                          sink(3, "speakers", audio),
+                                          sink(4, "other", video)]}]}
+    timing = {"sync": True, "ts_offset": 0, "render_delay": 0,
+              "max_lateness": -1, "margin": None, "rendered": 1,
+              "dropped": 0}
+    messages = [graph]
+    for i in range(6):
+        at = started + (i + 1) * 1000000
+        late = 100000000 + i * 1000000
+        messages += [
+            {"type": "pads", "protocol": 1, "time": at, "pads": [
+                {"pad": 12, "pad_path": "p/screen:sink"},
+                {"pad": 14, "pad_path": "p/other:sink"}]},
+            {"type": "levels", "protocol": 1, "time": at, "queues": [],
+             "pipelines": [], "sinks": [
+                 {"element": e, "path": f"p/{n}", **timing}
+                 for e, n in ((2, "screen"), (3, "speakers"),
+                              (4, "other"))],
+             "sync": [
+                 {"video": "p/screen", "audio": "p/speakers",
+                  "status": "measured", "basis": "played", "offset": late,
+                  "stamped": 12000000, "video_late": 48000000,
+                  "mean": late, "spread": 2000000, "pairs": 10},
+                 {"video": "p/other", "audio": "p/speakers",
+                  "status": "no-signal", "basis": "played"}]}]
+    messages.append({"type": "end", "protocol": 1,
+                     "time": started + 7000000, "reason": "stopped"})
+    path = open_messages(browser, {**header, "view": {"pins": [
+        {"path": "p/screen:sink"}, {"path": "p/other:sink"}]}}, messages,
+        "av-sync.jsonl")
+    assert browser.wait("!document.getElementById('viewing').hidden && "
+                        "!!document.querySelector('[data-port=\"p12\"]')")
+    move_slider(browser, 1000)
+
+    def av_cell(name):
+        return ("(c => { const d = [...c.querySelectorAll('dt')].find(t => "
+                "t.textContent === 'A/V sync' && !t.hidden); return d && "
+                "d.nextElementSibling; })([...document.querySelectorAll("
+                "'.pin-card')].find(c => c.querySelector('.pin-title')"
+                f".textContent === '{name}:sink'))")
+    shown = ".replace(/\u00a0/g, ' ')"
+    assert browser.wait(f"{av_cell('screen')}?.textContent{shown} === "
+                        "'audio 105.0 ms late · speakers'"), \
+        browser.eval(f"{av_cell('screen')}?.textContent")
+    tip = browser.eval(f"{av_cell('screen')}.dataset.tip{shown}")
+    for text in ("as played here", "in the timestamps 12.0 ms",
+                 "Video drawn 48.0 ms late", "over 10"):
+        assert text in tip, tip
+    assert browser.eval(f"{av_cell('screen')}.dataset.chart") == \
+        "sync|p/screen+p/speakers|0|offset\nsync|p/screen+p/speakers|0|stamped"
+    assert browser.wait(f"{av_cell('other')}?.textContent === "
+                        "'no test signal · speakers'")
+    # The video sink's details: the same.
+    node = browser.eval(f"{element_selector('screen')}?.dataset.id")
+    assert browser.click_until(
+        f'#graph .node[data-id="{node}"] > rect.box',
+        "document.querySelector('#details h2')?.textContent === 'screen'")
+    details = ("document.getElementById('details').innerText"
+               ".replace(/\u00a0/g, ' ')")
+    assert browser.wait(f"{details}.includes('A/V sync')"), \
+        browser.eval(details)
+    assert "audio 105.0 ms late · speakers" in browser.eval(details)
+    browser.click("#details .close")
+    # Charted: one value a second, in ms (in a chart of its own, closed
+    # after).
+    open_panel(browser, "charts")
+    tabs = browser.eval("document.querySelectorAll('.chart-tab').length")
+    browser.eval(f"{av_cell('screen')}.id = 'av-value'")
+    browser.click("#chart-add")
+    assert browser.wait("document.activeElement?.classList.contains("
+                        "'chart-tab-input')")
+    browser.eval("document.activeElement.blur()")
+    chart_value(browser, "#av-value", "all of them")
+    csv = chart_download(browser, "#chart-csv")["text"].strip().split("\n")
+    assert "screen + speakers A/V: audio late" in csv[0], csv[0]
+    offsets = [float(r.split(",")[2]) for r in csv[1:] if r.split(",")[2]]
+    assert offsets == [100.0, 101.0, 102.0, 103.0, 104.0, 105.0], offsets
+    browser.click(".chart-tab[aria-pressed=\"true\"] .chart-tab-close")
+    assert browser.wait("document.querySelectorAll('.chart-tab').length "
+                        f"=== {tabs}")
+    close_panel(browser, "charts")
+    browser.click("#viewing-close")
+    os.remove(path)
 
 
 # appsrc and appsink: their settings with what each does, and their own

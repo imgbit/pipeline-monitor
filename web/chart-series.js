@@ -22,6 +22,10 @@ const FIELDS = {
     min: ["arrives, the latest (−: late)", "ms"], late: ["late", "%"],
     rendered: ["rendered", "/s", true], dropped: ["dropped", "/s", true] } },
   qos: { type: "levels", fields: { dropped: ["QoS dropped", "/s", true] } },
+  // With sync-test (since 0.23); the path is "VIDEO+AUDIO".
+  sync: { type: "levels", fields: {
+    offset: ["A/V: audio late (−: early)", "ms"],
+    stamped: ["A/V in the timestamps: audio late", "ms"] } },
   srt: { type: "levels", fields: {
     rtt_ms: ["RTT", "ms"], rate_mbps: ["rate", "Mbit/s"],
     latency_ms: ["latency", "ms"], packets: ["packets", "/s", true],
@@ -78,6 +82,9 @@ export function seriesInfo(key) {
     return null;
   let where = k.kind === "process" ? "program"
     : k.kind === "thread" ? `thread ${k.path}` : k.path.split("/").pop();
+  // A/V sync: both sinks.
+  if (k.kind === "sync")
+    where = k.path.split("+").map((p) => p.split("/").pop()).join(" + ");
   // An audio channel: its element (and pad, unless sink or src) and name.
   if (k.kind === "audio") {
     const [element, pad] = where.split(":");
@@ -105,6 +112,10 @@ export function read(key, m) {
       return max && level[what] !== null ? 100 * level[what] / max : null;
     }
     return k.field === "time" ? ms(level.time) : level[k.field] ?? null;
+  }
+  case "sync": {
+    const p = m.sync?.find((e) => `${e.video}+${e.audio}` === k.path);
+    return p && p.status === "measured" ? ms(p[k.field]) : null;
   }
   case "sink": {
     const s = m.sinks?.find((e) => e.path === k.path);

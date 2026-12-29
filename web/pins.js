@@ -547,6 +547,10 @@ export class Pins {
       tip(pin.labels[key], row.labelTitle);
       pin.cells[key].textContent = row.text;
       tip(pin.cells[key], row.title);
+      if (row.chart)
+        pin.cells[key].dataset.chart = row.chart;
+      else
+        delete pin.cells[key].dataset.chart;
     }
   }
 

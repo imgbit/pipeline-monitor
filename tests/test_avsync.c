@@ -141,10 +141,12 @@ static const Scenario scenarios[] = {
         "identity name=vshift2-id ! fakesink name=vshift2-v sync=true "
         "s.audio ! fakesink name=vshift2-a sync=true", "vshift2-id",
       2000 * MS, NULL},
-  /* The video sink wants each frame 50 ms early, before the frame is
-   * there (a frame, 33 ms, of latency): drawn about 20 ms late. */
+  /* The video sink wants each frame 80 ms early, before the frame is
+   * there (a frame is handed over at its end, 33 ms on; latency: that
+   * frame and the sinks' 20 ms processing deadline): drawn about 60 ms
+   * late. */
   {"drawn-late", "pmsyncsrc name=s is-live=true s.video ! %s ! "
-        "fakesink name=drawn-v sync=true ts-offset=-50000000 s.audio ! "
+        "fakesink name=drawn-v sync=true ts-offset=-80000000 s.audio ! "
         "fakesink name=drawn-a sync=true", NULL, 0, NULL},
   {"25fps-6ch", "pmsyncsrc name=s is-live=true framerate=25/1 s.video ! "
         "%s ! fakesink name=fps25-v sync=true s.audio ! "
@@ -360,7 +362,7 @@ expect_pair (JsonNode * levels, JsonNode * findings, const gchar * video,
 static void
 test_scenarios (void)
 {
-  gboolean itu = g_str_equal (mode, "itu"), ebu = g_str_equal (mode, "ebu");
+  gboolean ebu = g_str_equal (mode, "ebu");
   gboolean custom = g_str_equal (mode, "custom");
   JsonNode *levels, *findings;
   JsonObject *p;
@@ -388,17 +390,18 @@ test_scenarios (void)
       NEAR, TRUE);
   expect_pair (levels, findings, "vshift2-v", "vshift2-a", -2000 * MS,
       NEAR, TRUE);
-  /* Video drawn about 20 ms late: meant 50 ms before audio, shown that
-   * much later; not in the timestamps. */
+  /* Video drawn about 60 ms late: meant 80 ms before audio, shown that
+   * much later, so audio about 20 ms late (right at custom's 20 ms); not
+   * in the timestamps. */
   p = pair_of (levels, "drawn-v", "drawn-a");
   drawn = json_object_get_int_member (p, "video_late");
-  g_assert_cmpint (drawn, >=, 10 * MS);
-  g_assert_cmpint (drawn, <=, 35 * MS);
+  g_assert_cmpint (drawn, >=, 45 * MS);
+  g_assert_cmpint (drawn, <=, 80 * MS);
   g_assert_cmpint (ABS (json_object_get_int_member (p, "stamped")), <=,
       1 * MS);
   json_object_unref (p);
-  expect_pair (levels, findings, "drawn-v", "drawn-a", 50 * MS - drawn,
-      5 * MS, custom);
+  expect_pair (levels, findings, "drawn-v", "drawn-a", 80 * MS - drawn,
+      5 * MS, custom ? MAYBE : FALSE);
   /* Frame rates and audio formats. */
   expect_pair (levels, findings, "fps25-v", "fps25-a", 0, NEAR, FALSE);
   expect_pair (levels, findings, "fps2997-v", "fps2997-a", 0, NEAR, FALSE);
@@ -446,7 +449,6 @@ test_scenarios (void)
   if (codecs)
     expect_pair (levels, findings, "codec-v", "codec-a", 10 * MS, 25 * MS,
         custom ? MAYBE : FALSE);
-  (void) itu;
   stop_all ();
   json_node_unref (levels);
   json_node_unref (findings);
@@ -519,7 +521,8 @@ test_seek (void)
 }
 
 /* Paused, then playing again: "no signal" after 6 s without events, then
- * the same number again. */
+ * the same number again (once settled: what waited in the queues during
+ * the pause is drawn late at first, and said so). */
 static void
 test_pause (void)
 {
@@ -535,7 +538,8 @@ test_pause (void)
   g_assert_false (watch_pair ("pause-v", "pause-a", 100 * MS, 1, 1, &gone));
   g_assert_true (gone);
   gst_element_set_state (p, GST_STATE_PLAYING);
-  g_assert_true (watch_pair ("pause-v", "pause-a", 100 * MS, 30, 1, NULL));
+  g_usleep (10 * G_USEC_PER_SEC);
+  g_assert_true (watch_pair ("pause-v", "pause-a", 100 * MS, 30, 3, NULL));
   gst_element_set_state (p, GST_STATE_NULL);
   gst_object_unref (p);
 }
