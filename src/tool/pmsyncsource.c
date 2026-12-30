@@ -112,7 +112,7 @@ pm_sync_source_main (int argc, char **argv, const gchar * program)
       "  pipeline-monitor sync-source udp://239.0.0.1:5004\n"
       "  pipeline-monitor sync-source rtmp://server/live/key\n\n"
       "Streams are MPEG-TS (SRT, UDP) or FLV (RTMP). AAC audio comes out\n"
-      "about 21 ms later than its timestamps say (the encoder's start-up\n"
+      "21 ms or more later than its timestamps say (the encoder's start-up\n"
       "delay); a player that does not take it off shows audio that late.");
   GError *error = NULL;
   const gchar *venc, *aenc, *uri = NULL;

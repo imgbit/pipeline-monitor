@@ -988,7 +988,7 @@ def watch_command(serve, tool, folder):
 
 # The A/V sync test signal out of GStreamer and back: sync-source's help
 # and wrong use; a file it writes, measured by watch --sync-test (audio
-# late by about AAC's start-up delay, 21 ms; one video sink); the same live
+# late by AAC's start-up delay, 21 ms or more; one video sink); the same live
 # over SRT, where MPEG-TS replaces its first video output (still one video
 # sink, video-0, the pinned one).
 def sync_source(tool, folder):
@@ -1024,9 +1024,11 @@ def sync_source(tool, folder):
         return p is not None and p["status"] == "measured" and p["pairs"] >= 3
 
     def offset_ok(p, what):
-        # Audio late by AAC's start-up delay, as the help says.
+        # Audio late by AAC's start-up delay, as the help says: 1024
+        # samples (21 ms) with FFmpeg's encoder, more with some encoders
+        # and muxers (33 ms seen on Debian 13 through MPEG-TS).
         meant = (p["offset"] + p["video_late"]) / 1e6
-        check(-5 <= meant <= 30, f"{what}: audio about 21 ms late",
+        check(0 <= meant <= 50, f"{what}: audio about 21-45 ms late",
               json.dumps(p))
 
     port = free_port()

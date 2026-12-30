@@ -60,10 +60,12 @@ be read, and opens the page with the A/V sync row on the pinned video.
 - **A problem** when the mean is beyond the tolerance, `sync-tolerance`:
   `itu` (ITU-R BT.1359: audio up to 45 ms late, 125 ms early; the default),
   `ebu` (EBU R37: 40 ms late, 60 ms early), or your own, `30ms/50ms`.
-- **About 21 ms late through AAC.** An AAC encoder starts 1024 samples (21 ms
-  at 48 kHz) late; GStreamer's own chain, and some players, do not take that
-  off. A file from `sync-source` played back reads about 21 ms: that is the
-  codec, and what such a player does.
+- **21 ms or more late through AAC.** An AAC encoder starts at least 1024
+  samples (21 ms at 48 kHz) late, some encoders and muxers more (33 ms is
+  seen); GStreamer's own chain, and some players, do not take that off. A
+  file or stream from `sync-source` played back reads that much: it is the
+  codec, and what such a player does. Measure your chain once with a known
+  good player to know its own figure.
 
 ## What it does not see
 
