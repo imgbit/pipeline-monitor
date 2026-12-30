@@ -858,6 +858,18 @@ main {
   border-radius: 3px;
 }
 .rec-error { color: var(--error); }
+/* Sharing an added file: under its row. */
+.rec-share {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 16px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.rec-share input { flex: 1 1 28ch; min-width: 0; font: inherit; font-size: 12px; }
+.rec-share-note { color: var(--muted); }
 /* Narrow screens: each recording on lines of its own, the name (or a
    demo's title) first, then its time, then its
    kind, length, size and buttons. */

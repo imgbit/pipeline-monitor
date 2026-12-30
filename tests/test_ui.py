@@ -6095,6 +6095,8 @@ def check_site(browser, serve):
             "no pipeline after the damaged recordings"
         browser.click("#viewing-close")
 
+        check_site_links(browser, base, recorded, pinned)
+
         # The guide (built where the markdown package is installed): linked
         # from the site's viewer, its pages and pictures there, and a way
         # back.
@@ -6111,6 +6113,130 @@ def check_site(browser, serve):
         shutil.rmtree(site)
         os.remove(recorded)
         os.remove(pinned)
+
+
+# Recordings from other sites (#file=URL): from one that lets other pages
+# read its files, also compressed (.gz), opened and shared (its link, to the
+# published viewer); from one that does not, a clear error. A file from
+# this computer shared by where it was put: refused where pages cannot read
+# it, or where another recording is; its link once it is the same one. A
+# .gz file added: opened.
+def check_site_links(browser, base, recorded, pinned):
+    import gzip
+
+    class Open(http.server.SimpleHTTPRequestHandler):
+        def end_headers(self):
+            self.send_header("Access-Control-Allow-Origin", "*")
+            super().end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    folders = {name: tempfile.mkdtemp(prefix=f"pm-{name}-")
+               for name in ("open", "closed")}
+    servers = []
+    for name, handler in (("open", Open),
+                          ("closed", http.server.SimpleHTTPRequestHandler)):
+        shutil.copy(recorded, os.path.join(folders[name], "run.jsonl"))
+        shutil.copy(pinned, os.path.join(folders[name], "pinned.jsonl"))
+        with open(recorded, "rb") as f, gzip.open(
+                os.path.join(folders[name], "run.jsonl.gz"), "wb") as g:
+            g.write(f.read())
+        h = functools.partial(handler, directory=folders[name])
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h)
+        httpd.RequestHandlerClass.log_message = lambda *args: None
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        servers.append(httpd)
+    there = {name: f"http://127.0.0.1:{s.server_address[1]}"
+             for name, s in zip(("open", "closed"), servers)}
+    banner = "document.getElementById('viewing')"
+    error = "document.getElementById('recordings-error')"
+
+    def row(name):
+        return ("document.querySelector('#recordings-rows .rec-row.added"
+                f"[data-file=\"{name}\"]')")
+
+    def share_area():
+        return "document.querySelector('#recordings-rows .rec-share')"
+
+    # In view, then clicked (the list scrolls).
+    def press(button):
+        assert browser.wait(f"!!{button} && !{button}.disabled"), button
+        browser.eval(f"(b => {{ b.scrollIntoView({{block: 'center'}}); "
+                     f"b.click(); }})({button})")
+    try:
+        # Compressed, from a site that lets pages read it: opened, listed
+        # by its name inside.
+        url = f"{there['open']}/run.jsonl.gz"
+        browser.call("Page.navigate", url=f"{base}/pipeline-monitor/#file="
+                     f"{urllib.parse.quote(url, safe='')}")
+        assert browser.wait(f"!{banner}.hidden && !!{row('run.jsonl')}"), \
+            browser.eval(f"{error}.textContent")
+        browser.click("#viewing-close")
+        open_panel(browser, "recordings")
+        # Its Share: the published viewer's link to it.
+        press(f"{row('run.jsonl')}.querySelector('.rec-share-button')")
+        assert browser.wait(f"{share_area()}?.querySelector("
+                            "'.rec-share-link')?.value === "
+                            f"{json.dumps('https://imaginarybit.com/pipeline-monitor/#file=' + urllib.parse.quote(url, safe=''))}"), \
+            browser.eval(f"{share_area()}?.outerHTML")
+        # From a site that does not: said so.
+        browser.call("Page.navigate", url=f"{base}/pipeline-monitor/#file="
+                     f"{urllib.parse.quote(there['closed'] + '/run.jsonl', safe='')}")
+        assert browser.wait(f"{error}.textContent.includes('does not let "
+                            "other pages read it')"), \
+            browser.eval(f"{error}.textContent")
+
+        # A file from this computer: where it was put, checked.
+        browser.set_file("#file-input", pinned)
+        name = os.path.basename(pinned)
+        assert browser.wait(f"!!{row(name)}")
+        browser.click("#viewing-close")
+        open_panel(browser, "recordings")
+        press(f"{row(name)}.querySelector('.rec-share-button')")
+        assert browser.wait(f"!!{share_area()}?.querySelector("
+                            "'.rec-share-where')")
+
+        def where(link):
+            browser.eval(f"(i => {{ i.value = {json.dumps(link)}; i.dispatch"
+                         "Event(new Event('input')); })(" + share_area() +
+                         ".querySelector('.rec-share-where'))")
+            press(f"{share_area()}.querySelector('.rec-share-check')")
+        where(f"{there['closed']}/pinned.jsonl")
+        assert browser.wait(f"{share_area()}?.textContent.includes('does "
+                            "not let other pages read it')"), \
+            browser.eval(f"{share_area()}?.textContent")
+        where(f"{there['open']}/run.jsonl")
+        assert browser.wait(f"{share_area()}?.textContent.includes("
+                            "'another recording')"), \
+            browser.eval(f"{share_area()}?.textContent")
+        where(f"{there['open']}/pinned.jsonl")
+        link = ("https://imaginarybit.com/pipeline-monitor/#file=" +
+                urllib.parse.quote(f"{there['open']}/pinned.jsonl", safe=""))
+        assert browser.wait(f"{share_area()}?.querySelector("
+                            f"'.rec-share-link')?.value === {json.dumps(link)}"), \
+            browser.eval(f"{share_area()}?.textContent")
+
+        # A compressed file added: listed by the name inside, opened.
+        rows = ("document.querySelectorAll('#recordings-rows .rec-row.added"
+                "[data-file=\"run.jsonl\"]').length")
+        before = browser.eval(rows)
+        browser.set_file("#file-input", os.path.join(folders["open"],
+                                                     "run.jsonl.gz"))
+        assert browser.wait(f"{rows} === {before + 1}"), \
+            browser.eval(f"{error}.textContent")
+        if not browser.eval(f"!{banner}.hidden"):
+            press("document.querySelector('#recordings-rows .rec-row.added"
+                  "[data-file=\"run.jsonl\"] .rec-open')")
+        assert browser.wait(f"!{banner}.hidden"), \
+            browser.eval(f"{error}.textContent")
+        browser.click("#viewing-close")
+    finally:
+        for s in servers:
+            s.shutdown()
+            s.server_close()
+        for f in folders.values():
+            shutil.rmtree(f)
 
 
 # The pipeline-monitor command: recordings without a program.

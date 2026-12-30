@@ -134,6 +134,12 @@
   recorded moment to the next; click the time or the step to type where to
   go. Where the recording has no pipeline, the page says when it appears and
   takes you there. Its pins show the recorded values.
+- **Sharing a recording:** put the file where anyone can read it, a gist or
+  a file in a GitHub repository (compressed as `.jsonl.gz` too, which most
+  sites take), and **Share** on its row gives a link that opens it in the
+  viewer on this site, for anyone, with nothing to install:
+  `imaginarybit.com/pipeline-monitor/#file=` and the file's raw link. Some
+  sites do not let other pages read their files: the page says so.
 - **A .dot file:** a pipeline graph your program dumped
   (`GST_DEBUG_DUMP_DOT_DIR`), drawn like a live pipeline, with states, caps
   and properties; where a link failed, what each side accepts. It is one

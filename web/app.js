@@ -1959,18 +1959,20 @@ async function openDemo(demo) {
   }
 }
 
-// A recording from a link (#file=URL): added to the list like a file from
-// this computer (marked as from the link), then shown. Only hosts that allow other sites to read
-// their files (e.g. GitHub raw files, gists) can be opened this way.
+// A recording from a link (#file=URL; .gz too): added to the list like a
+// file from this computer (marked as from the link), then shown. Only
+// hosts that allow other sites to read their files (e.g. GitHub raw files,
+// gists) can be opened this way.
 async function openLink(url) {
   countOpened(url);
   dock.open("recordings");
-  let text;
+  let blob;
   try {
     const r = await fetch(url, FRESH);
     if (!r.ok)
       throw new Error(r.statusText);
-    text = await r.text();
+    // As it comes (a .gz is opened by the list).
+    blob = await r.blob();
   } catch {
     recordings.showError(`Cannot read ${url}: its site does not let other ` +
       "pages read it. Download the file and drop it on this page.");
@@ -1978,7 +1980,7 @@ async function openLink(url) {
   }
   const name = decodeURIComponent(new URL(url, location.href).pathname
     .split("/").pop() || "recording.jsonl");
-  const file = new File([text], name);
+  const file = new File([blob], name);
   const added = await recordings.addFile(file, url);
   if (added && recordings.files.some((f) => f.file === added))
     openFile(added);

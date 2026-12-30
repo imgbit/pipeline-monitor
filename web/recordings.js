@@ -50,6 +50,26 @@ function kindCell(row, kind, reason) {
   return cell;
 }
 
+// Where shared links point: the published viewer (a link to this computer's
+// page would mean nothing to someone else).
+const SITE = "https://imaginarybit.com/pipeline-monitor/";
+
+export function shareLink(url) {
+  return `${SITE}#file=${encodeURIComponent(url)}`;
+}
+
+// A recording compressed with gzip (.gz, as many hosts take them): the
+// file as it is inside; any other file as it is.
+export async function gunzipped(file) {
+  const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  if (head[0] !== 0x1f || head[1] !== 0x8b)
+    return file;
+  const blob = await new Response(file.stream().pipeThrough(
+    new DecompressionStream("gzip"))).blob();
+  return new File([blob], file.name.replace(/\.gz$/i, ""),
+    { lastModified: file.lastModified });
+}
+
 // What a file holds, from its first and last lines: {kind, reason, started,
 // last}, or null if it is not a recording.
 async function readSummary(file) {
@@ -89,6 +109,9 @@ export class RecordingsView {
   constructor(nodes, handlers) {
     this.nodes = nodes;
     this.handlers = handlers;
+    // The added file being shared, and what its share area shows.
+    this.sharing = null;
+    this.shareState = null;
     this.list = [];
     this.files = [];
     // The site's demo recordings: {title, url, kind, started, last, size}.
@@ -158,6 +181,9 @@ export class RecordingsView {
   }
 
   async add(file, link) {
+    file = await gunzipped(file).catch(() => null);
+    if (!file)
+      return false;
     // A GStreamer .dot file: read as a snapshot of one moment.
     const head = await file.slice(0, 256).text().catch(() => "");
     let dot = false;
@@ -289,6 +315,18 @@ export class RecordingsView {
     open.disabled = !this.filesUsable();
     open.addEventListener("click", () => this.handlers.openFile(f.file));
     this.markShown(row, open, this.shown?.file === f.file);
+    if (!f.dot) {
+      const share = add(actions, "button", "Share", "rec-share-button");
+      share.title = "A link that opens it for anyone";
+      share.disabled = !this.filesUsable();
+      share.addEventListener("click", () => {
+        this.sharing = this.sharing === f ? null : f;
+        this.shareState = { typed: "", error: null };
+        if (this.sharing && f.link)
+          this.copyLink(shareLink(f.link));
+        this.render();
+      });
+    }
     const remove = add(actions, "button", "Remove", "rec-remove");
     remove.disabled = !this.filesUsable();
     remove.title = f.link ? "Remove from the list"
@@ -297,6 +335,75 @@ export class RecordingsView {
       this.files = this.files.filter((x) => x !== f);
       this.render();
     });
+  }
+
+  // Sharing an added file: its link, or (a file from this computer) where
+  // it was put, checked, then its link.
+  shareRow(fragment, f) {
+    const row = add(fragment, "div", undefined, "rec-share");
+    const state = this.shareState;
+    if (f.link) {
+      const link = add(row, "input", undefined, "rec-share-link");
+      link.readOnly = true;
+      link.value = shareLink(f.link);
+      link.addEventListener("focus", () => link.select());
+      const copy = add(row, "button", "Copy", "rec-share-copy");
+      copy.addEventListener("click", () => this.copyLink(link.value));
+      if (state.copied)
+        add(row, "span", "Copied", "rec-share-note");
+      return;
+    }
+    add(row, "span", "Put the file where anyone can read it (a gist, a " +
+      "GitHub file; .gz too), then its link:", "rec-share-note");
+    const where = add(row, "input", undefined, "rec-share-where");
+    where.type = "url";
+    where.placeholder = "https://gist.githubusercontent.com/…/run.jsonl";
+    where.value = state.typed;
+    where.addEventListener("input", () => { state.typed = where.value; });
+    const check = add(row, "button", "Get link", "rec-share-check");
+    check.addEventListener("click", () => this.checkWhere(f, where.value));
+    where.addEventListener("keydown", (e) => {
+      if (e.key === "Enter")
+        this.checkWhere(f, where.value);
+    });
+    if (state.error)
+      add(row, "span", state.error, "rec-share-note rec-error");
+  }
+
+  // Where a file was put: readable by other pages, and the same recording.
+  async checkWhere(f, url) {
+    const state = this.shareState;
+    state.typed = url;
+    state.error = null;
+    let found = null;
+    try {
+      const r = await fetch(new URL(url).href, { cache: "no-store" });
+      if (!r.ok)
+        throw new Error(r.statusText);
+      const file = await gunzipped(new File([await r.blob()], "shared"));
+      found = await readSummary(file);
+    } catch {
+      state.error = "Cannot read it from another page: its site does not " +
+        "let other pages read it (a gist's or a GitHub file's raw link does).";
+    }
+    if (found === null && !state.error)
+      state.error = "That is not a recording.";
+    else if (found && (found.started !== f.started || found.last !== f.last))
+      state.error = "That is another recording.";
+    else if (found)
+      f.link = new URL(url).href;
+    if (f.link)
+      this.copyLink(shareLink(f.link));
+    this.render();
+  }
+
+  copyLink(text) {
+    navigator.clipboard?.writeText(text).then(() => {
+      if (this.shareState) {
+        this.shareState.copied = true;
+        this.render();
+      }
+    }, () => {});
   }
 
   // A demo recording on the site: Open and Download.
@@ -360,8 +467,11 @@ export class RecordingsView {
       for (const name of ["", "kind", "name", "started", "length", "size", ""])
         add(head, "span", name);
     }
-    for (const f of this.files)
+    for (const f of this.files) {
       this.fileRow(fragment, f);
+      if (this.sharing === f)
+        this.shareRow(fragment, f);
+    }
     for (const d of this.demos)
       this.demoRow(fragment, d);
     for (const r of this.list) {
