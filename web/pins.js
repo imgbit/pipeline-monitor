@@ -626,6 +626,20 @@ export class Pins {
   }
 
   // Writes the latest values into the card.
+  // One label width for all the card's rows (picture or audio, and its own).
+  alignLabels(pin) {
+    const range = document.createRange();
+    let width = 0;
+    for (const dt of pin.card.querySelectorAll(".pin-rows > dt")) {
+      if (!dt.getClientRects().length)
+        continue;
+      range.selectNodeContents(dt);
+      width = Math.max(width, range.getBoundingClientRect().width +
+        (dt.classList.contains("field") ? 10 : 0));
+    }
+    pin.card.style.setProperty("--label-w", `${Math.ceil(width)}px`);
+  }
+
   fill(pin) {
     const card = pin.card;
     const s = pin.stats;
@@ -647,6 +661,7 @@ export class Pins {
     if (selectingIn(pin.rows))
       return;
     this.fillRows(pin);
+    this.alignLabels(pin);
   }
 
   fillRows(pin) {

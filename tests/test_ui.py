@@ -1981,6 +1981,25 @@ def check_pictures(browser, serve):
                 f"an update cleared the selection of {label}"
         browser.eval("getSelection().removeAllRanges()")
 
+        # The picture's rows and the card's own: values in one column, a
+        # line between them.
+        lined = (f"(c => {{ const x = (q) => Math.round(c.querySelector(q)"
+                 f".getBoundingClientRect().left); return x('.pin-video "
+                 f".pin-rows > dd') === x(':scope > .pin-rows > dd') && "
+                 f"getComputedStyle(c.querySelector(':scope > .pin-rows'))"
+                 f".borderTopWidth === '1px'; }})({white})")
+        assert browser.wait(lined), browser.eval(
+            f"[...{white}.querySelectorAll('.pin-rows > dd')].map(d => "
+            "Math.round(d.getBoundingClientRect().left)).join(',')")
+        # A card with neither: no line at its top.
+        assert browser.eval("[...document.querySelectorAll('.pin-card')]"
+                            ".filter(c => c.querySelector('.pin-video[hidden]')"
+                            " || !c.querySelector('.pin-video, .pin-audio'))"
+                            ".every(c => !c.querySelector('.pin-audio:not("
+                            "[hidden])') ? getComputedStyle(c.querySelector("
+                            "':scope > .pin-rows')).borderTopWidth === '0px' "
+                            ": true)")
+
         # A click on the card's title, its pad on screen: the pad flashes,
         # the graph stays where it is.
         pad = (f"document.querySelector('#graph [data-port=\"p"

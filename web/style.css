@@ -579,9 +579,11 @@ main {
 
 .pin-note { padding: 0 8px 4px; color: var(--muted); }
 
+/* --label-w: the card's widest label, so its picture or audio rows and
+ * its own rows line up. */
 .pin-rows {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: minmax(var(--label-w, 0px), max-content) 1fr;
   gap: 1px 10px;
   margin: 0;
   padding: 0 8px 6px;
@@ -590,6 +592,9 @@ main {
 .pin-rows dt { color: var(--muted); white-space: nowrap; }
 .pin-rows dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .pin-rows .group { margin-top: 3px; padding-top: 3px; border-top: 1px solid var(--border); }
+.pin-audio:not([hidden]) ~ .pin-rows, .pin-video:not([hidden]) ~ .pin-rows {
+  margin: 0 8px; padding: 4px 0 6px; border-top: 1px solid var(--border);
+}
 .pin-card.folded .pin-rows, .pin-card.folded .pin-note { display: none; }
 
 /* A pad card's tabs; on "events" the live parts make room for the list. */
