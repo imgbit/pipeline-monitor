@@ -10,6 +10,10 @@ G_BEGIN_DECLS
 /* pipeline-monitor watch URI: argv[0] is "watch". */
 int pm_watch_main (int argc, char **argv, const gchar * program);
 
+/* GST_PLUGIN_PATH with the plugin's folder (next to PROGRAM, or where it
+ * was installed) first: before gst_init. */
+void pm_tool_find_plugin (const gchar * program);
+
 G_END_DECLS
 
 #endif

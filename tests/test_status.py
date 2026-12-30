@@ -986,6 +986,106 @@ def watch_command(serve, tool, folder):
         log.close()
 
 
+# The A/V sync test signal out of GStreamer and back: sync-source's help
+# and wrong use; a file it writes, measured by watch --sync-test (audio
+# late by about AAC's start-up delay, 21 ms; one video sink); the same live
+# over SRT, where MPEG-TS replaces its first video output (still one video
+# sink, video-0, the pinned one).
+def sync_source(tool, folder):
+    r = subprocess.run([tool, "sync-source", "--help"], capture_output=True,
+                       timeout=30)
+    out = r.stdout.decode("utf-8", "replace")
+    check(r.returncode == 0 and "watch URI --sync-test" in out,
+          "sync-source --help", out)
+    for args in ([], ["srt://127.0.0.1:1", "--file", "x.mp4"],
+                 ["--file", "x.mp4", "--size", "big"]):
+        r = subprocess.run([tool, "sync-source", *args], capture_output=True,
+                           timeout=30)
+        check(r.returncode == 2, f"sync-source {args}: wrong use",
+              (r.stdout + r.stderr).decode("utf-8", "replace"))
+
+    media = os.path.join(folder, "sync.mp4")
+    r = subprocess.run([tool, "sync-source", "--file", media, "--duration",
+                        "20", "--size", "320x180"], capture_output=True,
+                       timeout=120)
+    err = (r.stdout + r.stderr).decode("utf-8", "replace")
+    if r.returncode == 1 and "encoder" in err:
+        print("sync-source: skipped (no H.264 or AAC encoder here)")
+        return
+    check(r.returncode == 0 and os.path.getsize(media) > 0,
+          "sync-source writes a file", err)
+
+    def pair(port):
+        pairs = get_json(port, "api/levels").get("sync", [])
+        return pairs[0] if len(pairs) == 1 else None
+
+    def measured(port):
+        p = pair(port)
+        return p is not None and p["status"] == "measured" and p["pairs"] >= 3
+
+    def offset_ok(p, what):
+        # Audio late by AAC's start-up delay, as the help says.
+        meant = (p["offset"] + p["video_late"]) / 1e6
+        check(-5 <= meant <= 30, f"{what}: audio about 21 ms late",
+              json.dumps(p))
+
+    port = free_port()
+    w = subprocess.Popen([tool, "watch", media, "--sync-test",
+                          "--no-browser", "--record=off", "--port",
+                          str(port)],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        check(wait_for(lambda: measured(port), 25),
+              "watch --sync-test measures the file",
+              json.dumps(get_json(port, "api/levels").get("sync")))
+        offset_ok(pair(port), "the file")
+        check(sink_names(port) == ["audio-0", "video-0"],
+              "the file: one video sink", str(sink_names(port)))
+        r = subprocess.run([tool, "status", "--url",
+                            f"http://127.0.0.1:{port}"], capture_output=True,
+                           timeout=30)
+        out = r.stdout.decode("utf-8", "replace")
+        check("A/V sync, test signal: video-0 + audio-0: audio" in out,
+              "status: the A/V sync line", out)
+        w.wait(timeout=30)
+    finally:
+        if w.poll() is None:
+            w.kill()
+
+    srt_port = free_port()
+    port = free_port()
+    w = subprocess.Popen([tool, "watch", f"srt://:{srt_port}?mode=listener",
+                          "--sync-test", "--no-browser", "--record=off",
+                          "--port", str(port)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    s = None
+    try:
+        time.sleep(1)
+        s = subprocess.Popen([tool, "sync-source",
+                              f"srt://127.0.0.1:{srt_port}", "--size",
+                              "320x180"], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT)
+        time.sleep(2)
+        if s.poll() is not None:
+            print("sync-source: skipped the SRT check (no srtsink here)")
+            return
+        check(wait_for(lambda: measured(port), 30),
+              "watch --sync-test measures an SRT stream",
+              json.dumps(get_json(port, "api/levels").get("sync")))
+        offset_ok(pair(port), "SRT")
+        check(sink_names(port) == ["audio-0", "video-0"],
+              "SRT: the replaced output gone, one video sink",
+              str(sink_names(port)))
+    finally:
+        for p in (s, w):
+            if p is not None and p.poll() is None:
+                p.terminate()
+                try:
+                    p.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+
+
 def main():
     # The status output has arrows and the like, which Windows' console
     # encoding cannot print: a failure's message would fail itself.
@@ -995,6 +1095,7 @@ def main():
         recording(tool, folder)
         details(tool, folder)
         watch_command(serve, tool, folder)
+        sync_source(tool, folder)
     follow(tool)
     follow_ends(tool)
     live(serve, tool)

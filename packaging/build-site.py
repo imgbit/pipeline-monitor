@@ -92,6 +92,9 @@ GUIDE = [
      "recording from the start, waiting for the page, opening it from "
      "another machine, and the pipeline-monitor command, also as text in "
      "the terminal."),
+    ("av-sync", "A/V sync", "Measure how far apart audio and video play, "
+     "with a test signal: in a GStreamer pipeline, or any system that gives "
+     "out a stream or a file (an encoder, FFmpeg, OBS, a relay)."),
     ("troubleshooting", "Troubleshooting", "When pipeline-monitor shows no "
      "address, no page or no graph: the usual causes and their fixes."),
 ]

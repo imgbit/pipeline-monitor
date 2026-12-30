@@ -30,7 +30,7 @@
 typedef struct
 {
   gchar *uri;
-  gboolean show, file;
+  gboolean show, file, sync_test;
   GMainLoop *loop;
   GstElement *pipeline;
   guint bus_watch, retry_source;
@@ -60,6 +60,7 @@ pad_added (GstElement * decode, GstPad * pad, Watch * w)
   GstElement *queue = gst_element_factory_make ("queue", queue_name);
   GstElement *sink = NULL, *convert = NULL;
   GstPad *sinkpad;
+  GPtrArray *branch = g_ptr_array_new_with_free_func (gst_object_unref);
 
   if (w->show && video) {
     convert = gst_element_factory_make ("videoconvert", NULL);
@@ -79,11 +80,32 @@ pad_added (GstElement * decode, GstPad * pad, Watch * w)
     if (!gst_element_link_many (queue, convert, sink, NULL))
       g_printerr ("pipeline-monitor: cannot show %s\n", name);
     gst_element_sync_state_with_parent (convert);
+  } else if (w->sync_test && video) {
+    /* The A/V sync test reads every picture: in plain memory (a decoder
+     * would else keep it on the GPU, as Vulkan, where it cannot). */
+    GstCaps *caps = gst_caps_new_empty_simple ("video/x-raw");
+
+    convert = gst_element_factory_make ("capsfilter", NULL);
+    g_object_set (convert, "caps", caps, NULL);
+    gst_caps_unref (caps);
+    gst_bin_add (GST_BIN (w->pipeline), convert);
+    gst_element_link_many (queue, convert, sink, NULL);
+    gst_element_sync_state_with_parent (convert);
   } else {
     gst_element_link (queue, sink);
   }
   gst_element_sync_state_with_parent (sink);
   gst_element_sync_state_with_parent (queue);
+  /* Kept on the pad: removed with it. */
+  g_ptr_array_add (branch, gst_object_ref (queue));
+  if (convert != NULL)
+    g_ptr_array_add (branch, gst_object_ref (convert));
+  g_ptr_array_add (branch, gst_object_ref (sink));
+  g_object_set_data_full (G_OBJECT (pad), "pm-branch", branch,
+      (GDestroyNotify) g_ptr_array_unref);
+  g_object_set_data (G_OBJECT (pad), "pm-kind", (gpointer) (video ?
+          &w->videos : audio ? &w->audios : &w->others));
+  g_object_set_data (G_OBJECT (pad), "pm-index", GINT_TO_POINTER (n));
   sinkpad = gst_element_get_static_pad (queue, "sink");
   if (gst_pad_link (pad, sinkpad) != GST_PAD_LINK_OK)
     g_printerr ("pipeline-monitor: cannot link %s\n", name);
@@ -91,6 +113,31 @@ pad_added (GstElement * decode, GstPad * pad, Watch * w)
   gst_clear_object (&stream);
   g_free (queue_name);
   g_free (name);
+}
+
+/* An output gone (MPEG-TS gives one, then replaces it once it knows the
+ * streams): its sink goes too, and its name is free again (if it was the
+ * last of its kind), so the one replacing it is video-0 again (pinned). */
+static void
+pad_removed (GstElement * decode, GstPad * pad, Watch * w)
+{
+  GPtrArray *branch = g_object_steal_data (G_OBJECT (pad), "pm-branch");
+  gint *count = g_object_get_data (G_OBJECT (pad), "pm-kind");
+  gint n = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (pad), "pm-index"));
+  guint i;
+
+  if (branch == NULL)
+    return;
+  for (i = 0; i < branch->len; i++) {
+    GstElement *e = g_ptr_array_index (branch, i);
+
+    gst_element_set_locked_state (e, TRUE);
+    gst_element_set_state (e, GST_STATE_NULL);
+    gst_bin_remove (GST_BIN (w->pipeline), e);
+  }
+  g_ptr_array_unref (branch);
+  if (count != NULL)
+    g_atomic_int_compare_and_exchange (count, n + 1, n);
 }
 
 static gboolean
@@ -168,6 +215,7 @@ start (Watch * w)
   w->pipeline = gst_pipeline_new (PIPELINE);
   g_object_set (decode, "uri", w->uri, NULL);
   g_signal_connect (decode, "pad-added", G_CALLBACK (pad_added), w);
+  g_signal_connect (decode, "pad-removed", G_CALLBACK (pad_removed), w);
   gst_bin_add (GST_BIN (w->pipeline), decode);
   bus = gst_element_get_bus (w->pipeline);
   w->bus_watch = gst_bus_add_watch (bus, on_bus, w);
@@ -192,8 +240,8 @@ start (Watch * w)
 
 /* Where the tracer plugin is: next to this program (the zips) and where
  * it was installed, before what GST_PLUGIN_PATH had. */
-static void
-find_plugin (const gchar * program)
+void
+pm_tool_find_plugin (const gchar * program)
 {
   GPtrArray *dirs = g_ptr_array_new_with_free_func (g_free);
   const gchar *had = g_getenv ("GST_PLUGIN_PATH");
@@ -264,7 +312,7 @@ watch_main (int argc, char **argv, gpointer program_data)
   const gchar *program = program_data;
   gchar *record = NULL, *options = NULL, *tracers, *url;
   gint port = 0;
-  gboolean show = FALSE, no_browser = FALSE;
+  gboolean show = FALSE, no_browser = FALSE, sync_test = FALSE;
   GOptionEntry entries[] = {
     {"show", 0, 0, G_OPTION_ARG_NONE, &show,
         "Show the video and play the sound (default: only look at them)",
@@ -279,6 +327,9 @@ watch_main (int argc, char **argv, gpointer program_data)
         "OPTIONS"},
     {"no-browser", 0, 0, G_OPTION_ARG_NONE, &no_browser,
         "Only print the address", NULL},
+    {"sync-test", 0, 0, G_OPTION_ARG_NONE, &sync_test,
+        "Measure A/V sync from the test signal (pipeline-monitor "
+          "sync-source)", NULL},
     {NULL, 0, 0, 0, NULL, NULL, NULL}
   };
   GOptionContext *context = g_option_context_new ("URI\n\n"
@@ -288,7 +339,8 @@ watch_main (int argc, char **argv, gpointer program_data)
       "stream that stops\nis started again; a file ends the command.\n\n"
       "  pipeline-monitor watch srt://encoder.local:7001\n"
       "  pipeline-monitor watch rtsp://camera.local/stream1\n"
-      "  pipeline-monitor watch file:///home/me/video.mp4 --show");
+      "  pipeline-monitor watch file:///home/me/video.mp4 --show\n"
+      "  pipeline-monitor watch \"srt://:7001?mode=listener\" --sync-test");
   GError *error = NULL;
   Watch w = { 0, };
   const gchar *how;
@@ -323,9 +375,10 @@ watch_main (int argc, char **argv, gpointer program_data)
   }
   w.file = g_str_has_prefix (w.uri, "file:");
   w.show = show;
+  w.sync_test = sync_test;
   w.retry_s = RETRY_FIRST_S;
 
-  find_plugin (program);
+  pm_tool_find_plugin (program);
   {
     GString *t = g_string_new ("pipeline-monitor(pin=" PIPELINE
         "/video-0:sink+" PIPELINE "/audio-0:sink");
@@ -334,6 +387,8 @@ watch_main (int argc, char **argv, gpointer program_data)
       g_string_append_printf (t, ",%s", how);
     if (port > 0)
       g_string_append_printf (t, ",port=%d", port);
+    if (sync_test)
+      g_string_append (t, ",sync-test=on");
     if (options != NULL && *options != '\0')
       g_string_append_printf (t, ",%s", options);
     g_string_append_c (t, ')');
