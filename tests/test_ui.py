@@ -1402,29 +1402,50 @@ def check_paths(browser):
     assert browser.wait(f"!!{card('queue0:sink')}")
     pin("fakesink0", "sink")
     assert browser.wait(f"!!{card('fakesink0:sink')}")
-    auto = row("fakesink0:sink", "from queue0:sink")
-    assert browser.wait(f"/[0-9.]+ (ns|µs|ms) \\(/.test("
-                        f"{auto}?.nextElementSibling.textContent)",
-                        timeout=10), "no time from the upstream pinned pad"
+    button = f"{card('fakesink0:sink')}.querySelector('.pin-from')"
+    pressed = f"{button}.getAttribute('aria-pressed')"
+    # Nothing measured until a pad is chosen.
+    time.sleep(2)
+    assert not browser.eval(f"!!{row('fakesink0:sink', 'from ')}"), \
+        "measured without a pad chosen"
+    assert browser.eval(pressed) == "false"
 
-    # Choose another pad by hand; Esc cancels choosing.
+    # The button: choosing (marked), Esc or a second click cancels.
     hint = "document.getElementById('pick-hint')"
-    browser.eval(f"{card('fakesink0:sink')}.querySelector('.pin-from').click()")
-    assert browser.wait(f"!{hint}.hidden")
-    browser.call("Input.dispatchKeyEvent", type="keyDown", key="Escape")
-    assert browser.wait(f"{hint}.hidden"), "Esc did not cancel"
-    browser.eval(f"{card('fakesink0:sink')}.querySelector('.pin-from').click()")
+    for cancel in ("Escape", "click"):
+        browser.eval(f"{button}.click()")
+        assert browser.wait(f"!{hint}.hidden && {pressed} === 'true'")
+        if cancel == "Escape":
+            browser.call("Input.dispatchKeyEvent", type="keyDown",
+                         key="Escape")
+        else:
+            browser.eval(f"{button}.click()")
+        assert browser.wait(f"{hint}.hidden && {pressed} === 'false'"), \
+            f"{cancel} did not cancel"
+    # A pad chosen: measured from it, the button stays marked, the time
+    # can be charted.
+    browser.eval(f"{button}.click()")
     port = browser.eval(pad_id_expression("videotestsrc0", "src"))
     browser.click_point(f"document.querySelector('#graph "
                         f"[data-port=\"p{port}\"]')")
-    assert browser.wait(f"!!{row('fakesink0:sink', 'from videotestsrc0:src')}"),\
-        "chosen pad not used"
+    chosen = row("fakesink0:sink", "from videotestsrc0:src")
+    assert browser.wait(f"!!{chosen}"), "chosen pad not used"
+    assert browser.wait(f"/[0-9.]+ (ns|µs|ms) \\(/.test("
+                        f"{chosen}?.nextElementSibling.textContent)",
+                        timeout=10), "no time from the chosen pad"
+    assert browser.eval(pressed) == "true"
+    assert browser.eval(f"{chosen}.nextElementSibling.dataset.chart") == \
+        ("latency|pipeline0/videotestsrc0:src>pipeline0/fakesink0:sink|0|"
+         "avg"), browser.eval(f"{chosen}.nextElementSibling.dataset.chart")
+    assert browser.eval("import('./chart-series.js').then(m => m.seriesInfo("
+                        "'latency|p/a:src>p/b:sink|0|avg').label)") == \
+        "a:src → b:sink latency avg"
     assert not browser.eval(f"!!{card('videotestsrc0:src')}"), \
         "choosing a pad pinned it"
-    # Clicked again, it goes back to the nearest pinned pad upstream.
-    browser.eval(f"{card('fakesink0:sink')}.querySelector('.pin-from').click()")
-    assert browser.wait(f"!!{row('fakesink0:sink', 'from queue0:sink')}"), \
-        "did not go back to the automatic choice"
+    # Clicked again: no longer measured.
+    browser.eval(f"{button}.click()")
+    assert browser.wait(f"!{row('fakesink0:sink', 'from ')} && "
+                        f"{pressed} === 'false'"), "did not stop measuring"
 
     # Unpinning the card that is choosing stops choosing.
     browser.eval(f"{card('queue0:sink')}.querySelector('.pin-from').click()")

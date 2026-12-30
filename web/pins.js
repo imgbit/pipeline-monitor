@@ -651,6 +651,14 @@ export class Pins {
     card.classList.toggle("folded", pin.folded);
     card.classList.toggle("gone", pin.gone);
     card.querySelector(".pin-fold").title = pin.folded ? "Unfold" : "Fold";
+    const from = card.querySelector(".pin-from");
+    if (from) {
+      from.setAttribute("aria-pressed", String(Boolean(pin.from ||
+        pin.picking)));
+      from.title = pin.picking ? "Click the pad to measure from · click " +
+        "here to cancel" : pin.from ? `Measuring from ${pin.from.split("/")
+        .pop()} · click to stop` : "Measure from…: click another pad";
+    }
     pin.note.hidden = !pin.gone && Boolean(s);
     pin.note.textContent = pin.gone
       ? (s ? `${this.noun} is gone, last values:` : `${this.noun} is gone`)

@@ -81,7 +81,10 @@ export function seriesInfo(key) {
   if (!f)
     return null;
   let where = k.kind === "process" ? "program"
-    : k.kind === "thread" ? `thread ${k.path}` : k.path.split("/").pop();
+    : k.kind === "thread" ? `thread ${k.path}`
+    : k.kind === "latency" && k.path.includes(">")
+      ? k.path.split(">").map((p) => p.split("/").pop()).join(" → ")
+      : k.path.split("/").pop();
   // A/V sync: both sinks.
   if (k.kind === "sync")
     where = k.path.split("+").map((p) => p.split("/").pop()).join(" + ");

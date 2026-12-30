@@ -172,26 +172,23 @@ export class Measuring {
       title: "Measure how long data takes through every element" };
   }
 
-  // Which pad each pad card measures from: its own choice, else the
-  // nearest pinned pad upstream (pins: an array of pad cards). Asks the
-  // server for the paths needed; pads on different branches are measured
-  // both ways.
+  // Which pad each pad card measures from: the one chosen with its "from"
+  // button, none otherwise (pins: an array of pad cards). Asks the server
+  // for the paths needed; pads on different branches are measured both
+  // ways.
   updatePaths(index, pins) {
-    const pinned = new Set(pins.filter((p) => p.id !== null)
-      .map((p) => p.id));
     const wanted = new Set();
     for (const pin of pins) {
       pin.source = null;
-      if (pin.id === null)
+      if (pin.id === null || !pin.from)
         continue;
-      const chosen = pin.from ? index.padPaths.get(pin.from)?.id : null;
-      const from = chosen ??
-        searchUpstream(index, pin.id, (p) => pinned.has(p));
+      const from = index.padPaths.get(pin.from)?.id;
       if (from === null || from === undefined || from === pin.id)
         continue;
-      const upstream = from === chosen
-        ? searchUpstream(index, pin.id, (p) => p === from) !== null : true;
-      pin.source = { id: from, name: index.padName(from), upstream };
+      const upstream = searchUpstream(index, pin.id, (p) => p === from) !==
+        null;
+      pin.source = { id: from, name: index.padName(from), path: pin.from,
+        upstream };
       wanted.add(`${from}>${pin.id}`);
       if (!upstream)
         wanted.add(`${pin.id}>${from}`);

@@ -74,8 +74,8 @@
   the graph for every element: how long data takes through it
   (processing included), next to the latency it reports (what it holds on
   purpose, as GStreamer's latency query answers). Over a whole chain: pin
-  its last pad, then **Measure from…** on the card and click its first
-  pad.
+  its last pad, then **Measure from…** on the card (it stays marked) and
+  click its first pad; the time can be charted. Click it again to stop.
 - **Performance:** the program's CPU and memory over the last minute, and
   each GStreamer thread: its CPU (100 % is one core kept busy) and the
   elements it runs; click one to select it. Other threads (an element's

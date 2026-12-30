@@ -575,6 +575,7 @@ main {
 }
 .pin-card.folded .pin-fold svg { transform: rotate(-90deg); }
 .pin-head button:hover { color: var(--accent); }
+.pin-head .pin-from[aria-pressed="true"] { background: var(--accent); color: #fff; border-radius: 4px; }
 .pin-card:not(.detached) .pin-anchor { display: none; }
 
 .pin-note { padding: 0 8px 4px; color: var(--muted); }

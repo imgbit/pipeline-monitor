@@ -214,16 +214,25 @@ const pins = new Pins($("pins"), $("pin-lines"), {
     updatePaths();
     update();
   },
+  // The "from" button: off → choosing a pad → measuring from it; a click
+  // while choosing cancels, while measuring stops it.
   pickFrom(pin) {
-    // A second click goes back to automatic.
+    if (state.picking === pin) {
+      stopPicking();
+      return;
+    }
     if (pin.from) {
       delete pin.from;
       pins.save();
       updatePaths();
+      pins.fill(pin);
       return;
     }
+    stopPicking();
     state.picking = pin;
+    pin.picking = true;
     $("pick-hint").hidden = false;
+    pins.fill(pin);
   },
   extraRows: (pin) => extraRows(pin),
 }, viewerMode ? null : undefined);
@@ -1118,8 +1127,13 @@ function syncMeasuring() {
 }
 
 function stopPicking() {
+  const pin = state.picking;
   state.picking = null;
   $("pick-hint").hidden = true;
+  if (pin) {
+    pin.picking = false;
+    pins.fill(pin);
+  }
 }
 
 function updatePaths() {
@@ -1139,8 +1153,10 @@ function extraRows(pin) {
     const span = (m) => `${formatSpan(m.avg, pins.unit)} (` +
       `${formatSpan(m.min, pins.unit)} – ${formatSpan(m.max, pins.unit)})`;
     const short = src.name.split("/").pop();
+    const key = (a, b) => chartKey("latency", `${a}>${b}`, 0, "avg");
     if (src.upstream) {
-      rows.path = { label: `from ${short}`, labelTitle:
+      rows.path = { label: `from ${short}`, chart: key(src.path, pin.path),
+        labelTitle:
         `Time from ${src.name} to this pad, last second (avg, min – max)`,
       text: !there ? "waiting…" : cannotMeasure(there)
         ? "cannot measure: timestamps change"
@@ -1150,11 +1166,11 @@ function extraRows(pin) {
       const labelTitle = `${src.name} is on another branch: when the same ` +
         "moment of the stream arrives here compared to there";
       if (there?.avg != null)
-        rows.path = { label, labelTitle, text:
-          `${formatSpan(there.avg, pins.unit)} later` };
+        rows.path = { label, labelTitle, chart: key(src.path, pin.path),
+          text: `${formatSpan(there.avg, pins.unit)} later` };
       else if (back?.avg != null)
-        rows.path = { label, labelTitle, text:
-          `${formatSpan(back.avg, pins.unit)} earlier` };
+        rows.path = { label, labelTitle, chart: key(pin.path, src.path),
+          text: `${formatSpan(back.avg, pins.unit)} earlier` };
       else
         rows.path = { label, labelTitle, text: "waiting…" };
     }
