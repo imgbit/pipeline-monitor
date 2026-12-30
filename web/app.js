@@ -1874,10 +1874,17 @@ function glowPlay() {
   setTimeout(stop, 8000);
 }
 
-// Back to the viewer with nothing open.
+// Back to the viewer with nothing open; in a tab the live page opened,
+// back to the live page (this tab closed, or, where the browser keeps it,
+// turned into the live view).
 function closeRecording() {
   if (!state.viewing)
     return;
+  if (siteList === null && window.opener && !window.opener.closed) {
+    window.close();
+    setTimeout(() => location.replace(location.pathname), 200);
+    return;
+  }
   resetView();
   $("play").classList.remove("glow");
   state.viewing = null;

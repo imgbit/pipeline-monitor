@@ -23,9 +23,9 @@ const FIELDS = {
     rendered: ["rendered", "/s", true], dropped: ["dropped", "/s", true] } },
   qos: { type: "levels", fields: { dropped: ["QoS dropped", "/s", true] } },
   // With sync-test (since 0.23); the path is "VIDEO+AUDIO".
+  // Its own lane: the sign said once, on its axis.
   sync: { type: "levels", fields: {
-    offset: ["A/V: audio late (−: early)", "ms"],
-    stamped: ["A/V in the timestamps: audio late", "ms"] } },
+    offset: ["A/V offset", "ms, audio late +"] } },
   srt: { type: "levels", fields: {
     rtt_ms: ["RTT", "ms"], rate_mbps: ["rate", "Mbit/s"],
     latency_ms: ["latency", "ms"], packets: ["packets", "/s", true],
@@ -91,7 +91,8 @@ export function seriesInfo(key) {
     where = (pad === "sink" || pad === "src" ? element : where) + " " +
       (channelNames.get(k.path)?.[k.index] ?? String(k.index + 1));
   }
-  return { label: `${where} ${f[0]}`, unit: f[1], lane: f[1],
+  return { label: `${where}${k.kind === "sync" ? ":" : ""} ${f[0]}`,
+    unit: f[1], lane: f[1],
     count: Boolean(f[2]), type: FIELDS[k.kind].type };
 }
 

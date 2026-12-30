@@ -239,8 +239,7 @@ export function queueRows(queue, unit, padName) {
 export function syncRow(pair, path, unit) {
   const other = (pair.video === path ? pair.audio : pair.video)
     .split("/").pop();
-  const keys = ["offset", "stamped"].map((f) => chartKey("sync",
-    `${pair.video}+${pair.audio}`, 0, f)).join("\n");
+  const keys = chartKey("sync", `${pair.video}+${pair.audio}`, 0, "offset");
   if (pair.status === "no-signal")
     return { text: `no test signal · ${other}`, keys, title:
       "No A/V sync test signal (pmsyncsrc) at one of the two sinks, or " +
@@ -250,21 +249,21 @@ export function syncRow(pair, path, unit) {
       "The test signal at both, but no flash and beep of the same moment " +
       "within 56 s of each other." };
   const span = (ns) => formatSpan(Math.abs(ns), unit);
+  const side = (ns) => Math.abs(ns) < 1e6 ? "in sync"
+    : `audio ${span(ns)} ${ns > 0 ? "late" : "early"}`;
   const stamped = pair.basis === "timestamps";
-  const text = (Math.abs(pair.offset) < 1e6 ? "in sync"
-    : `audio ${span(pair.offset)} ${pair.offset > 0 ? "late" : "early"}`) +
-    (stamped ? " in the timestamps" : "") + ` · ${other}`;
-  const drawn = pair.video_late >= 1e6
-    ? ` Video drawn ${span(pair.video_late)} late.` : "";
-  return { text, keys, title: stamped
-    ? "From the A/V sync test signal, by the timestamps: a sink does not " +
-      `wait for the clock. Mean ${span(pair.mean)}, spread ` +
-      `${span(pair.spread)} over ${pair.pairs}.`
-    : "From the A/V sync test signal, as played here (latency, ts-offset, " +
-      `video drawn late). Mean ${span(pair.mean)}, spread ` +
-      `${span(pair.spread)} over ${pair.pairs}; in the timestamps ` +
-      `${span(pair.stamped)}.${drawn} The display and sound device come ` +
-      "on top." };
+  const text = side(pair.offset) + (stamped ? " in the timestamps" : "") +
+    ` · ${other}`;
+  // Numbers only, and only those that say something.
+  const lines = [`Average over the last ${pair.pairs}: ${side(pair.mean)} ` +
+    `(spread ${span(pair.spread)})`];
+  if (stamped)
+    lines.push("By the timestamps: a sink does not wait for the clock");
+  else if (Math.abs(pair.stamped - pair.offset) >= 1e6)
+    lines.push(`In the timestamps: ${side(pair.stamped)}`);
+  if (pair.video_late >= 1e6)
+    lines.push(`Video drawn ${span(pair.video_late)} late`);
+  return { text, keys, title: lines.join("\n") };
 }
 
 // A sink's timing against the pipeline clock, from "sinks" (since 0.15),

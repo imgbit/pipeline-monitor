@@ -2982,11 +2982,22 @@ def check_viewer(browser, rows, url):
     # In the live page, Open opens a viewer tab; this one keeps monitoring.
     browser.click_point(f"{rows}[1].querySelector('.rec-open')")
     tab = browser.other_tab("#viewer=" + urllib.parse.quote(name, safe=""))
+    closed = False
     try:
         assert tab.wait(f"!{banner}.hidden"), "Open: the tab shows nothing"
         assert not tab.errors, f"errors in the viewer tab: {tab.errors}"
+        # Close: back to the live page (the tab it opened goes).
+        tab.eval("document.getElementById('viewing-close').click()")
+        deadline = time.time() + 10
+        while time.time() < deadline and not closed:
+            targets = json.load(urllib.request.urlopen(
+                f"http://127.0.0.1:{browser.port}/json/list"))
+            closed = all(t["id"] != tab.target for t in targets)
+            time.sleep(0.2)
+        assert closed, "Close did not go back to the live page"
     finally:
-        tab.close_tab()
+        if not closed:
+            tab.close_tab()
     assert browser.eval(f"{status}.textContent === 'connected'")
 
     # Add file… puts a file from this computer in the list; its Open opens
@@ -3525,11 +3536,11 @@ def check_av_sync(browser, good):
                         "'audio 105.0 ms late · speakers'"), \
         browser.eval(f"{av_cell('screen')}?.textContent")
     tip = browser.eval(f"{av_cell('screen')}.dataset.tip{shown}")
-    for text in ("as played here", "in the timestamps 12.0 ms",
-                 "Video drawn 48.0 ms late", "over 10"):
-        assert text in tip, tip
+    assert tip == ("Average over the last 10: audio 105.0 ms late (spread "
+                   "2.0 ms)\nIn the timestamps: audio 12.0 ms late\n"
+                   "Video drawn 48.0 ms late"), tip
     assert browser.eval(f"{av_cell('screen')}.dataset.chart") == \
-        "sync|p/screen+p/speakers|0|offset\nsync|p/screen+p/speakers|0|stamped"
+        "sync|p/screen+p/speakers|0|offset"
     assert browser.wait(f"{av_cell('other')}?.textContent === "
                         "'no test signal · speakers'")
     # The video sink's details: the same.
@@ -3552,9 +3563,9 @@ def check_av_sync(browser, good):
     assert browser.wait("document.activeElement?.classList.contains("
                         "'chart-tab-input')")
     browser.eval("document.activeElement.blur()")
-    chart_value(browser, "#av-value", "all of them")
+    chart_value(browser, "#av-value")
     csv = chart_download(browser, "#chart-csv")["text"].strip().split("\n")
-    assert "screen + speakers A/V: audio late" in csv[0], csv[0]
+    assert "screen + speakers: A/V offset" in csv[0], csv[0]
     offsets = [float(r.split(",")[2]) for r in csv[1:] if r.split(",")[2]]
     assert offsets == [100.0, 101.0, 102.0, 103.0, 104.0, 105.0], offsets
     browser.click(".chart-tab[aria-pressed=\"true\"] .chart-tab-close")

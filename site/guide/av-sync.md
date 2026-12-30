@@ -51,9 +51,10 @@ be read, and opens the page with the A/V sync row on the pinned video.
 
 - **Audio late / early.** Audio minus video, as played: each frame and sound
   at its timestamp plus the pipeline's latency and the sink's `ts-offset`; a
-  frame drawn after that (it came late) counts when it was drawn. The
-  explanation (hover) also gives the offset in the timestamps alone, how late
-  the video was drawn, and the mean and spread of the last ten.
+  frame drawn after that (it came late) counts when it was drawn. Hover for
+  the average of the last ten and its spread, and, when they differ, the
+  offset in the timestamps alone and how late video was drawn. On a chart,
+  above 0 is audio late.
 - **In the timestamps.** When a sink does not wait for the clock (an appsink
   handing frames on), there is no "as played": the timestamps are what the
   next system will play by, and that is what is measured.
