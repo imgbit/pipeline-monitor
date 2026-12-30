@@ -8,8 +8,8 @@ export const TIME_UNITS = ["auto", "ns", "ms", "s"];
 const DASH = "—";
 
 // A timestamp (PTS, running time, ...). "auto" is GStreamer's own
-// H:MM:SS.nnnnnnnnn, as in debug logs.
-export function formatStamp(ns, unit) {
+// H:MM:SS.nnnnnnnnn, as in debug logs; short: to the millisecond (cards).
+export function formatStamp(ns, unit, short = false) {
   if (ns === null || ns === undefined)
     return DASH;
   if (unit !== "auto")
@@ -21,7 +21,7 @@ export function formatStamp(ns, unit) {
   const h = Math.floor(s / 3600);
   const m = String(Math.floor(s / 60) % 60).padStart(2, "0");
   const sec = String(s % 60).padStart(2, "0");
-  return `${neg}${h}:${m}:${sec}.${frac}`;
+  return `${neg}${h}:${m}:${sec}.${short ? frac.slice(0, 3) : frac}`;
 }
 
 // A duration or difference (gap, delay). "auto" picks the unit by size.

@@ -583,15 +583,16 @@ main {
  * its own rows line up. */
 .pin-rows {
   display: grid;
-  grid-template-columns: minmax(var(--label-w, 0px), max-content) 1fr;
+  grid-template-columns: var(--label-w, auto) minmax(0, 1fr);
   gap: 1px 10px;
   margin: 0;
   padding: 0 8px 6px;
 }
 
-.pin-rows dt { color: var(--muted); white-space: nowrap; }
+.pin-rows dt { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pin-rows dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .pin-rows .group { margin-top: 3px; padding-top: 3px; border-top: 1px solid var(--border); }
+.pin-card > .pin-rows { padding-top: 4px; }
 .pin-audio:not([hidden]) ~ .pin-rows, .pin-video:not([hidden]) ~ .pin-rows {
   margin: 0 8px; padding: 4px 0 6px; border-top: 1px solid var(--border);
 }

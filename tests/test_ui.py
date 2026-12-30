@@ -964,6 +964,11 @@ def check_units(browser):
                        json.dumps([[f, v, u] for f, v, u, _ in UNITS]) +
                        ".map(([f, v, u]) => m[f](v, u)))")
     assert got == [s for *_, s in UNITS], f"units: {got}"
+    # Cards: to the millisecond (the exact value in the tooltip).
+    short = browser.eval("import('./units.js').then(m => [m.formatStamp("
+                         "4802684583, 'auto', true), m.formatStamp("
+                         "-3723000000001, 'auto', true)])")
+    assert short == ["0:00:04.802", "-1:02:03.000"], short
 
 
 # keepPlaces: two unconnected parts; the upper one shrinks (a branch goes
@@ -1991,6 +1996,18 @@ def check_pictures(browser, serve):
         assert browser.wait(lined), browser.eval(
             f"[...{white}.querySelectorAll('.pin-rows > dd')].map(d => "
             "Math.round(d.getBoundingClientRect().left)).join(',')")
+        # A long label is cut: the label column stays at most 110 px.
+        assert browser.eval(f"[...{white}.querySelectorAll('.pin-rows > dt')]"
+                            ".every(d => d.getBoundingClientRect().width "
+                            "<= 111)")
+        # Every card: some room between its tabs and its first row.
+        assert browser.eval("[...document.querySelectorAll('.pin-card')]"
+                            ".filter(c => c.querySelector(':scope > "
+                            ".pin-rows > dt')?.getClientRects().length)"
+                            ".every(c => c.querySelector(':scope > .pin-rows"
+                            " > dt').getBoundingClientRect().top - c"
+                            ".querySelector('.pin-tabs').getBoundingClientRect()"
+                            ".bottom >= 3)")
         # A card with neither: no line at its top.
         assert browser.eval("[...document.querySelectorAll('.pin-card')]"
                             ".filter(c => c.querySelector('.pin-video[hidden]')"
@@ -6654,7 +6671,7 @@ def check_pins(browser):
     assert browser.wait(f"{watched()}.then(n => n === 1)"), "no probe"
     # The pipeline is live: its PTS is how long the test has run.
     assert browser.wait(
-        f"/^[0-9]+:[0-9][0-9]:[0-9][0-9]\\.[0-9]{{9}}$/.test({pin_row('PTS')})"), \
+        f"/^[0-9]+:[0-9][0-9]:[0-9][0-9]\\.[0-9]{{3}}$/.test({pin_row('PTS')})"), \
         f"PTS: {browser.eval(pin_row('PTS'))}"
     tip = "document.querySelector('.tooltip')"
     assert browser.hover_until(f"document.querySelector('{pad}')",

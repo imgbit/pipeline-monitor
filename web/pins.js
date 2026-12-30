@@ -13,6 +13,8 @@ import { PictureView } from "./picture.js";
 import { selectingIn, tip } from "./tooltip.js";
 import { formatBytes, formatSpan, formatStamp, rawNs } from "./units.js";
 
+const LABEL_MAX = 110;
+
 const PINS_KEY = "pipeline-monitor.pins";
 const SVG = "http://www.w3.org/2000/svg";
 // Default place of an anchored card, from its pad.
@@ -637,7 +639,9 @@ export class Pins {
       width = Math.max(width, range.getBoundingClientRect().width +
         (dt.classList.contains("field") ? 10 : 0));
     }
-    pin.card.style.setProperty("--label-w", `${Math.ceil(width)}px`);
+    // Longer labels are cut (their tooltip has them): values keep room.
+    pin.card.style.setProperty("--label-w",
+      `${Math.min(Math.ceil(width), LABEL_MAX)}px`);
   }
 
   fill(pin) {
@@ -696,11 +700,13 @@ export class Pins {
       ["size", ["size"]], ["totals", ["buffers", "bytes"]]])
       c[key].dataset.chart = fields.map((f) => chartKey("pad", pin.path, 0,
         f)).join("\n");
-    set("pts", l ? formatStamp(l.pts, unit) : "—", l ? rawNs(l.pts) : "");
-    set("dts", l ? formatStamp(l.dts, unit) : "—", l ? rawNs(l.dts) : "");
+    set("pts", l ? formatStamp(l.pts, unit, true) : "—",
+      l ? rawNs(l.pts) : "");
+    set("dts", l ? formatStamp(l.dts, unit, true) : "—",
+      l ? rawNs(l.dts) : "");
     set("duration", l ? formatSpan(l.duration, unit) : "—",
       l ? rawNs(l.duration) : "");
-    set("running", l ? formatStamp(l.running_time, unit) : "—",
+    set("running", l ? formatStamp(l.running_time, unit, true) : "—",
       l ? rawNs(l.running_time) : "");
     set("size", l ? formatBytes(l.size) : "—", l ? `${l.size} bytes` : "");
     set("offset", l && l.offset !== null
@@ -709,7 +715,7 @@ export class Pins {
     set("flags", flags.length ? flags.join(", ") : "—");
     const seg = s.segment;
     const time = seg?.format === "time";
-    const segValue = (n) => (time ? formatStamp(n, unit) : (n ?? "—"));
+    const segValue = (n) => (time ? formatStamp(n, unit, true) : (n ?? "—"));
     set("segment", seg ? `${seg.format}${seg.rate === 1 ? ""
       : `, rate ${seg.rate}`}` : "—");
     set("start", seg ? segValue(seg.start) : "—", time ? rawNs(seg.start) : "");
