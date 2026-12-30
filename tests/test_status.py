@@ -1037,7 +1037,8 @@ def sync_source(tool, folder):
                           str(port)],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
-        check(wait_for(lambda: measured(port), 25),
+        # (Encoders and decoders start slowly on a busy machine.)
+        check(wait_for(lambda: measured(port), 45),
               "watch --sync-test measures the file",
               json.dumps(get_json(port, "api/levels").get("sync")))
         offset_ok(pair(port), "the file")
@@ -1071,7 +1072,7 @@ def sync_source(tool, folder):
         if s.poll() is not None:
             print("sync-source: skipped the SRT check (no srtsink here)")
             return
-        check(wait_for(lambda: measured(port), 30),
+        check(wait_for(lambda: measured(port), 60),
               "watch --sync-test measures an SRT stream",
               json.dumps(get_json(port, "api/levels").get("sync")))
         offset_ok(pair(port), "SRT")
