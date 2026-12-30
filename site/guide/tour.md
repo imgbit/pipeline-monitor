@@ -122,13 +122,13 @@
   **all …** every one of its kind; the recordings still have them.
 - **Log:** the program's errors and warnings, per element; mute an
   element's.
-- **Recordings:** **Record** saves everything the page shows over time,
-  **Snapshot** one moment. Files you can play back here, or send with a
+- **Recordings:** **Record** (or Space) saves everything the page shows
+  over time, **Snapshot** one moment. Files you can play back here, or send with a
   bug report. **Add file…** opens one from your computer, or a GStreamer
   `.dot` file.
 ![A demo in the viewer: its question and answer, play, the steps, the slider, the time and the step; the list of recordings](images/viewer.png)
 
-- **Viewer:** a recording opens read-only at its start, with ▶, the speed
+- **Viewer:** a recording opens read-only at its start, with ▶ (or Space), the speed
   and a slider to any moment. Marks under the slider show where each
   problem starts (hover for which); click one to go there. ◂ and ▸ (or the arrow keys) step from one
   recorded moment to the next; click the time or the step to type where to

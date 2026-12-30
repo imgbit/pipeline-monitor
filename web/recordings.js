@@ -445,7 +445,7 @@ export class RecordingsView {
     // A snapshot takes a moment; nothing else starts meanwhile.
     record.disabled = !this.connected || (Boolean(running) && !recording);
     snapshot.disabled = !this.connected || Boolean(running);
-    record.title = this.connected ? "" : "Needs the program to be running";
+    record.title = this.connected ? "Space" : "Needs the program to be running";
 
     const fragment = document.createDocumentFragment();
     this.nodes.addFile.disabled = !this.filesUsable();

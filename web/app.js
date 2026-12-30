@@ -1722,7 +1722,7 @@ function stopPlaying() {
     state.viewing.timer = null;
   }
   $("play").textContent = "▶";
-  $("play").title = "Play";
+  $("play").title = "Play (Space)";
 }
 
 $("play").addEventListener("click", () => {
@@ -1734,7 +1734,7 @@ $("play").addEventListener("click", () => {
   if (v.at >= v.end)
     seek(v.start);
   $("play").textContent = "❚❚";
-  $("play").title = "Pause";
+  $("play").title = "Pause (Space)";
   v.timer = setInterval(() => {
     seek(v.at + 250000 * v.speed);
     if (v.at >= v.end)
@@ -1766,8 +1766,20 @@ $("step-next").addEventListener("click", () => {
 });
 document.addEventListener("keydown", (e) => {
   const v = state.viewing;
-  if (!v || $("playback").hidden || e.altKey || e.ctrlKey || e.metaKey ||
-      e.target.closest?.("input, textarea, select"))
+  if (e.altKey || e.ctrlKey || e.metaKey ||
+      e.target.closest?.("input, textarea, select, [contenteditable]"))
+    return;
+  // Space: play and pause a recording, start and stop recording a live
+  // pipeline; not when a button or link has the focus (Space presses it).
+  if (e.key === " " && !e.target.closest?.("button, a, [role=button]")) {
+    const button = v && !$("playback").hidden ? $("play") : $("record");
+    if (button && !button.disabled) {
+      e.preventDefault();
+      button.click();
+    }
+    return;
+  }
+  if (!v || $("playback").hidden)
     return;
   if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
     e.preventDefault();

@@ -2802,6 +2802,89 @@ def check_problem_count(browser, serve):
                 os.remove(os.path.join(RECORDINGS, name))
 
 
+def press_space(browser):
+    browser.call("Input.dispatchKeyEvent", type="keyDown", key=" ",
+                 code="Space", windowsVirtualKeyCode=32, text=" ")
+    browser.call("Input.dispatchKeyEvent", type="keyUp", key=" ",
+                 code="Space", windowsVirtualKeyCode=32)
+
+
+# Space: on a live page, recording starts and stops (the list closed); not
+# while typing in a field, nor with a button focused (Space presses that);
+# in a recording, play and pause.
+def check_space(browser, serve):
+    server, url = start_server(serve, RESTART_PIPELINE)
+    count = "document.querySelector('#recordings-counter .count')"
+    play = "document.getElementById('play')"
+    try:
+        browser.call("Page.navigate", url=url)
+        assert browser.wait(f"!!{element_selector('q-r')}", timeout=10)
+        assert browser.wait("!document.getElementById('record').disabled")
+        assert browser.eval("document.getElementById('recordings-panel')"
+                            ".hidden")
+        assert browser.eval("document.getElementById('record').title") == \
+            "Space"
+        browser.eval("document.activeElement?.blur()")
+        press_space(browser)
+        assert browser.wait(f"{count}?.textContent.startsWith('●')"), \
+            "Space did not start recording"
+        time.sleep(1.5)
+        press_space(browser)
+        assert browser.wait(f"!{count}"), "Space did not stop recording"
+        # Typing in a field: a space in it, nothing else.
+        browser.eval("(i => { i.id = 'space-field'; document.body.append(i);"
+                     " i.focus(); })(document.createElement('input'))")
+        press_space(browser)
+        time.sleep(1)
+        assert not browser.eval(f"!!{count}"), "recording from a field"
+        assert browser.eval("document.getElementById('space-field').value") \
+            == " "
+        browser.eval("document.getElementById('space-field').remove()")
+        # A button focused: Space presses it (the caps on all links, on and
+        # off again), and starts nothing.
+        caps = "document.getElementById('caps-labels')"
+        before = browser.eval(f"{caps}.getAttribute('aria-pressed')")
+        browser.eval(f"{caps}.focus()")
+        press_space(browser)
+        assert browser.wait(f"{caps}.getAttribute('aria-pressed') !== "
+                            f"{json.dumps(before)}"), "Space did not press it"
+        time.sleep(1)
+        assert not browser.eval(f"!!{count}"), "recording from a button"
+        press_space(browser)
+        assert browser.wait(f"{caps}.getAttribute('aria-pressed') === "
+                            f"{json.dumps(before)}")
+        browser.eval(f"{caps}.blur()")
+        # The recording just made, opened in the viewer (by its name, as the
+        # live page opens it): Space plays and pauses.
+        open_panel(browser, "recordings")
+        name = ("document.querySelector('#recordings-rows .rec-row"
+                "[data-name]')?.dataset.name")
+        assert browser.wait(f"!!{name}")
+        recording = browser.eval(name)
+        # (Only the hash changed would not load the page again.)
+        browser.call("Page.navigate", url="about:blank")
+        browser.call("Page.navigate", url=url + "#viewer=" +
+                     urllib.parse.quote(recording, safe=""))
+        assert browser.wait("!document.getElementById('viewing').hidden && "
+                            "document.getElementById('play-time')"
+                            ".textContent !== ''", timeout=10), \
+            browser.eval("document.getElementById('play-time').textContent")
+        assert browser.wait(f"{play}.title === 'Play (Space)'"), \
+            browser.eval(f"{play}.title + ' | ' + {play}.textContent + ' | ' "
+                         "+ document.getElementById('play-time').textContent")
+        browser.eval("document.activeElement?.blur()")
+        press_space(browser)
+        assert browser.wait(f"{play}.title === 'Pause (Space)'"), \
+            "Space did not play"
+        press_space(browser)
+        assert browser.wait(f"{play}.title === 'Play (Space)'"), \
+            "Space did not pause"
+        browser.click("#viewing-close")
+    finally:
+        server.terminate()
+        server.wait()
+
+
 def check_recordings(browser, serve):
     server, url = start_server(serve, RESTART_PIPELINE)
     try:
@@ -2990,11 +3073,11 @@ def check_viewer(browser, rows, url):
         assert browser.wait("document.getElementById('speed').textContent "
                             f"=== {json.dumps(speed)}")
     browser.click("#play")
-    assert browser.wait("document.getElementById('play').title === 'Play' && "
+    assert browser.wait("document.getElementById('play').title === 'Play (Space)' && "
                         f"(t => t[0] === t[1])({time_label}.split(' / '))",
                         timeout=6), "playing did not stop at the end"
     browser.click("#play")
-    assert browser.wait("document.getElementById('play').title === 'Play'",
+    assert browser.wait("document.getElementById('play').title === 'Play (Space)'",
                         timeout=6), "playing again did not stop at the end"
     browser.click("#speed")
     assert browser.wait(f"!!{element_selector('q-r')}"), "no recorded graph"
@@ -6770,6 +6853,7 @@ def main():
             check_measure_restart(browser, serve)
             check_pins_restart(browser, serve)
             check_recordings(browser, serve)
+            check_space(browser, serve)
             check_problem_count(browser, serve)
             check_record_fails(browser, serve)
             if tool:
