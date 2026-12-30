@@ -16,7 +16,7 @@ variable, without changing your application, and open http://127.0.0.1:8765/.
 
 - Your pipeline as a live graph: every element, link and state
 - Problems found and named in plain words: a stream that stopped, a frozen
-  or black picture, silence, clipping, full queues, dropped frames, losses
+  or black picture, silence, clipping, leaky queues dropping, dropped frames, losses
   on SRT, RTP and WebRTC, and more
 - A look inside: pin any pad to see its picture, sound levels (every
   channel, mono to 22.2 and beyond), timestamps and metadata; latency and

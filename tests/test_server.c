@@ -6048,11 +6048,6 @@ test_check_leaky (void)
   id = element_finding ("dropping", "lk-queue");
   expect_finding (id, 6, &node);
   json_node_unref (node);
-  g_free (id);
-  /* Full, but leaky: dropping is the finding, not "full". */
-  g_usleep (5 * G_USEC_PER_SEC);
-  id = element_finding ("full", "lk-queue");
-  g_assert_null (wait_finding (id, 1));
   gst_element_set_state (pipeline, GST_STATE_NULL);
   gst_object_unref (src);
   gst_object_unref (queue);
@@ -6060,7 +6055,7 @@ test_check_leaky (void)
   g_free (id);
 }
 
-/* A queue whose output is blocked stays full. */
+/* A full queue alone is no problem: what it causes is. */
 static void
 test_check_full_queue (void)
 {
@@ -6070,14 +6065,13 @@ test_check_full_queue (void)
   GstElement *queue = gst_bin_get_by_name (GST_BIN (pipeline), "fq-queue");
   GstPad *src = gst_element_get_static_pad (queue, "src");
   gchar *id;
-  JsonNode *node;
 
   gst_pad_add_probe (src, GST_PAD_PROBE_TYPE_BLOCK |
       GST_PAD_PROBE_TYPE_BUFFER, hold, NULL, NULL);
   gst_element_set_state (pipeline, GST_STATE_PLAYING);
+  g_usleep (7 * G_USEC_PER_SEC);
   id = element_finding ("full", "fq-queue");
-  expect_finding (id, 9, &node);
-  json_node_unref (node);
+  g_assert_null (wait_finding (id, 1));
   gst_element_set_state (pipeline, GST_STATE_NULL);
   gst_object_unref (src);
   gst_object_unref (queue);

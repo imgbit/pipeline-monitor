@@ -495,7 +495,7 @@ static const struct
   gboolean stops;
 } kinds[] = {
   { "flow", TRUE }, { "blocked", TRUE }, { "stuck", TRUE },
-  { "starved", TRUE }, { "full", TRUE }, { "stalled", TRUE },
+  { "starved", TRUE }, { "stalled", TRUE },
   { "frozen", TRUE }, { "black", TRUE }, { "silence", TRUE },
   { "channel-silent", TRUE }, { "dropouts", TRUE }, { "drift", TRUE },
   { "link", FALSE }, { "missing", FALSE }, { "silent", FALSE },
@@ -891,55 +891,6 @@ queue_filter (GstElement * element, gboolean top_level)
   return pm_levels_is_queue (element);
 }
 
-/* How full a queue is: the most blocking limit (for multiqueue, of its
- * fullest stream). */
-static gdouble
-fill_of (gpointer object, guint max_buffers, guint max_bytes,
-    guint64 max_time)
-{
-  guint buffers = 0, bytes = 0;
-  guint64 time = 0;
-  gdouble fill = 0;
-
-  g_object_get (object, "current-level-buffers", &buffers,
-      "current-level-bytes", &bytes, "current-level-time", &time, NULL);
-  if (max_buffers)
-    fill = MAX (fill, (gdouble) buffers / max_buffers);
-  if (max_bytes)
-    fill = MAX (fill, (gdouble) bytes / max_bytes);
-  if (max_time)
-    fill = MAX (fill, (gdouble) time / max_time);
-  return fill;
-}
-
-static gdouble
-queue_fill (GstElement * queue)
-{
-  guint max_buffers = 0, max_bytes = 0;
-  guint64 max_time = 0;
-  gdouble fill = 0;
-  GstIterator *it;
-  GValue item = G_VALUE_INIT;
-
-  g_object_get (queue, "max-size-buffers", &max_buffers, "max-size-bytes",
-      &max_bytes, "max-size-time", &max_time, NULL);
-  if (g_object_class_find_property (G_OBJECT_GET_CLASS (queue),
-          "current-level-buffers"))
-    return fill_of (queue, max_buffers, max_bytes, max_time);
-  it = gst_element_iterate_sink_pads (queue);
-  while (gst_iterator_next (it, &item) == GST_ITERATOR_OK) {
-    GstPad *pad = g_value_get_object (&item);
-
-    if (g_object_class_find_property (G_OBJECT_GET_CLASS (pad),
-            "current-level-buffers"))
-      fill = MAX (fill, fill_of (pad, max_buffers, max_bytes, max_time));
-    g_value_reset (&item);
-  }
-  g_value_unset (&item);
-  gst_iterator_free (it);
-  return fill;
-}
-
 static gboolean
 is_leaky (GstElement * queue)
 {
@@ -968,13 +919,11 @@ static void
 add_queues (PmFindings * self, GPtrArray * findings, GHashTable * seen)
 {
   GPtrArray *queues = pm_model_find_elements (self->model, queue_filter);
-  gint64 now = g_get_monotonic_time ();
   guint i;
 
   for (i = 0; i < queues->len; i++) {
     PmElementRef *ref = g_ptr_array_index (queues, i);
     PmQueueState *q = g_hash_table_lookup (self->queues, &ref->id);
-    gdouble fill = queue_fill (ref->element);
     PmFinding *f;
 
     if (q == NULL) {
@@ -983,25 +932,10 @@ add_queues (PmFindings * self, GPtrArray * findings, GHashTable * seen)
     }
     g_hash_table_add (seen, key_new (ref->id));
 
-    if (fill >= 0.99) {
-      if (q->full_since == 0)
-        q->full_since = now;
-    } else {
-      q->full_since = 0;
-    }
+    /* A full queue alone is no problem (data ahead of its time, held);
+     * what it causes is: a leaky one dropping (below), lateness, losses
+     * before it. */
     q->leaky = is_leaky (ref->element);
-    /* A full leaky queue drops instead of waiting: reported below. Not
-     * live, a full queue is the usual pace: the source waits, nothing is
-     * lost. */
-    if (!q->leaky && ref->live && q->full_since != 0 &&
-        now - q->full_since >= FULL_AFTER_US) {
-      f = finding_new ("full", PM_WARNING, ref->id, ref->path, 0, NULL);
-      f->text = g_strdup_printf ("%s has been full for %" G_GINT64_FORMAT
-          " s", ref->path, (now - q->full_since) / G_USEC_PER_SEC);
-      f->hint = g_strdup ("The pipeline is live; elements before it wait "
-          "until it has room.");
-      g_ptr_array_add (findings, f);
-    }
 
     if (q->leaky && q->in.counter == NULL) {
       count_probe_add (&q->in, ref->element, "sink");

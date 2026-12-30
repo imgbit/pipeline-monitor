@@ -468,9 +468,15 @@ problems_tracers (const gchar * dir)
   return tracers;
 }
 
-/* record=problems: a queue that stays full saves the seconds around it,
- * once, as a recording that starts with the whole state; a sink that is
- * only late saves nothing. */
+static GstPadProbeReturn
+hold (GstPad * pad, GstPadProbeInfo * info, gpointer data)
+{
+  return GST_PAD_PROBE_OK;
+}
+
+/* record=problems: data that stops saves the seconds around it, once, as
+ * a recording that starts with the whole state; a sink that is only late
+ * saves nothing. */
 static void
 test_record_problems (void)
 {
@@ -501,10 +507,20 @@ test_record_problems (void)
 
     pipeline = gst_parse_launch ("videotestsrc is-live=true ! "
         "video/x-raw,framerate=30/1 ! queue name=fr-queue "
-        "max-size-buffers=5 ! identity sleep-time=100000 ! "
-        "fakesink sync=true", NULL);
+        "max-size-buffers=5 ! identity name=fr-id ! fakesink sync=true",
+        NULL);
     gst_element_set_state (pipeline, GST_STATE_PLAYING);
-    /* Full for 5 s, then 5 s more; slower under sanitizers. */
+    /* Data held after the queue; slower under sanitizers. */
+    {
+      GstElement *id = gst_bin_get_by_name (GST_BIN (pipeline), "fr-id");
+      GstPad *src = gst_element_get_static_pad (id, "src");
+
+      g_usleep (G_USEC_PER_SEC);
+      gst_pad_add_probe (src, GST_PAD_PROBE_TYPE_BLOCK |
+          GST_PAD_PROBE_TYPE_BUFFER, hold, NULL, NULL);
+      gst_object_unref (src);
+      gst_object_unref (id);
+    }
     for (i = 0; i < 60; i++) {
       files = problem_files (dir);
       if (files->len > 0)
@@ -521,7 +537,7 @@ test_record_problems (void)
     g_assert_cmpuint (files->len, ==, 1);
     /* Named with the kind of problem it was saved for. */
     g_assert_true (g_str_has_suffix (g_ptr_array_index (files, 0),
-            "-problem-full.jsonl"));
+            "-problem-blocked.jsonl"));
     gst_element_set_state (pipeline, GST_STATE_NULL);
     gst_object_unref (pipeline);
 
@@ -530,12 +546,14 @@ test_record_problems (void)
     g_assert_true (g_str_has_prefix (text, "{\"format\":"
             "\"pipeline-monitor-recording\",\"version\":1,"
             "\"protocol\":1,\"kind\":\"problem\","));
-    g_assert_nonnull (strstr (text, "\"reason\":\"pipeline1/fr-queue "));
+    g_assert_nonnull (strstr (text,
+            "\"reason\":\"Data flow blocked at pipeline1/fr-id:src "));
     g_assert_nonnull (strstr (text, ",\"view\":" TEST_VIEW ","));
     /* It starts with the whole state, the properties too. */
     g_assert_nonnull (strstr (text, "}\n{\"type\":\"graph\","));
     g_assert_nonnull (strstr (text, "\n{\"type\":\"properties\","));
-    g_assert_nonnull (strstr (text, "\"id\":\"full:pipeline1/fr-queue\""));
+    g_assert_nonnull (strstr (text,
+            "\"id\":\"blocked:pipeline1/fr-id:src\""));
     g_assert_true (g_str_has_suffix (text, "\"reason\":\"problem\"}\n"));
     g_free (text);
     g_free (path);

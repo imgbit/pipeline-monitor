@@ -112,7 +112,7 @@
 ![Charts in a recording of an SRT feed: the round trip climbing to over 300 ms, packets per second falling to zero when the link is cut, the losses, and the slider's moment](images/charts.png)
 
 - **Problems:** what pipeline-monitor finds: data that stopped and where,
-  pipelines not reaching their state, sinks with no data, full queues,
+  pipelines not reaching their state, sinks with no data, leaky queues dropping,
   formats that do not match, sinks behind their time or dropping late
   buffers, frames dropped before the sink, SRT packets dropped, RTP
   packets lost, a thread that uses a whole core where the pipeline must
