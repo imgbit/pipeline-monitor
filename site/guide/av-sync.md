@@ -19,7 +19,7 @@ GST_TRACERS="pipeline-monitor(sync-test=on)" gst-launch-1.0 \
 ```
 
 Pin the video sink's input: its card has an **A/V sync** row, for example
-"audio 60 ms late · speakers" (the audio sink it is paired with). It can be
+"audio 60 ms late" (hover: which two sinks). It can be
 charted, recordings keep it, and `pipeline-monitor status` prints it. Each
 video sink is paired with each audio sink of the same pipeline.
 

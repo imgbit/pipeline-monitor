@@ -236,26 +236,29 @@ export function queueRows(queue, unit, padName) {
 // A pair of sinks measured with the A/V sync test signal ("sync", since
 // 0.23, with the tracer's sync-test=on): the text, its explanation and its
 // chart keys, seen from the sink with this path.
-export function syncRow(pair, path, unit) {
-  const other = (pair.video === path ? pair.audio : pair.video)
-    .split("/").pop();
+// named: the other sink in the text too (a sink with several pairs).
+export function syncRow(pair, path, unit, named = false) {
+  const name = (p) => p.split("/").pop();
+  const other = named
+    ? ` · ${name(pair.video === path ? pair.audio : pair.video)}` : "";
+  const which = `Video at ${name(pair.video)}, audio at ${name(pair.audio)}`;
   const keys = chartKey("sync", `${pair.video}+${pair.audio}`, 0, "offset");
   if (pair.status === "no-signal")
-    return { text: `no test signal · ${other}`, keys, title:
-      "No A/V sync test signal (pmsyncsrc) at one of the two sinks, or " +
+    return { text: `no test signal${other}`, keys, title:
+      `${which}: no A/V sync test signal (pmsyncsrc) at one of them, or ` +
       "none for 6 s." };
   if (pair.status === "unpaired")
-    return { text: `can't pair flash and beep · ${other}`, keys, title:
-      "The test signal at both, but no flash and beep of the same moment " +
-      "within 56 s of each other." };
+    return { text: `can't pair flash and beep${other}`, keys, title:
+      `${which}: the test signal at both, but no flash and beep of the ` +
+      "same moment within 56 s of each other." };
   const span = (ns) => formatSpan(Math.abs(ns), unit);
   const side = (ns) => Math.abs(ns) < 1e6 ? "in sync"
     : `audio ${span(ns)} ${ns > 0 ? "late" : "early"}`;
   const stamped = pair.basis === "timestamps";
   const text = side(pair.offset) + (stamped ? " in the timestamps" : "") +
-    ` · ${other}`;
+    other;
   // Numbers only, and only those that say something.
-  const lines = [`Average over the last ${pair.pairs}: ${side(pair.mean)} ` +
+  const lines = [which, `Average over the last ${pair.pairs}: ${side(pair.mean)} ` +
     `(spread ${span(pair.spread)})`];
   if (stamped)
     lines.push("By the timestamps: a sink does not wait for the clock");
@@ -304,7 +307,7 @@ export function sinkRows(sink, unit, pairs = []) {
     rows.push(["max-lateness", formatSpan(sink.max_lateness, unit),
       "Later than this, it drops them."]);
   for (const pair of pairs) {
-    const row = syncRow(pair, sink.path, unit);
+    const row = syncRow(pair, sink.path, unit, pairs.length > 1);
     rows.push(["A/V sync", row.text, row.title, row.keys]);
   }
   return rows;

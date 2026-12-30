@@ -3533,16 +3533,17 @@ def check_av_sync(browser, good):
                 f".textContent === '{name}:sink'))")
     shown = ".replace(/\u00a0/g, ' ')"
     assert browser.wait(f"{av_cell('screen')}?.textContent{shown} === "
-                        "'audio 105.0 ms late · speakers'"), \
+                        "'audio 105.0 ms late'"), \
         browser.eval(f"{av_cell('screen')}?.textContent")
     tip = browser.eval(f"{av_cell('screen')}.dataset.tip{shown}")
-    assert tip == ("Average over the last 10: audio 105.0 ms late (spread "
+    assert tip == ("Video at screen, audio at speakers\n"
+                   "Average over the last 10: audio 105.0 ms late (spread "
                    "2.0 ms)\nIn the timestamps: audio 12.0 ms late\n"
                    "Video drawn 48.0 ms late"), tip
     assert browser.eval(f"{av_cell('screen')}.dataset.chart") == \
         "sync|p/screen+p/speakers|0|offset"
     assert browser.wait(f"{av_cell('other')}?.textContent === "
-                        "'no test signal · speakers'")
+                        "'no test signal'")
     # The video sink's details: the same.
     node = browser.eval(f"{element_selector('screen')}?.dataset.id")
     assert browser.click_until(
@@ -3552,7 +3553,22 @@ def check_av_sync(browser, good):
                ".replace(/\u00a0/g, ' ')")
     assert browser.wait(f"{details}.includes('A/V sync')"), \
         browser.eval(details)
-    assert "audio 105.0 ms late · speakers" in browser.eval(details)
+    assert "audio 105.0 ms late" in browser.eval(details)
+    assert "· speakers" not in browser.eval(details)
+    browser.click("#details .close")
+    # The audio sink, in two pairs: each row names the other sink.
+    # (Its box is under a pinned card's picture: the cards hidden meanwhile.)
+    node = browser.eval(f"{element_selector('speakers')}?.dataset.id")
+    cards = "document.querySelectorAll('.pin-card').forEach(c => c.style"
+    browser.eval(f"{cards}.visibility = 'hidden')")
+    assert browser.click_until(
+        f'#graph .node[data-id="{node}"] > rect.box',
+        "document.querySelector('#details h2')?.textContent === 'speakers'"), \
+        f"speakers ({node}) not opened: {browser.clicks[-3:]}"
+    browser.eval(f"{cards}.visibility = '')")
+    assert browser.wait(f"{details}.includes('audio 105.0 ms late · screen') "
+                        f"&& {details}.includes('no test signal · other')"), \
+        browser.eval(details)
     browser.click("#details .close")
     # Charted: one value a second, in ms (in a chart of its own, closed
     # after).
@@ -3563,7 +3579,16 @@ def check_av_sync(browser, good):
     assert browser.wait("document.activeElement?.classList.contains("
                         "'chart-tab-input')")
     browser.eval("document.activeElement.blur()")
+    browser.eval("window.drawn = []; (f => CanvasRenderingContext2D.prototype"
+                 ".fillText = function (t, ...a) { window.drawn.push(String(t)); "
+                 "return f.call(this, t, ...a); })(CanvasRenderingContext2D"
+                 ".prototype.fillText)")
     chart_value(browser, "#av-value")
+    # Its axis: numbers in ms, nothing else.
+    axis = ("window.drawn.filter(t => /^-?[0-9.]+ ms$/.test(t)).length > 2 "
+            "&& !window.drawn.some(t => t.includes('late +') && "
+            "!t.includes('A/V offset'))")
+    assert browser.wait(axis), browser.eval("[...new Set(window.drawn)]")
     csv = chart_download(browser, "#chart-csv")["text"].strip().split("\n")
     assert "screen + speakers: A/V offset" in csv[0], csv[0]
     offsets = [float(r.split(",")[2]) for r in csv[1:] if r.split(",")[2]]
