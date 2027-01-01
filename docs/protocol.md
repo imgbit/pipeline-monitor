@@ -230,7 +230,8 @@ the task has ended.
 
 - `severity`: `error`, `warning`, `info`. Most severe first.
 - `id`: the kind and the place, the same in every run. Kinds: `flow`,
-  `blocked`, `stuck`, `starved`, `link`, `missing`, `silent`, `full`,
+  `blocked`, `stuck`, `starved`, `link`, `missing`, `silent`, `full`
+  (until 0.22: a queue full for 5 s; since 0.23 not reported),
   `dropping`, `late`; since 0.12 `busy` (a streaming thread at 90 % of a
   core or more for 5 s, where the pipeline keeps time; at the first element
   it runs) and `leftovers` (elements taken out of a pipeline and still
