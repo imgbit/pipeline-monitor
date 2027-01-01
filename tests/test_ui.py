@@ -5413,6 +5413,19 @@ def check_meter_layouts(browser, good):
             assert browser.eval(f"(() => {{ const l = {c}.querySelector("
                                 "'.pin-channels .pin-list'); return "
                                 "l.scrollWidth <= l.clientWidth; })()"), name
+            # Its labels changed while the channels are open (folded and
+            # unfolded), then back to live: shown again, not measured as 0.
+            browser.eval(f"{c}.querySelector('.pin-fold').click()")
+            browser.eval(f"{c}.querySelector('.pin-fold').click()")
+            time.sleep(1.5)
+            browser.eval(f"[...{c}.querySelectorAll('.pin-tabs button')]"
+                         ".find(b => b.textContent === 'live').click()")
+            assert browser.wait(f"[...{c}.querySelectorAll(':scope > "
+                                ".pin-rows > dt')].filter(d => !d.hidden)"
+                                ".every(d => d.getBoundingClientRect().width "
+                                "> 10)"), (name, browser.eval(
+                f"{c}.style.getPropertyValue('--label-w')"))
+            browser.eval(f"{tab}.click()")
             # The header above the rows (a bar does not show through it),
             # a name over every column, the values from the left.
             head = f"{c}.querySelector('.channel-table th.col-level')"

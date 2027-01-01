@@ -647,6 +647,12 @@ export class Pins {
       width = Math.max(width, range.getBoundingClientRect().width +
         (dt.classList.contains("field") ? 10 : 0));
     }
+    // Not laid out (another tab, not drawn yet): measured next time.
+    if (!width) {
+      pin.labelNames = null;
+      pin.card.style.removeProperty("--label-w");
+      return;
+    }
     // Longer labels are cut (their tooltip has them): values keep room.
     pin.card.style.setProperty("--label-w",
       `${Math.min(Math.ceil(width), LABEL_MAX)}px`);
