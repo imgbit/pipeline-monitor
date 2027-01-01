@@ -1035,7 +1035,7 @@ def sync_source(tool, folder):
     w = subprocess.Popen([tool, "watch", media, "--sync-test",
                           "--no-browser", "--record=off", "--port",
                           str(port)],
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         # (Encoders and decoders start slowly on a busy machine.)
         check(wait_for(lambda: measured(port), 45),
@@ -1057,16 +1057,29 @@ def sync_source(tool, folder):
 
     srt_port = free_port()
     port = free_port()
+    # Their output to files: a pipe nobody reads can fill and stop them.
+    w_log = open(os.path.join(folder, "srt-watch.log"), "w+b")
+    s_log = open(os.path.join(folder, "srt-source.log"), "w+b")
+
+    def logs():
+        text = ""
+        for name, f in (("watch", w_log), ("sync-source", s_log)):
+            f.flush()
+            f.seek(0)
+            text += (f"\n--- {name} ---\n" +
+                     f.read()[-3000:].decode("utf-8", "replace"))
+        return text
+
     w = subprocess.Popen([tool, "watch", f"srt://:{srt_port}?mode=listener",
                           "--sync-test", "--no-browser", "--record=off",
                           "--port", str(port)],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                         stdout=w_log, stderr=subprocess.STDOUT)
     s = None
     try:
         time.sleep(1)
         s = subprocess.Popen([tool, "sync-source",
                               f"srt://127.0.0.1:{srt_port}", "--size",
-                              "320x180"], stdout=subprocess.PIPE,
+                              "320x180"], stdout=s_log,
                              stderr=subprocess.STDOUT)
         time.sleep(2)
         if s.poll() is not None:
@@ -1074,7 +1087,8 @@ def sync_source(tool, folder):
             return
         check(wait_for(lambda: measured(port), 60),
               "watch --sync-test measures an SRT stream",
-              json.dumps(get_json(port, "api/levels").get("sync")))
+              json.dumps(get_json(port, "api/levels").get("sync")) +
+              f"\nsinks: {sink_names(port)}" + logs())
         offset_ok(pair(port), "SRT")
         check(sink_names(port) == ["audio-0", "video-0"],
               "SRT: the replaced output gone, one video sink",
@@ -1087,6 +1101,8 @@ def sync_source(tool, folder):
                     p.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     p.kill()
+        w_log.close()
+        s_log.close()
 
 
 def main():
