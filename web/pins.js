@@ -629,10 +629,18 @@ export class Pins {
 
   // Writes the latest values into the card.
   // One label width for all the card's rows (picture or audio, and its own).
+  // Measured only when the labels shown change (layout is costly).
   alignLabels(pin) {
+    const shown = [...pin.card.querySelectorAll(".pin-rows > dt")]
+      .filter((dt) => !dt.closest("[hidden]"));
+    const names = shown.map((dt) => dt.textContent).join("\n") +
+      (pin.folded ? "\nfolded" : "");
+    if (names === pin.labelNames)
+      return;
+    pin.labelNames = names;
     const range = document.createRange();
     let width = 0;
-    for (const dt of pin.card.querySelectorAll(".pin-rows > dt")) {
+    for (const dt of shown) {
       if (!dt.getClientRects().length)
         continue;
       range.selectNodeContents(dt);
