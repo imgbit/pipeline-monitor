@@ -1061,19 +1061,28 @@ def sync_source(tool, folder):
     w_log = open(os.path.join(folder, "srt-watch.log"), "w+b")
     s_log = open(os.path.join(folder, "srt-source.log"), "w+b")
 
+    # What uridecodebin3 did with its outputs, for a failure to show
+    # (on Windows the audio has sometimes not come).
+    debug = {"GST_DEBUG": "uridecodebin3:5,decodebin3:5,tsdemux:4",
+             "GST_DEBUG_NO_COLOR": "1"}
+    outputs = re.compile(r"pad|output|collection|select|stream-start|"
+                         r"pipeline-monitor|error|warn", re.I)
+
     def logs():
         text = ""
         for name, f in (("watch", w_log), ("sync-source", s_log)):
             f.flush()
             f.seek(0)
-            text += (f"\n--- {name} ---\n" +
-                     f.read()[-3000:].decode("utf-8", "replace"))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+            lines = [l for l in lines if outputs.search(l)][-150:]
+            text += f"\n--- {name} ---\n" + "\n".join(lines)[-20000:]
         return text
 
     w = subprocess.Popen([tool, "watch", f"srt://:{srt_port}?mode=listener",
                           "--sync-test", "--no-browser", "--record=off",
                           "--port", str(port)],
-                         stdout=w_log, stderr=subprocess.STDOUT)
+                         stdout=w_log, stderr=subprocess.STDOUT,
+                         env={**os.environ, **debug})
     s = None
     try:
         time.sleep(1)
