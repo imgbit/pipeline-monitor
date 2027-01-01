@@ -32,8 +32,9 @@ SITE_TITLE = "pipeline-monitor: see a running GStreamer pipeline live"
 SITE_DESCRIPTION = (
     "A GStreamer tracer that shows a running pipeline live in the browser: "
     "the graph, states and caps, problems such as failed negotiation or "
-    "blocked data, queue levels, latency and CPU per thread, and audio "
-    "levels for every channel. Try the demo recordings, no install needed.")
+    "blocked data, queue levels, latency and CPU per thread, audio levels "
+    "for every channel, and A/V sync measured with a test signal. Try the "
+    "demo recordings, no install needed.")
 
 
 # Visits counted without cookies (GoatCounter; it does not count localhost).
