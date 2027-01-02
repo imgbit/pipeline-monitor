@@ -30,9 +30,12 @@ pm_sync_gap_ms (guint i)
 /* Darker than this between flashes, brighter in one (luma, 0..1). */
 #define DARK 0.2
 #define BRIGHT 0.5
-/* Quieter than this before a beep, at least QUIET_TIME; a beep starts
- * above it (-20 dBFS). */
+/* A beep starts 10 dB above the room's noise (through a microphone), but
+ * not below -30 dBFS (a codec's pre-echo) nor above -20 dBFS; quieter
+ * than that before it, at least QUIET_TIME. */
 #define LOUD 0.1
+#define LOUD_MIN 0.0316
+#define ABOVE_NOISE 3.16
 #define QUIET_TIME (100 * GST_MSECOND)
 #define GRID 8
 
@@ -113,8 +116,21 @@ pm_sync_video_frame (PmSyncVideo * v, gdouble brightness,
 void
 pm_sync_audio_init (PmSyncAudio * a)
 {
-  a->quiet = 0;
-  a->armed = FALSE;
+  memset (a, 0, sizeof (*a));
+}
+
+/* The level a beep starts at: until 500 ms were heard, -20 dBFS. */
+static gdouble
+beep_level (const PmSyncAudio * a)
+{
+  gdouble noise = G_MAXDOUBLE;
+  guint i;
+
+  if (a->peaks_n < PM_SYNC_NOISE_WINDOWS)
+    return LOUD;
+  for (i = 0; i < PM_SYNC_NOISE_WINDOWS; i++)
+    noise = MIN (noise, a->peaks[i]);
+  return CLAMP (noise * ABOVE_NOISE, LOUD_MIN, LOUD);
 }
 
 /* Sample i of channel c, -1..1. */
@@ -149,6 +165,8 @@ pm_sync_audio_buffer (PmSyncAudio * a, const GstAudioInfo * info,
   guint channels = GST_AUDIO_INFO_CHANNELS (info);
   guint rate = GST_AUDIO_INFO_RATE (info);
   guint64 needed = gst_util_uint64_scale (QUIET_TIME, rate, GST_SECOND);
+  guint64 window = MAX (rate / 100, 1);
+  gdouble level = beep_level (a);
   GstAudioBuffer ab;
   gsize i;
   guint found = 0, c;
@@ -164,7 +182,16 @@ pm_sync_audio_buffer (PmSyncAudio * a, const GstAudioInfo * info,
 
     for (c = 0; c < channels; c++)
       loudest = MAX (loudest, fabs (sample_at (&ab, format, c, i)));
-    if (loudest < LOUD) {
+    a->window_peak = MAX (a->window_peak, loudest);
+    if (++a->window_n == window) {
+      a->peaks[a->peak_at] = a->window_peak;
+      a->peak_at = (a->peak_at + 1) % PM_SYNC_NOISE_WINDOWS;
+      a->peaks_n = MIN (a->peaks_n + 1, PM_SYNC_NOISE_WINDOWS);
+      a->window_peak = 0;
+      a->window_n = 0;
+      level = beep_level (a);
+    }
+    if (loudest < level) {
       if (++a->quiet >= needed)
         a->armed = TRUE;
       continue;
@@ -186,6 +213,8 @@ pm_sync_audio_buffer (PmSyncAudio * a, const GstAudioInfo * info,
 #define FIT (45 * GST_MSECOND)
 /* Events that may be missing in a row (their gaps added up). */
 #define MISSING 2
+/* Farther than this from the two newest pairs: from before a change. */
+#define JUMP (100 * GST_MSECOND)
 
 void
 pm_sync_track_add (PmSyncTrack * t, const PmSyncEvent * e)
@@ -317,6 +346,17 @@ pm_sync_pair (const PmSyncTrack * video, const PmSyncTrack * audio,
   if (r->pairs == 0)
     return;
   r->status = PM_SYNC_MEASURED;
+  /* A change (an offset set somewhere): the two newest agree, an older one
+   * is far from them; the average starts again from the newest. */
+  if (r->pairs >= 2 && ABS (offsets[0] - offsets[1]) <= JUMP) {
+    gint64 now = (offsets[0] + offsets[1]) / 2;
+
+    for (i = 2; i < (gint) r->pairs; i++)
+      if (ABS (offsets[i] - now) > JUMP) {
+        r->pairs = i;
+        break;
+      }
+  }
   for (i = 0; i < (gint) r->pairs; i++)
     sum += offsets[i];
   r->mean = sum / (gint64) r->pairs;

@@ -1090,7 +1090,10 @@ print_sync (Status * s)
     g_string_append_printf (line, "%s %s + %s: ", line->len ? ";" : "",
         short_name (str (p, "video")), short_name (str (p, "audio")));
     if (g_strcmp0 (status, "measured") == 0) {
-      gint64 offset = inum (p, "offset");
+      /* The average of the last pairs (the single ones jump by a frame
+       * through a camera). */
+      gint64 offset = json_object_has_member (p, "mean") ? inum (p, "mean") :
+          inum (p, "offset");
       gchar *span = span_text (ABS ((gdouble) offset));
 
       if (ABS (offset) < GST_MSECOND)

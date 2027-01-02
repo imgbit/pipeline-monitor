@@ -15,8 +15,12 @@ G_BEGIN_DECLS
 #define PM_SYNC_GAPS 64
 #define PM_SYNC_BEEP_HZ 1000
 #define PM_SYNC_BEEP (20 * GST_MSECOND)
-/* The beep's amplitude (-6 dBFS). */
-#define PM_SYNC_BEEP_LEVEL 0.5
+/* The flash lasts about this long (at least a frame): through a camera one
+ * frame then shows it whole, the one before its start in part. */
+#define PM_SYNC_FLASH (100 * GST_MSECOND)
+/* The beep's amplitude (-0.9 dBFS: loud through a speaker and a
+ * microphone, below full scale for encoders). */
+#define PM_SYNC_BEEP_LEVEL 0.9
 
 /* Gap I of the sequence (0 .. PM_SYNC_GAPS - 1), in ms. (A function: the
  * plugin and a program loading it may both have this file.) */
@@ -44,10 +48,17 @@ gboolean pm_sync_video_frame (PmSyncVideo * v, gdouble brightness,
     GstClockTime running, GstClockTime * event);
 
 /* Finding the beep: per buffer, its samples. */
+#define PM_SYNC_NOISE_WINDOWS 50
 typedef struct
 {
   guint64 quiet;
   gboolean armed;
+  /* The loudest sample of each 10 ms, the last 500 ms (the room's noise:
+   * the quietest of them). */
+  gdouble peaks[PM_SYNC_NOISE_WINDOWS];
+  guint peaks_n, peak_at;
+  gdouble window_peak;
+  guint64 window_n;
 } PmSyncAudio;
 
 void pm_sync_audio_init (PmSyncAudio * a);

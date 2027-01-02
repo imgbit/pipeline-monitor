@@ -3570,7 +3570,7 @@ def check_av_sync(browser, good):
                  {"video": "p/screen", "audio": "p/speakers",
                   "status": "measured", "basis": "played", "offset": late,
                   "stamped": 12000000, "video_late": 48000000,
-                  "mean": late, "spread": 2000000, "pairs": 10},
+                  "mean": late - 5000000, "spread": 2000000, "pairs": 10},
                  {"video": "p/other", "audio": "p/speakers",
                   "status": "no-signal", "basis": "played"}]}]
     messages.append({"type": "end", "protocol": 1,
@@ -3590,15 +3590,16 @@ def check_av_sync(browser, good):
                 f".textContent === '{name}:sink'))")
     shown = ".replace(/\u00a0/g, ' ')"
     assert browser.wait(f"{av_cell('screen')}?.textContent{shown} === "
-                        "'audio 105.0 ms late'"), \
+                        "'audio 100.0 ms late'"), \
         browser.eval(f"{av_cell('screen')}?.textContent")
     tip = browser.eval(f"{av_cell('screen')}.dataset.tip{shown}")
     assert tip == ("Video at screen, audio at speakers\n"
-                   "Average over the last 10: audio 105.0 ms late (spread "
-                   "2.0 ms)\nIn the timestamps: audio 12.0 ms late\n"
-                   "Video drawn 48.0 ms late"), tip
+                   "Average of the last 10: audio 100.0 ms late (spread "
+                   "2.0 ms)\nLast: audio 105.0 ms late\nLast, in the "
+                   "timestamps: audio 12.0 ms late\n"
+                   "Last video drawn 48.0 ms late"), tip
     assert browser.eval(f"{av_cell('screen')}.dataset.chart") == \
-        "sync|p/screen+p/speakers|0|offset"
+        "sync|p/screen+p/speakers|0|mean"
     assert browser.wait(f"{av_cell('other')}?.textContent === "
                         "'no test signal'")
     # The video sink's details: the same.
@@ -3610,7 +3611,7 @@ def check_av_sync(browser, good):
                ".replace(/\u00a0/g, ' ')")
     assert browser.wait(f"{details}.includes('A/V sync')"), \
         browser.eval(details)
-    assert "audio 105.0 ms late" in browser.eval(details)
+    assert "audio 100.0 ms late" in browser.eval(details)
     assert "· speakers" not in browser.eval(details)
     browser.click("#details .close")
     # The audio sink, in two pairs: each row names the other sink.
@@ -3623,7 +3624,7 @@ def check_av_sync(browser, good):
         "document.querySelector('#details h2')?.textContent === 'speakers'"), \
         f"speakers ({node}) not opened: {browser.clicks[-3:]}"
     browser.eval(f"{cards}.visibility = '')")
-    assert browser.wait(f"{details}.includes('audio 105.0 ms late · screen') "
+    assert browser.wait(f"{details}.includes('audio 100.0 ms late · screen') "
                         f"&& {details}.includes('no test signal · other')"), \
         browser.eval(details)
     browser.click("#details .close")
@@ -3649,7 +3650,7 @@ def check_av_sync(browser, good):
     csv = chart_download(browser, "#chart-csv")["text"].strip().split("\n")
     assert "screen + speakers: A/V offset" in csv[0], csv[0]
     offsets = [float(r.split(",")[2]) for r in csv[1:] if r.split(",")[2]]
-    assert offsets == [100.0, 101.0, 102.0, 103.0, 104.0, 105.0], offsets
+    assert offsets == [95.0, 96.0, 97.0, 98.0, 99.0, 100.0], offsets
     browser.click(".chart-tab[aria-pressed=\"true\"] .chart-tab-close")
     assert browser.wait("document.querySelectorAll('.chart-tab').length "
                         f"=== {tabs}")

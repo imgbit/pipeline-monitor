@@ -25,7 +25,7 @@ const FIELDS = {
   // With sync-test (since 0.23); the path is "VIDEO+AUDIO".
   // Its own lane (around 0, beside other times in ms); the sign in its name.
   sync: { type: "levels", fields: {
-    offset: ["A/V offset, audio late +", "ms", false, "sync"] } },
+    mean: ["A/V offset, audio late +", "ms", false, "sync"] } },
   srt: { type: "levels", fields: {
     rtt_ms: ["RTT", "ms"], rate_mbps: ["rate", "Mbit/s"],
     latency_ms: ["latency", "ms"], packets: ["packets", "/s", true],

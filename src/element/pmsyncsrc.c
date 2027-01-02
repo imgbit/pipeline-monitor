@@ -222,10 +222,18 @@ video_create (GstPushSrc * src, GstBuffer ** out)
     if (ret != GST_FLOW_OK)
       return ret;
   }
-  while (pm_sync_event_frame (self->event, t->fps_n, t->fps_d) < self->frame)
+  /* The latest event at or before this frame; white for its flash's
+   * frames. */
+  while (pm_sync_event_frame (self->event + 1, t->fps_n, t->fps_d) <=
+      self->frame)
     self->event++;
-  flash = pm_sync_event_frame (self->event, t->fps_n, t->fps_d) ==
-      self->frame;
+  {
+    guint64 first = pm_sync_event_frame (self->event, t->fps_n, t->fps_d);
+    guint64 frames = MAX (1, gst_util_uint64_scale_round (PM_SYNC_FLASH,
+            t->fps_n, (guint64) t->fps_d * GST_SECOND));
+
+    flash = first <= self->frame && self->frame < first + frames;
+  }
 
   buffer = gst_buffer_new_allocate (NULL, GST_VIDEO_INFO_SIZE (&self->info),
       NULL);

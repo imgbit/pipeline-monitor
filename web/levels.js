@@ -242,7 +242,7 @@ export function syncRow(pair, path, unit, named = false) {
   const other = named
     ? ` · ${name(pair.video === path ? pair.audio : pair.video)}` : "";
   const which = `Video at ${name(pair.video)}, audio at ${name(pair.audio)}`;
-  const keys = chartKey("sync", `${pair.video}+${pair.audio}`, 0, "offset");
+  const keys = chartKey("sync", `${pair.video}+${pair.audio}`, 0, "mean");
   if (pair.status === "no-signal")
     return { text: `no test signal${other}`, keys, title:
       `${which}: no A/V sync test signal (pmsyncsrc) at one of them, or ` +
@@ -255,17 +255,18 @@ export function syncRow(pair, path, unit, named = false) {
   const side = (ns) => Math.abs(ns) < 1e6 ? "in sync"
     : `audio ${span(ns)} ${ns > 0 ? "late" : "early"}`;
   const stamped = pair.basis === "timestamps";
-  const text = side(pair.offset) + (stamped ? " in the timestamps" : "") +
-    other;
+  // The average of the last pairs: single ones jump by a camera's frame.
+  const text = side(pair.mean ?? pair.offset) +
+    (stamped ? " in the timestamps" : "") + other;
   // Numbers only, and only those that say something.
-  const lines = [which, `Average over the last ${pair.pairs}: ${side(pair.mean)} ` +
-    `(spread ${span(pair.spread)})`];
+  const lines = [which, `Average of the last ${pair.pairs}: ${side(pair.mean)} ` +
+    `(spread ${span(pair.spread)})`, `Last: ${side(pair.offset)}`];
   if (stamped)
     lines.push("By the timestamps: a sink does not wait for the clock");
   else if (Math.abs(pair.stamped - pair.offset) >= 1e6)
-    lines.push(`In the timestamps: ${side(pair.stamped)}`);
+    lines.push(`Last, in the timestamps: ${side(pair.stamped)}`);
   if (pair.video_late >= 1e6)
-    lines.push(`Video drawn ${span(pair.video_late)} late`);
+    lines.push(`Last video drawn ${span(pair.video_late)} late`);
   return { text, keys, title: lines.join("\n") };
 }
 

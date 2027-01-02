@@ -335,6 +335,77 @@ test_beep (void)
   g_free (data);
 }
 
+/* 100 ms of F32 stereo at 44.1 kHz: a 300 Hz hum at NOISE, and from
+ * sample 1000 a 20 ms beep at BEEP (0: none). */
+static GstBuffer *
+room_buffer (gdouble noise, gdouble beep)
+{
+  gfloat *data = g_new0 (gfloat, 4410 * 2);
+  GstBuffer *buffer;
+  guint i;
+
+  for (i = 0; i < 4410; i++) {
+    gdouble v = noise * sin (2 * G_PI * 300 * i / 44100.0);
+
+    if (beep > 0 && i >= 1000 && i < 1882)
+      v = beep * sin (2 * G_PI * 1000 * (i - 1000) / 44100.0);
+    data[i * 2] = data[i * 2 + 1] = v;
+  }
+  buffer = gst_buffer_new_allocate (NULL, 4410 * 2 * sizeof (gfloat), NULL);
+  gst_buffer_fill (buffer, 0, data, 4410 * 2 * sizeof (gfloat));
+  g_free (data);
+  return buffer;
+}
+
+/* Through a microphone: a beep 10 dB above the room counts, down to
+ * -30 dBFS; in a loud room not below -20 dBFS; before 500 ms of the room
+ * were heard, -20 dBFS. */
+static guint
+beeps_in_room (gdouble noise, gdouble beep, guint quiet_buffers,
+    GstClockTime * event)
+{
+  GstAudioInfo info;
+  PmSyncAudio a;
+  GstClockTime events[2];
+  guint i, found = 0;
+
+  gst_audio_info_set_format (&info, GST_AUDIO_FORMAT_F32, 44100, 2, NULL);
+  pm_sync_audio_init (&a);
+  for (i = 0; i <= quiet_buffers; i++) {
+    GstBuffer *b = room_buffer (noise, i == quiet_buffers ? beep : 0);
+
+    found += pm_sync_audio_buffer (&a, &info, b, i * 100 * GST_MSECOND,
+        events, 2);
+    gst_buffer_unref (b);
+  }
+  if (found > 0 && event != NULL)
+    *event = events[0];
+  return found;
+}
+
+static void
+test_beep_room (void)
+{
+  GstClockTime event = 0;
+  /* -21 dBFS, as recorded through a MacBook's microphone. */
+  gdouble quiet_beep = 0.089;
+
+  /* A room at -40 dBFS: the beep from its first sample over -30 dBFS
+   * (0.089 sin(2 pi 1000 i / 44100) > 0.0316 from i = 3). */
+  g_assert_cmpuint (beeps_in_room (0.01, quiet_beep, 8, &event), ==, 1);
+  g_assert_cmpuint (event, ==, 800 * GST_MSECOND +
+      gst_util_uint64_scale (1003, GST_SECOND, 44100));
+  /* Only 300 ms of the room heard: -20 dBFS still. */
+  g_assert_cmpuint (beeps_in_room (0.01, quiet_beep, 3, NULL), ==, 0);
+  g_assert_cmpuint (beeps_in_room (0.01, 0.5, 3, NULL), ==, 1);
+  /* A room at -25 dBFS: not below -20 dBFS. */
+  g_assert_cmpuint (beeps_in_room (0.056, quiet_beep, 8, NULL), ==, 0);
+  g_assert_cmpuint (beeps_in_room (0.056, 0.5, 8, NULL), ==, 1);
+  /* A silent room: -30 dBFS at the lowest (a codec's pre-echo). */
+  g_assert_cmpuint (beeps_in_room (0, 0.02, 8, NULL), ==, 0);
+  g_assert_cmpuint (beeps_in_room (0, quiet_beep, 8, NULL), ==, 1);
+}
+
 /* Events FIRST .. FIRST + COUNT - 1 of the sequence, on frames at
  * FPS_N/FPS_D (1000/1: exact), from 10 s; their timestamps SHIFT later,
  * played LATE after them; the ones in DROP (bits from FIRST) left out;
@@ -551,6 +622,39 @@ test_pair_missing_and_spread (void)
   g_assert_cmpint (r.spread, ==, 10 * GST_MSECOND);
 }
 
+/* An offset changed (Sync Offset set in OBS): once the newest four gaps
+ * are after it (recognised again), the average starts from the pairs
+ * after it; readings that jump (±20 ms) keep the window whole. */
+static void
+test_pair_change (void)
+{
+  PmSyncTrack video, audio, later;
+  PmSyncResult r;
+  guint i;
+
+  make_track (&video, 7, 25, 25, 1, 0, 0, 0, 0);
+  /* 19 beeps at 0, the newest 6 200 ms later. */
+  make_track (&audio, 7, 19, 25, 1, 0, 0, 0, 0);
+  make_track (&later, 26, 6, 25, 1, 200 * GST_MSECOND, 0, 0, 0);
+  for (i = 0; i < later.n; i++)
+    pm_sync_track_add (&audio, &later.events[i]);
+  pm_sync_pair (&video, &audio, &r);
+  g_assert_cmpint (r.status, ==, PM_SYNC_MEASURED);
+  g_assert_cmpuint (r.pairs, ==, 6);
+  g_assert_cmpint (r.mean, ==, 200 * GST_MSECOND);
+  g_assert_cmpint (r.spread, ==, 0);
+
+  /* Readings that jump (as through a camera): the window whole. */
+  make_track (&audio, 7, 25, 25, 1, 40 * GST_MSECOND, 0, 0,
+      20 * GST_MSECOND);
+  pm_sync_pair (&video, &audio, &r);
+  /* (One flash of the oldest may get no place: its gaps jumped.) */
+  g_assert_cmpuint (r.pairs, >=, PM_SYNC_PAIRS - 1);
+  g_assert_cmpint (r.mean, >=, 37 * GST_MSECOND);
+  g_assert_cmpint (r.mean, <=, 43 * GST_MSECOND);
+  g_assert_cmpint (r.spread, ==, 40 * GST_MSECOND);
+}
+
 /* No signal on one side: nothing measured. The signal on both, but no
  * event on both sides within half a cycle: not paired. */
 static void
@@ -579,6 +683,7 @@ main (int argc, char **argv)
   g_test_add_func ("/sync/sequence", test_sequence);
   g_test_add_func ("/sync/smeared-flash", test_smeared_flash);
   g_test_add_func ("/sync/beep", test_beep);
+  g_test_add_func ("/sync/beep-room", test_beep_room);
   g_test_add_func ("/sync/source", test_source);
   g_test_add_func ("/sync/source-seek", test_source_seek);
   g_test_add_func ("/sync/recognise", test_recognise);
@@ -588,5 +693,6 @@ main (int argc, char **argv)
   g_test_add_func ("/sync/pair-missing-and-spread",
       test_pair_missing_and_spread);
   g_test_add_func ("/sync/pair-states", test_pair_states);
+  g_test_add_func ("/sync/pair-change", test_pair_change);
   return g_test_run ();
 }
